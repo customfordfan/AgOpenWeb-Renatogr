@@ -1491,7 +1491,7 @@ public class AutoSteerService : IAutoSteerService
     {
         long number = ++_snapshotNumber;   // under _snapshotGate
         SnapshotNumbered?.Invoke();
-        double roll = FixRoll(RollClock(), out bool rollRead, out double rollSent, out _);
+        double roll = FixRoll(RollClock(), out bool rollRead, out double rollSent, out long rollAgeMs);
         return new VehicleStateSnapshot
         {
             Number = number,
@@ -1507,6 +1507,7 @@ public class AutoSteerService : IAutoSteerService
             Roll = roll,
             RollRead = rollRead,
             RollSent = rollSent,
+            RollAgeMs = rollRead ? rollAgeMs : 0,
             Pitch = _state.Pitch,
             YawRate = _state.YawRate,
             Easting = _state.Easting,

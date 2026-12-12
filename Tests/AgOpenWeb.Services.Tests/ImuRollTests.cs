@@ -280,11 +280,16 @@ public class ImuRollTests
         {
             Assert.That(fresh.RollRead, Is.True);
             Assert.That(fresh.RollSent, Is.EqualTo(1.25).Within(1e-9));
+            Assert.That(fresh.RollAgeMs, Is.Zero, "the fix just heard");
         });
 
         now += AutoSteerService.ImuRollStaleMs;
-        SteerSwitches(0x01);   // a second on: still the fix's roll
-        Assert.That(_steer.LatestSnapshot!.Value.RollSent, Is.EqualTo(1.25).Within(1e-9));
+        SteerSwitches(0x01);   // a second on: still the fix's roll, and how old it is (Sourcery's twenty-first review)
+        Assert.Multiple(() =>
+        {
+            Assert.That(_steer.LatestSnapshot!.Value.RollSent, Is.EqualTo(1.25).Within(1e-9));
+            Assert.That(_steer.LatestSnapshot!.Value.RollAgeMs, Is.EqualTo(AutoSteerService.ImuRollStaleMs));
+        });
 
         now += 100;
         SteerSwitches(0x03);   // the GPS silent since
@@ -295,6 +300,7 @@ public class ImuRollTests
             Assert.That(silent.RollRead, Is.False, "the last fix's roll, 1.1 s old, is not the tractor's now");
             Assert.That(silent.RollSent, Is.NaN);
             Assert.That(silent.Roll, Is.Zero);
+            Assert.That(silent.RollAgeMs, Is.Zero, "no roll, no age");
         });
     }
 

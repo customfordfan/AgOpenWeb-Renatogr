@@ -221,6 +221,33 @@ public class RollCalibrationStepViewModelTests
     }
 
     [Test]
+    public void ZeroRoll_without_the_turn_round_service_ages_a_roll_from_when_it_came_not_from_when_the_state_did()
+    {
+        // Sourcery's twenty-first review on fork #674: a state made with the GPS silent (a PGN 253 switch change) carries
+        // the last fix's roll up to a second old; stamped as the state was handed over, it was taken for a second more
+        _store.Ahrs.RollZero = 0;
+        var step = NewStep();
+        long now = 5_000;
+        step.TickClock = () => now;
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 1.5, RollRead = true, RollSent = 1.5, Number = 3, RollAgeMs = 800 });
+        now += 300;   // the roll 1.1 s old, the state 0.3 s
+
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.Zero, "a roll more than a second old is not added");
+            Assert.That(step.TestResult, Is.EqualTo("No roll heard from the GPS or the IMU in the last second."));
+        });
+
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 1.5, RollRead = true, RollSent = 1.5, Number = 4, RollAgeMs = 600 });
+        now += 300;   // the roll 0.9 s old
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "a roll under a second old is");
+    }
+
+    [Test]
     public void ZeroRoll_is_kept_in_the_calibration_history_with_the_reading()
     {
         _store.Ahrs.RollZero = 0.5;

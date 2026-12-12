@@ -137,7 +137,9 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     // them on the GPS thread and on the PGN 253 receive threads, so one made first can be handed over after a later one,
     // and it is left out by its number (KeepRoll; Sourcery on fork #674). A newer state that carried no roll is kept too,
     // as none (NaN), and a reading is taken only within RollFreshMs of when it came (AtMs, TickClock): one kept from before
-    // the GPS and the IMU went silent was added at any later press (Sourcery's nineteenth review on fork #674).
+    // the GPS and the IMU went silent was added at any later press (Sourcery's nineteenth review on fork #674). When it came
+    // is when its roll was measured, the state's age of it taken off (VehicleStateSnapshot.RollAgeMs): a state made with
+    // the GPS silent carries a roll up to a second old, which was then taken for a second more (its twenty-first).
     private sealed record RollReading(double Roll, double Sent, long Number, long AtMs);
     private RollReading? _lastRoll;
 
@@ -364,9 +366,10 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         LiveRoll = Math.Round(snapshot.Roll, 2);
         HasLiveData = true;
         // only a roll read is one (fork): a fix that carried none reads 0° (Sourcery on fork #674), and is kept as none
+        long at = TickClock();
         KeepRoll(snapshot.RollRead
-            ? new RollReading(snapshot.Roll, snapshot.RollSent, snapshot.Number, TickClock())
-            : new RollReading(double.NaN, double.NaN, snapshot.Number, TickClock()));
+            ? new RollReading(snapshot.Roll, snapshot.RollSent, snapshot.Number, at - Math.Max(0, snapshot.RollAgeMs))
+            : new RollReading(double.NaN, double.NaN, snapshot.Number, at));
         // The new zero is applied: the next press is a new zero, not a repeat.
         if (_zeroPending && Math.Abs(snapshot.Roll) < 0.3)
             _zeroPending = false;

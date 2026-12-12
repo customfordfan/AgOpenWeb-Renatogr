@@ -345,6 +345,11 @@ public readonly struct VehicleStateSnapshot
     /// roll was calibrated with: the steer wizard's Roll step takes a roll only when they are the ones in force (Sourcery on
     /// fork #674: a state made before a change and handed over after it).</summary>
     public double RollSent { get; init; }
+    /// <summary>Fork: how old <see cref="Roll"/> was when the snapshot was made, in ms (the sentence's own: since its fix was
+    /// published; an IMU's: since it was measured; 0 with none read), so a subscriber ages a roll from when it came, not
+    /// from when the snapshot was handed over (the Roll step; Sourcery's twenty-first review on fork #674: a snapshot made
+    /// with the GPS silent carries a roll up to a second old).</summary>
+    public long RollAgeMs { get; init; }
     /// <summary>Fork: the order the AutoSteer service made its snapshots in, from 1 (0: not numbered, a test's own). They
     /// are made on the GPS thread and on the PGN 253 receive threads, so one made first can be handed over after a later
     /// one: a subscriber that keeps the last one compares this (the Roll step; Sourcery on fork #674). Numbered and read
