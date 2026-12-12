@@ -1191,8 +1191,9 @@ roll.isRollInvert
   writes   AhrsConfig.IsRollInvert
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
+  app      RollCalibrationStepViewModel.OnAhrsChanged
   app      RollCalibrationStepViewModel.OnEntering
-  app      RollCalibrationStepViewModel.ZeroRoll
+  app      RollCalibrationStepViewModel.ZeroLevel
   app      TractorRollTurnZeroService.Current
   app      TractorRollTurnZeroService.ZeroAndSave
   page     SceneProjector.BuildConfig -> IsRollInvert
@@ -1212,8 +1213,9 @@ roll.rollZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
+  app      RollCalibrationStepViewModel.OnAhrsChanged
   app      RollCalibrationStepViewModel.OnEntering
-  app      RollCalibrationStepViewModel.ZeroRoll
+  app      RollCalibrationStepViewModel.ZeroLevel
   app      TractorRollTurnZeroService.Current
   app      TractorRollTurnZeroService.ZeroAndSave
   app      TractorRollTurnZeroService.ZeroNow
@@ -1226,8 +1228,9 @@ roll.setZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
+  app      RollCalibrationStepViewModel.OnAhrsChanged
   app      RollCalibrationStepViewModel.OnEntering
-  app      RollCalibrationStepViewModel.ZeroRoll
+  app      RollCalibrationStepViewModel.ZeroLevel
   app      TractorRollTurnZeroService.Current
   app      TractorRollTurnZeroService.ZeroAndSave
   app      TractorRollTurnZeroService.ZeroNow
