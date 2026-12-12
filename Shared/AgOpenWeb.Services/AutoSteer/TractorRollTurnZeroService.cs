@@ -274,6 +274,9 @@ public sealed class TractorRollTurnZeroService
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
         long now = NowMs();
+        // the lease before is looked at first: a watch that comes after CardWatchMs without one (a screen held up, then
+        // back) stops a run started on the card before it opens the card again (Sourcery on fork #674)
+        if (_cardWatches && _cardUntilMs <= now) UpdateWatching(now);
         _cardUntilMs = now + CardWatchMs;
         UpdateWatching(now);
     }
@@ -346,6 +349,7 @@ public sealed class TractorRollTurnZeroService
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
         TellWaiting();
         long now = NowMs();
+        if (_cardWatches && _cardUntilMs <= now) UpdateWatching(now);   // the card not heard from: closed, as for Begin
         bool started;
         lock (_gate)
         {
@@ -599,6 +603,13 @@ public sealed class TractorRollTurnZeroService
         }
         catch (Exception ex)
         {
+            // the vehicle profile written before a later save threw (the tool profile, the AutoSteer settings): the zero
+            // is saved, and only that is said (Sourcery on fork #674: told as lost, the operator saved it again)
+            if (!_config.LastVehicleProfileNotSaved)
+            {
+                _logger.LogWarning(ex, "[Tractor roll zero] The roll zero was saved with the vehicle profile; the tool profile or the AutoSteer settings were not saved");
+                return "Saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: " + ex.Message + ").";
+            }
             _logger.LogWarning(ex, "[Tractor roll zero] The vehicle profile was not saved with the roll zero");
             return "It could not be saved (" + ex.Message + "): it is in use until AgOpenWeb closes; save the vehicle profile.";
         }

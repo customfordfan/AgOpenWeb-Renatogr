@@ -350,8 +350,11 @@ function renderTractorTurn() {
   cancel.classList.toggle('disabled', !iHoldControl);
   set('tt-hint', !texts ? '' : texts.hint + (step ? ' ' + tr('Keep this card open until both ways are measured: closing it stops.') : ''));
   const roll = (config && config.roll) || {};
+  // where a zero found now is saved, never said as done: a run in the wizard is saved as it ends, and the card's toast
+  // says whether a zero found here was (a newer build's vehicle profile is left as it is; Sourcery on fork #674)
   set('tt-zero', tr('Roll zero in use: {z}°', { z: (typeof roll.rollZero === 'number' ? roll.rollZero : 0).toFixed(2) })
-    + ' ' + tr('A zero found here is saved with the vehicle profile at once.'));
+    + ' ' + (t && t.place === 1 ? tr('A zero found in the steer wizard is saved when the wizard ends.')
+      : tr('A zero found here is saved with the vehicle profile at once: a message says if it could not be.')));
 }
 
 // Offset Fix: reflect the live drift offset into the manual inputs (unless the user is

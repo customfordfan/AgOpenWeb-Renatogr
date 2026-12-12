@@ -167,13 +167,16 @@ public class TractorRollTurnCardTests
               statusBar = { tractorTurn: { place: 2, checks: 0, off: NaN, across: NaN, along: NaN, ...t } };
               frame(); out(text('tt-hint') + '\n');
             }
-            out(text('tt-zero'));
+            out(text('tt-zero') + '\n');
+            statusBar = { tractorTurn: { place: 1, step: 1, left: 6, checks: 0, off: NaN, across: NaN, along: NaN } };
+            frame(); out(text('tt-zero'));
             """);
         Assert.That(run.Split('\n', StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[]
         {
             "Ground that looks level may not be. Stand still with the checks above green, mark where the rear wheels stand and press. Turn round, put the rear wheels on the marks swapped, stand still and press again. The roll is averaged 10 s each way and the zero is the mean of the two ways, so the ground's own roll cancels.",
             "First way: roll -0.46° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other's mark), until the turn and the spot are green, stand still and press. Keep this card open until both ways are measured: closing it stops.",
-            "Roll zero in use: -0.71° A zero found here is saved with the vehicle profile at once.",
+            "Roll zero in use: -0.71° A zero found here is saved with the vehicle profile at once: a message says if it could not be.",
+            "Roll zero in use: -0.71° A zero found in the steer wizard is saved when the wizard ends.",
         }).AsCollection);
     }
 

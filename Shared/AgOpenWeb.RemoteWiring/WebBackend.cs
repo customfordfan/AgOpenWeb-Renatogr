@@ -163,7 +163,8 @@ public sealed class WebBackend
         // beside and before the view model's own start, as when the view model's status tick did it.
         sp.GetRequiredService<Services.Implement.ImplementGpsService>().Start();
         // The tractor's roll zero by turning round (fork only): it follows the tractor's GPS, and looks at the fixes only
-        // while the steer wizard's Roll step is shown. A rig without it has none.
+        // while the steer wizard's Roll step or the Tractor Roll Zero card (Tools › Roll Correction, Vehicle › Roll) is
+        // shown. A rig without it has none.
         sp.GetService<Services.AutoSteer.TractorRollTurnZeroService>()?.Start();
         // Each implement's own steer angle in work (fork only): its 10 Hz step reads the work switch the view model sets
         // at each GPS cycle and hands AutoSteer the angle to add. A rig without it adds none.

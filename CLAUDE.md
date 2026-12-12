@@ -567,18 +567,22 @@ turned round; Back goes to the panel it was opened from), which runs the same se
 `RemoteServerWiring.ApplyTractorRollTurnCommand`). The card open on the screen in control says so every second
 (`watch`, `TractorRollTurnZeroService.WatchCard`), and the service looks at the fixes while the Roll step or the card is
 shown; a run stops when the place it was started in goes (the step left, the card closed with `close`, or not heard from
-for `CardWatchMs`, 5 s: a screen gone without closing it), not when the other one does, and a start in one place while a
+for `CardWatchMs`, 5 s: a screen gone without closing it; a `watch`, `start` or `second` that comes after that, before the
+5 Hz look, stops it first), not when the other one does, and a start in one place while a
 run of the other is under way is refused. A zero kept by a run started on the card is saved with the vehicle profile at
-once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves, on the host loop as every profile save; one that can't be saved is said so, and so is a vehicle profile of a newer build's format, which the save leaves as it is: `IConfigurationService.LastVehicleProfileNotSaved`, Sourcery on fork #674) and told as
+once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves, on the host loop as every profile save; one that can't be saved is said so, and so is a vehicle profile of a newer build's format, which the save leaves as it is: `IConfigurationService.LastVehicleProfileNotSaved`, from the vehicle profile's own save, `IVehicleProfileService.Save` false; a save that throws after the vehicle profile was written is told as saved, with what failed: Sourcery on fork #674) and told as
 a toast (`Ended` with its `Place`); one started in the wizard is saved when the wizard ends, and the wizard's step takes a
 zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
-Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`) wait for a run under way, as the wizard's does
+Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`, `RemoteServerWiring.ZeroNow`; both commands go
+through one door, `ApplyRollCommand`, which the tests drive) wait for a run under way, as the wizard's does
 (`ZeroRollWaitsForTurnRound`: a zero found by the last fix is told first, one under way is not put over), and now keep a
-calibration record (`ZeroNowRecord`: the roll read, the zero before and after, *Invert roll*). The card's view ends the
+calibration record (`ZeroNowRecord`: the roll read, the zero before and after, *Invert roll*), and say when the zero was not
+saved (a toast; saved, nothing more is said, as before). The card's line under the box says where a zero found now is
+saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in
 `js/wizards.js`, `drawRollTurnBox`). Tests: `TractorRollTurnZeroTests` (Services: the card's run, saved at once, closed,
-each place its own), `TractorRollZeroCardWiringTests` (ViewModels: the commands, *Zero Now* waiting, its record),
+each place its own), `TractorRollZeroCardWiringTests` (ViewModels: a whole run by the commands, *Zero Now* waiting, its record, not saved),
 `TractorRollTurnCardTests` (RemoteServer: the tail, `transport.js`, the card drawn and its buttons in node).
 
 **The implement board's WORK input** (30 Nov 2026): a trailed drill moves differently in work (wheels off the ground)

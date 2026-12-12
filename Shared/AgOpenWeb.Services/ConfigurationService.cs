@@ -233,10 +233,11 @@ public class ConfigurationService(
 
     public void SaveProfiles(string vehicleName, string toolName)
     {
-        // fork: the vehicle profile's save leaves a newer build's file as it is (VehicleProfileJsonService.Save), and
-        // says nothing: whether it did is kept for a caller that tells the operator "saved"
-        LastVehicleProfileNotSaved = VehicleProfileJsonService.IsNewerFormat(profileService.VehiclesDirectory, vehicleName);
-        profileService.Save(vehicleName, Store);
+        // fork: whether the vehicle profile was written is kept for a caller that tells the operator "saved": not until
+        // its save says so (a save that throws before it, or leaves a newer build's file as it is, is no save), and so
+        // after it whatever the tool profile's and the AutoSteer settings' saves do (Sourcery on fork #674)
+        LastVehicleProfileNotSaved = true;
+        LastVehicleProfileNotSaved = !profileService.Save(vehicleName, Store);
         toolProfileService.Save(toolName, Store);
         SaveAutoSteerConfig(vehicleName);
         Store.HasUnsavedChanges = false;

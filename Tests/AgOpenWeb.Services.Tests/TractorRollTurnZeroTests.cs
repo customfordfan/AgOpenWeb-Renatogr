@@ -100,11 +100,13 @@ public class TractorRollTurnZeroTests
     }
 
     // The tractor standing: fixes at 10 Hz for 10 s and a tenth, heard as the GPS service raises them.
+    // With card, the Tractor Roll Zero card open says so every second, as the page does.
     private void Stand(double sentRoll, double headingDeg, double e = 0, double n = 0, int fixes = 101,
-        Func<int, GpsData, GpsData>? spoil = null, double noise = 0.04)
+        Func<int, GpsData, GpsData>? spoil = null, double noise = 0.04, bool card = false)
     {
         for (int i = 0; i < fixes; i++)
         {
+            if (card && i % 10 == 0) _service.WatchCard();
             var fix = Fix(e, n, headingDeg, sentRoll + noise * Math.Sin(i * 1.7));
             if (spoil != null) fix = spoil(i, fix);
             _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, fix);
@@ -431,11 +433,20 @@ public class TractorRollTurnZeroTests
         if (ended != null) _service.Ended += ended.Add;
         _service.WatchCard();
         Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"));
-        Stand(Ground + Mount, 95);
-        _now += 30_000;
-        _service.WatchCard();
+        Stand(Ground + Mount, 95, card: true);
+        TurnRoundWithTheCardOpen();
         Assert.That(_service.Second(), Does.StartWith("Measuring the second way"));
-        Stand(-Ground + Mount, 275, 0.05, -0.1);
+        Stand(-Ground + Mount, 275, 0.05, -0.1, card: true);
+    }
+
+    // 30 s to turn round, the card open saying so every second.
+    private void TurnRoundWithTheCardOpen()
+    {
+        for (int s = 0; s < 30; s++)
+        {
+            _now += 1000;
+            _service.WatchCard();
+        }
     }
 
     [Test]
@@ -546,13 +557,11 @@ public class TractorRollTurnZeroTests
         Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring"));
         _step.IsActive = false;
         Assert.That(_service.View.Step, Is.EqualTo(RollTurnStep.FirstWay), "started on the card");
-        Stand(Ground + Mount, 95);
-        _service.WatchCard();     // the card still open: it says so every second
+        Stand(Ground + Mount, 95, card: true);   // the card still open: it says so every second
         _step.IsActive = true;
-        _now += 30_000;
-        _service.WatchCard();
+        TurnRoundWithTheCardOpen();
         _service.Second();
-        Stand(-Ground + Mount, 275, 0.05, -0.1);
+        Stand(-Ground + Mount, 275, 0.05, -0.1, card: true);
         Assert.Multiple(() =>
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
@@ -582,10 +591,37 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void A_watch_that_comes_after_the_card_went_unheard_stops_the_run_before_it_opens_the_card_again()
+    {
+        // Sourcery on fork #674: a watch held up past CardWatchMs, handled before the timer's look, renewed the lease and
+        // the run went on though the card had not been heard from for more than 5 s
+        _step.IsActive = false;
+        _service.WatchCard();
+        _service.Begin(TractorRollTurnPlace.RollCard);
+        Stand(Ground + Mount, 95, fixes: 20);
+        _now += TractorRollTurnZeroService.CardWatchMs;
+        _service.WatchCard();   // before the timer looked
+        Assert.Multiple(() =>
+        {
+            Assert.That(_service.UnderWay, Is.False, "the run started on the card stopped");
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Summary, Does.Contain("card was closed"));
+            Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"),
+                "the card open again: a new run may start");
+        });
+
+        // a watch within the 5 s keeps it going (the fixes coming meanwhile)
+        Stand(Ground + Mount, 95, fixes: 49);
+        _service.WatchCard();
+        _timer.Fire();
+        Assert.That(_service.UnderWay, Is.True);
+    }
+
+    [Test]
     public void A_save_that_fails_leaves_the_zero_in_use_and_says_so()
     {
         _step.IsActive = false;
         _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
+        _config.LastVehicleProfileNotSaved.Returns(true);   // the vehicle profile not written (its save threw)
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
         Assert.Multiple(() =>
@@ -593,6 +629,25 @@ public class TractorRollTurnZeroTests
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "in use until AgOpenWeb closes");
             Assert.That(ended[^1].Say, Does.Contain("could not be saved (disk full)").And.Contain("save the vehicle profile"));
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Outcome, Is.EqualTo(CalibrationOutcomes.Set));
+        });
+    }
+
+    [Test]
+    public void A_save_that_fails_after_the_vehicle_profile_was_written_says_the_zero_is_saved()
+    {
+        // Sourcery on fork #674: the tool profile's or the AutoSteer settings' save threw after the vehicle profile was
+        // written, and the operator was told the zero was lost
+        _step.IsActive = false;
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("tool file locked"));
+        _config.LastVehicleProfileNotSaved.Returns(false);
+        var ended = new List<TractorRollTurnEnded>();
+        CardRun(ended);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+            Assert.That(ended[^1].Say, Does.EndWith(
+                "Saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: tool file locked)."));
+            Assert.That(ended[^1].Say, Does.Not.Contain("could not be saved (").And.Not.Contain("save the vehicle profile"));
         });
     }
 

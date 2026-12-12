@@ -347,26 +347,9 @@ public static partial class RemoteServerWiring
                                     // Mirrors RollCalibrationStepViewModel.ZeroRollCommand
                                     // (RollZero += LiveRoll; LiveRoll is already post-calibration
                                     // so the running offset accumulates correctly on repeat presses).
-                                    // Vehicle › Roll's Zero Now sends it too.
-                                {
-                                    if (ZeroRollWaitsForTurnRound(tractorRollTurn, out var rollZeroWaits))
-                                    {
-                                        if (rollZeroWaits != null) server.ShowToast(rollZeroWaits);
-                                        return;
-                                    }
-                                    var rollStore = services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>();
-                                    var rollState = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>();
-                                    double rollRead = rollState.Vehicle.Roll, rollZeroBefore = rollStore.Ahrs.RollZero;
-                                    rollStore.Ahrs.RollZero += rollRead;
-                                    // fork: every value a calibration measures is kept (the calibration history)
-                                    rollStore.Calibrations.Add(ZeroNowRecord(rollRead, rollZeroBefore, rollStore.Ahrs.RollZero,
-                                        rollStore.Ahrs.IsRollInvert));
-                                    var cfg = services.GetRequiredService<AgOpenWeb.Services.Interfaces.IConfigurationService>();
-                                    cfg.SaveProfiles(rollStore.ActiveVehicleProfileName, rollStore.ActiveToolProfileName);
-                                    return;
-                                }
+                                    // Vehicle › Roll's Zero Now sends it too (fork: RemoteServerWiring.ZeroNow).
                                 case "roll.turnRound": // the Tractor Roll Zero card (fork only): watch, close, start, second, cancel
-                                    if (ApplyTractorRollTurnCommand(tractorRollTurn, arg) is { } rollTurnSay) server.ShowToast(rollTurnSay);
+                                    if (ApplyRollCommand(services, tractorRollTurn, cmd, arg) is { } rollSay) server.ShowToast(rollSay);
                                     return;
                                 case "heading.resetDirection": // tap on the vehicle (AgOpenGPS "Reset Direction");
                                     // Tier-2: it changes the heading the steering uses.

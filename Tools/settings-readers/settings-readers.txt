@@ -1191,7 +1191,7 @@ roll.isRollInvert
   writes   AhrsConfig.IsRollInvert
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
-  app      RemoteServerWiring.Wire
+  app      RemoteServerWiring.ZeroNow
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
@@ -1212,7 +1212,7 @@ roll.rollZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
-  app      RemoteServerWiring.Wire
+  app      RemoteServerWiring.ZeroNow
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
@@ -1225,7 +1225,7 @@ roll.setZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
-  app      RemoteServerWiring.Wire
+  app      RemoteServerWiring.ZeroNow
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current

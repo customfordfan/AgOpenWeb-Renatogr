@@ -156,11 +156,11 @@ public class VehicleProfileService : IVehicleProfileService
         }
     }
 
-    public void Save(string profileName, ConfigurationStore store)
+    public bool Save(string profileName, ConfigurationStore store)
     {
         // v2 vehicle-only format (#346). Tool/Sections are persisted via
         // IToolProfileService — ConfigurationService coordinates both sides.
-        VehicleProfileJsonService.Save(VehiclesDirectory, profileName, store);
+        return VehicleProfileJsonService.Save(VehiclesDirectory, profileName, store);
     }
 
     public bool Rename(string oldName, string newName)

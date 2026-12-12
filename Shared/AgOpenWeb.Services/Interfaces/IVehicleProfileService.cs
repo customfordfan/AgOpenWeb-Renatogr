@@ -44,7 +44,8 @@ public interface IVehicleProfileService
     /// </summary>
     /// <param name="profileName">Profile name</param>
     /// <param name="store">ConfigurationStore to save from</param>
-    void Save(string profileName, ConfigurationStore store);
+    /// <returns>False when the profile's file was left as it is: a newer build's format (fork: Sourcery on fork #674).</returns>
+    bool Save(string profileName, ConfigurationStore store);
 
     /// <summary>
     /// Creates a new profile with default values and saves it.

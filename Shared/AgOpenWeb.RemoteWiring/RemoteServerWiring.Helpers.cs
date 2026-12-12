@@ -72,6 +72,49 @@ public static partial class RemoteServerWiring
         }
     }
 
+    /// <summary>The roll's commands as the page sends them (fork: one door, so the tests go through it, Sourcery on fork
+    /// #674): <c>roll.turnRound|...</c> (<see cref="ApplyTractorRollTurnCommand"/>) and <c>roll.zeroCalibrate</c>
+    /// (<see cref="ZeroNow"/>). What the operator is told (a toast), or null. On the host loop.</summary>
+    internal static string? ApplyRollCommand(IServiceProvider services,
+        AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn, string cmd, string arg)
+        => cmd switch
+        {
+            "roll.turnRound" => ApplyTractorRollTurnCommand(turn, arg),
+            "roll.zeroCalibrate" => ZeroNow(services, turn),
+            _ => null,
+        };
+
+    /// <summary>Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>: the live roll taken as
+    /// the new zero (RollZero += the roll read; it is read after the zero, so repeated presses add up, as the steer wizard's
+    /// Zero Roll), saved with the vehicle profile. Fork: it waits for a zero by turning round
+    /// (<see cref="ZeroRollWaitsForTurnRound"/>), keeps its calibration record, and says when the zero was not saved (a
+    /// newer build's vehicle profile, a save that failed; Sourcery on fork #674: nothing was said, and the zero was gone at
+    /// the next start); a save that worked says nothing, as before. On the host loop.</summary>
+    internal static string? ZeroNow(IServiceProvider services, AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn)
+    {
+        if (ZeroRollWaitsForTurnRound(turn, out var waits)) return waits;
+        var store = services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>();
+        var state = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>();
+        double rollRead = state.Vehicle.Roll, before = store.Ahrs.RollZero;
+        store.Ahrs.RollZero += rollRead;
+        // every value a calibration measures is kept (the calibration history)
+        store.Calibrations.Add(ZeroNowRecord(rollRead, before, store.Ahrs.RollZero, store.Ahrs.IsRollInvert));
+        var cfg = services.GetRequiredService<IConfigurationService>();
+        try
+        {
+            cfg.SaveProfiles(store.ActiveVehicleProfileName, store.ActiveToolProfileName);
+            return cfg.LastVehicleProfileNotSaved
+                ? "Roll zero set, not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes."
+                : null;
+        }
+        catch (Exception ex)
+        {
+            return cfg.LastVehicleProfileNotSaved
+                ? "Roll zero set, not saved (" + ex.Message + "): it is in use until AgOpenWeb closes; save the vehicle profile."
+                : "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: " + ex.Message + ").";
+        }
+    }
+
     /// <summary>The Tractor Roll Zero card's commands (fork only; Tools › Roll Correction and Vehicle › Roll open it):
     /// <c>roll.turnRound|watch</c> (the card open on the screen in control, sent about every second), <c>close</c>,
     /// <c>start</c>, <c>second</c> and <c>cancel</c>, to the tractor's roll zero by turning round. What the operator is
