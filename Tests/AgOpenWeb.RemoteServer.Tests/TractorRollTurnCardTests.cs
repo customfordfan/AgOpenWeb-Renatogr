@@ -179,7 +179,10 @@ public class TractorRollTurnCardTests
             }
             out(text('tt-zero') + '\n');
             statusBar = { tractorTurn: { place: 1, step: 1, left: 6, checks: 0, off: NaN, across: NaN, along: NaN } };
-            frame(); out(text('tt-zero'));
+            frame(); out(text('tt-zero') + '\n');
+            // a run started in the steer wizard is not stopped by closing the card (Sourcery on fork #674)
+            statusBar = { tractorTurn: { place: 1, step: 2, first: -0.456, checks: 0, off: NaN, across: NaN, along: NaN } };
+            frame(); out(text('tt-hint'));
             """);
         Assert.That(run.Split('\n', StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[]
         {
@@ -187,6 +190,7 @@ public class TractorRollTurnCardTests
             "First way: roll -0.46° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other's mark), until the turn and the spot are green, stand still and press. Keep this card open until both ways are measured: closing it stops.",
             "Roll zero in use: -0.71° A zero found here is saved with the vehicle profile at once: a message says if it could not be.",
             "Roll zero in use: -0.71° A zero found in the steer wizard is saved when the wizard ends.",
+            "First way: roll -0.46° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other's mark), until the turn and the spot are green, stand still and press. Closing this card does not stop it: it goes on in the steer wizard.",
         }).AsCollection);
     }
 

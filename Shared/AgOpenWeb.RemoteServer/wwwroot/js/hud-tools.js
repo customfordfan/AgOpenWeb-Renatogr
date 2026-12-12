@@ -353,7 +353,10 @@ function renderTractorTurn() {
   const cancel = document.getElementById('tt-cancel');
   cancel.hidden = !step;
   cancel.classList.toggle('disabled', !iHoldControl);
-  set('tt-hint', !texts ? '' : texts.hint + (step ? ' ' + tr('Keep this card open until both ways are measured: closing it stops.') : ''));
+  // closing the card stops a run started on it only: one started in the steer wizard goes on there (Sourcery on fork #674)
+  set('tt-hint', !texts ? '' : texts.hint + (!step ? ''
+    : t.place === 1 ? ' ' + tr('Closing this card does not stop it: it goes on in the steer wizard.')
+    : ' ' + tr('Keep this card open until both ways are measured: closing it stops.')));
   const roll = (config && config.roll) || {};
   // where a zero found now is saved, never said as done: a run in the wizard is saved as it ends, and the card's toast
   // says whether a zero found here was (a newer build's vehicle profile is left as it is; Sourcery on fork #674)

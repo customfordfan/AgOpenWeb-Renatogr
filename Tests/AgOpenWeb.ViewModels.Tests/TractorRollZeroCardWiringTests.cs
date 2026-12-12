@@ -99,6 +99,14 @@ public class TractorRollZeroCardWiringTests
         _now -= 100;
     }
 
+    // Fixes of the tractor's GPS heard since the last zero: Zero Now takes the roll read again
+    // (TractorRollTurnZeroService.ZeroNowFixesAfter).
+    private void Fixes()
+    {
+        for (int i = 0; i < TractorRollTurnZeroService.ZeroNowFixesAfter; i++)
+            _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, new GpsData());
+    }
+
     private void TurnRound()
     {
         for (int s = 0; s < 30; s++)
@@ -171,6 +179,7 @@ public class TractorRollZeroCardWiringTests
         _store.Ahrs.RollZero = -1.1;
         _store.Ahrs.IsRollInvert = true;
         _state.Vehicle.Roll = 1.234;
+        Fixes();   // the roll read with those settings
         Assert.That(Roll("roll.zeroCalibrate"), Is.Null, "saved: nothing more said, as before");
         var record = _store.Calibrations.Latest(CalibrationKinds.RollZero);
         Assert.Multiple(() =>
@@ -217,14 +226,14 @@ public class TractorRollZeroCardWiringTests
 
         _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
         _state.Vehicle.Roll = 0.4;   // each press a roll read since the zero before (a press before that adds nothing)
-        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        Fixes();
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero set, not saved (the disk refused it): it is in use until AgOpenWeb closes; save the vehicle profile."),
             "the kind of failure, never the exception's text, which can name the data folder (every screen hears a toast)");
 
         _config.LastVehicleProfileNotSaved.Returns(false);   // written, then the tool profile's save threw
         _state.Vehicle.Roll = 0.6;
-        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        Fixes();
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: the disk refused it)."));
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "in use each time");

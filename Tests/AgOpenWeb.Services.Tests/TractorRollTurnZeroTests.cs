@@ -115,6 +115,13 @@ public class TractorRollTurnZeroTests
         _now -= 100;
     }
 
+    // Fixes of the tractor's GPS heard, as the GPS service raises them: enough for Zero Now to take the roll read after a
+    // change of the zero (TractorRollTurnZeroService.ZeroNowFixesAfter).
+    private void Fixes(int count = TractorRollTurnZeroService.ZeroNowFixesAfter)
+    {
+        for (int i = 0; i < count; i++) _service.CountFix();
+    }
+
     private void Press(string command)
     {
         var c = (System.Windows.Input.ICommand)_step.GetType().GetProperty(command + "Command")!.GetValue(_step)!;
@@ -735,13 +742,13 @@ public class TractorRollTurnZeroTests
             Assert.That(ended[^1].Say, Does.Not.Contain("could not be saved"));
         });
         // Zero Now, once the roll is read with the zero kept: nothing more said, as a save
-        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        Fixes();
         Assert.That(_service.ZeroNow(3), Is.Null);
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 3).Within(0.02), "the roll read added");
 
         // a newer build's vehicle profile left as it is, then the subscriber's throw: told as not saved
         _config.LastVehicleProfileNotSaved.Returns(true);
-        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        Fixes();
         Assert.That(_service.ZeroNow(-2), Does.Contain("newer AgOpenWeb"));
     }
 
@@ -898,7 +905,7 @@ public class TractorRollTurnZeroTests
         _step.LiveRoll = 0.3; _step.HasLiveData = true;
         Press("ZeroRoll");   // the step's zero touched: -0.4 + 0.3
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.1).Within(1e-9));
-        _now += 10_000;
+        Fixes();   // the roll read since the step's zero
         Assert.That(_service.ZeroNow(0.25), Is.Null, "Tools › Roll Correction's Zero Roll, saved");
         Assert.Multiple(() =>
         {
@@ -910,7 +917,8 @@ public class TractorRollTurnZeroTests
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.15).Within(1e-9), "leaving the step keeps Zero Now's zero");
 
         // the step not shown: not told
-        _service.ZeroNow(0.1);
+        Fixes();
+        Assert.That(_service.ZeroNow(0.1), Is.Null);
         Assert.That(_step.RollZero, Is.EqualTo(0.15).Within(1e-9));
     }
 
@@ -918,16 +926,17 @@ public class TractorRollTurnZeroTests
     public void A_second_Zero_Now_before_the_roll_is_read_with_the_new_zero_does_not_add_it_again()
     {
         // Sourcery on fork #674: a double tap, or the command sent again, before the screen's roll was read with the zero
-        // the first press set added the same roll a second time
+        // the first press set added the same roll a second time; then a wait of 1.5 s let a stale roll in after it, and a
+        // roll near 0° refused a fresh one that read what the last one had. The fixes heard since are counted instead.
         _step.IsActive = false;
-        const string wait = "Zeroing: wait for the roll to read 0° before pressing again.";
+        const string wait = "Zeroing: wait for the roll to be read with the zero just set (the GPS's next fixes) before pressing again.";
         Assert.That(_service.ZeroNow(1.0), Is.Null);
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.6).Within(1e-9));
         int records = _store.Calibrations.Records.Count;
 
         Assert.That(_service.ZeroNow(1.0), Is.EqualTo(wait), "the same roll at once: a double tap");
-        _now += 200;
-        Assert.That(_service.ZeroNow(0.97), Is.EqualTo(wait), "a roll read with the zero before, come late");
+        Fixes(TractorRollTurnZeroService.ZeroNowFixesAfter - 1);
+        Assert.That(_service.ZeroNow(0.97), Is.EqualTo(wait), "a roll that may still be one read with the zero before");
         Assert.Multiple(() =>
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.6).Within(1e-9), "added once");
@@ -935,14 +944,27 @@ public class TractorRollTurnZeroTests
             _config.Received(1).SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
         });
 
-        Assert.That(_service.ZeroNow(0.04), Is.Null, "read with the new zero (near 0°): taken");
+        Fixes(1);
+        Assert.That(_service.ZeroNow(0.04), Is.Null, "read with the new zero: taken");
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.64).Within(1e-9));
 
         _now += 10_000;
         Assert.That(_service.ZeroNow(0.04), Is.EqualTo(wait),
-            "the very roll read last time, the zero still the one it set: no fix since (no GPS), never added twice");
-        Assert.That(_service.ZeroNow(0.6), Is.Null, "a roll read since (the tractor moved): taken, whatever it reads");
-        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.24).Within(1e-9));
+            "no fix since (no GPS): the roll shown is one read with the zero before, however long after");
+        Fixes();
+        Assert.That(_service.ZeroNow(0.04), Is.Null, "a fresh roll that reads what the last one did: taken");
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.68).Within(1e-9));
+
+        // a zero or Invert roll set by anything else (a profile loaded, a screen's setting, the steer wizard): the same wait
+        Fixes();
+        _store.Ahrs.IsRollInvert = true;
+        Assert.That(_service.ZeroNow(0.5), Is.EqualTo(wait), "Invert roll changed");
+        Fixes();
+        _store.Ahrs.RollZero = 1;
+        Assert.That(_service.ZeroNow(0.5), Is.EqualTo(wait), "the zero changed");
+        Fixes();
+        Assert.That(_service.ZeroNow(0.5), Is.Null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9));
     }
 
     [Test]
@@ -955,7 +977,9 @@ public class TractorRollTurnZeroTests
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
         Assert.That(_service.ZeroNow(Ground + Mount + 0.4), Does.StartWith("Zeroing: wait"));
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "the zero kept, not put over");
-        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        _now += 10_000;   // Sourcery on fork #674: a roll still not read since was let in once the wait of 1.5 s was over
+        Assert.That(_service.ZeroNow(Ground + Mount + 0.4), Does.StartWith("Zeroing: wait"), "no fix since: still waits");
+        Fixes();
         Assert.That(_service.ZeroNow(0.5), Is.Null);
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 0.5).Within(0.02));
     }

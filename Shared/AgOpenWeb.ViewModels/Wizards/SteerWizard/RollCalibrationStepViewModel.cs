@@ -5,6 +5,7 @@
 using System;
 using System.ComponentModel;
 using System.Globalization;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Input;
 
@@ -127,6 +128,10 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
 
     private DateTime _zeroSentUtc;
     private bool _zeroPending;
+    // Roll readings come in since the roll zero or Invert roll last changed (any cause: this step, Zero Now, a zero kept
+    // by turning round, a profile loaded): a roll read before is one of the settings before it, and Zero Roll does not
+    // add it (Sourcery on fork #674). Up to 1; set to 0 by a change on its thread, counted on the readings'.
+    private int _readingsSinceChange = 1;
     private DateTime _confirmUtc;
     private double _confirmRoll;
 
@@ -202,8 +207,9 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
             TestResult = "No roll reading yet: the IMU is not reporting.";
             return;
         }
-        // A second press before the parser applies the new zero would add the same roll again.
-        if (_zeroPending && now - _zeroSentUtc < SettleWindow)
+        // A second press before the parser applies the new zero would add the same roll again; so would a press before a
+        // roll read with a zero or Invert roll set by anything else since (fork, Sourcery on fork #674).
+        if (Volatile.Read(ref _readingsSinceChange) < 1 || _zeroPending && now - _zeroSentUtc < SettleWindow)
         {
             TestResult = "Zeroing: wait for the roll to read 0° before pressing again.";
             return;
@@ -251,6 +257,7 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         TestResult = "";
         _zeroPending = false;
         _confirmUtc = default;
+        Volatile.Write(ref _readingsSinceChange, 1);
         _ahrsWatched = ahrs;
         ahrs.PropertyChanged += OnAhrsChanged;
 
@@ -295,6 +302,8 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     private void OnAhrsChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is not AhrsConfig ahrs) return;
+        if (e.PropertyName is nameof(AhrsConfig.RollZero) or nameof(AhrsConfig.IsRollInvert))
+            Volatile.Write(ref _readingsSinceChange, 0);   // this step's own too: the next roll is read with it
         if (e.PropertyName == nameof(AhrsConfig.RollZero) && !ahrs.RollZero.Equals(_rollZero))
             SetUntouched(() => RollZero = ahrs.RollZero);
         else if (e.PropertyName == nameof(AhrsConfig.IsRollInvert) && ahrs.IsRollInvert != _isRollInvert)
@@ -305,6 +314,7 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         LiveRoll = Math.Round(snapshot.Roll, 2);
         HasLiveData = true;
+        Volatile.Write(ref _readingsSinceChange, 1);
         // The new zero is applied: the next press is a new zero, not a repeat.
         if (_zeroPending && Math.Abs(snapshot.Roll) < 0.3)
             _zeroPending = false;
