@@ -592,7 +592,7 @@ either); and a host without the service sends the card's place as `TractorRollTu
 so and offers no Start. After its sixth review (12 Dec 2026): Zero Now or the step's Zero Roll pressed as a run's first
 way is told says the run is under way (it said nothing). After its seventh review (12 Dec 2026): a save that threw after
 every file was written (a subscriber of its notice) is told as a save (`IConfigurationService.LastProfilesWritten`; it was
-told as the tool profile or the AutoSteer settings not saved). The card's line under the box says where a zero found now is
+told as the tool profile or the AutoSteer settings not saved). After its eighth review (12 Dec 2026): a card not heard from for `CardWatchMs` gives its run no more fixes, before the 5 Hz look stops it (`OnFix` reads the lease under the gate: a last fix kept a zero and saved it with the card gone), and Zero Now or the step's Zero Roll pressed as a refusal or a stop is told sets its own zero after it (`Deliver(out bool zeroKept)`: only a zero kept by turning round is not put over; the press was dropped). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

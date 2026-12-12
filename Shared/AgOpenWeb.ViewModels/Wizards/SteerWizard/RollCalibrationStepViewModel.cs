@@ -174,7 +174,8 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         var now = Clock();
         // a zero by turning round found by its last fix and not yet told is told first, as the operator's last word
-        bool told = RollTurn?.Deliver() == true;
+        bool kept = false;
+        bool told = RollTurn?.Deliver(out kept) == true;
         // its end would put its own zero over this one; said also after its first way was just told, before what that
         // way says to do next (Sourcery on fork #674: Zero Roll did nothing and said nothing then)
         if (RollTurn?.UnderWay == true)
@@ -183,7 +184,17 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
             TestResult = told ? underWay + "\n" + TestResult : underWay;
             return;
         }
-        if (told) return;   // a run's end, told by its own words
+        if (kept) return;   // a zero kept by turning round, told by its own words: not put over
+        // a refusal or a stop told just now keeps no zero: this press is answered, with what the run said under it
+        // (Sourcery on fork #674: the press was dropped then)
+        string? runSaid = told ? TestResult : null;
+        ZeroLevel(now);
+        if (runSaid != null) TestResult = TestResult + "\n" + runSaid;
+    }
+
+    // Zero Roll itself, the ground under the tractor taken as level (host loop): what it says is the step's TestResult.
+    private void ZeroLevel(DateTime now)
+    {
         if (!HasLiveData)
         {
             TestResult = "No roll reading yet: the IMU is not reporting.";

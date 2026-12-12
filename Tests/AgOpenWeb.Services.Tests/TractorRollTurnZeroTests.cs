@@ -725,6 +725,83 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void A_zero_pressed_as_a_refused_way_is_told_sets_its_own_zero_after_it()
+    {
+        // Sourcery on fork #674: a refusal or a stop told first was taken for a zero kept, and Zero Now / Zero Roll
+        // dropped the press with nothing said
+        foreach (bool card in new[] { true, false })
+        {
+            var held = new HeldDispatcher();
+            _step.IsActive = false;
+            _service.Stop(TimeSpan.Zero);
+            _store.Ahrs.RollZero = -0.4;
+            Build(held);
+            var ended = new List<TractorRollTurnEnded>();
+            _service.Ended += ended.Add;
+            if (card)
+            {
+                _step.IsActive = false;
+                _service.WatchCard();
+                held.RunAll();
+                Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"));
+            }
+            else Press("TurnRoundStart");
+            Stand(Ground + Mount, 95, fixes: 20, card: card);
+            // the tractor moved: the first way refused on the receive thread, not told yet
+            _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, Fix(0, 0, 95, Ground + Mount, speedMps: 1));
+            Assert.That(held.Waiting, Is.GreaterThan(0), "the refusal found, not told yet");
+            if (card) Assert.That(_service.ZeroNow(0.5), Is.Null, "set and saved: nothing more said, as before");
+            else
+            {
+                _step.HasLiveData = true;
+                _step.LiveRoll = 0.5;
+                Press("ZeroRoll");
+                Assert.That(_step.TestResult, Does.StartWith("Level set").And.Contain("\nRoll zero by turning round: "),
+                    "the press answered, with what the run said under it");
+            }
+            Assert.Multiple(() =>
+            {
+                Assert.That(ended.Select(e => e.News.End), Is.EqualTo(new[] { RollTurnEnd.Refused }), "the refusal told first");
+                Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4 + 0.5).Within(1e-9), "the zero asked for, set");
+                Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZero)!.Values["rollReadDeg"], Is.EqualTo(0.5));
+                Assert.That(_service.UnderWay, Is.False);
+            });
+        }
+    }
+
+    [Test]
+    public void A_card_not_heard_from_takes_no_more_fixes_before_the_look_stops_its_run()
+    {
+        // Sourcery on fork #674: the card's lease over and the host loop's look not yet run, the second way's fixes still
+        // went to the rule, and its last one kept a zero and saved the vehicle profile with the card gone
+        _step.IsActive = false;
+        var ended = new List<TractorRollTurnEnded>();
+        _service.Ended += ended.Add;
+        _service.WatchCard();
+        Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"));
+        Stand(Ground + Mount, 95, card: true);
+        TurnRoundWithTheCardOpen();
+        Assert.That(_service.Second(), Does.StartWith("Measuring the second way"));
+        Stand(-Ground + Mount, 275, 0.05, -0.1, card: false);   // the screen gone: the card says nothing for 10 s, no look
+        Assert.Multiple(() =>
+        {
+            Assert.That(ended.Select(e => e.News.End), Is.EqualTo(new[] { RollTurnEnd.FirstWayDone }), "no zero kept");
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4), "the zero as it was");
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+        });
+        _timer.Fire();   // the look: the card closed, its run stopped with what it measured
+        var rec = _store.Calibrations.Latest(CalibrationKinds.RollZeroTurned);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_service.UnderWay, Is.False);
+            Assert.That(rec!.Outcome, Is.EqualTo(CalibrationOutcomes.Stopped));
+            Assert.That(rec.Summary, Does.Contain("card was closed"));
+            Assert.That(rec.Values["firstWayRollDeg"], Is.EqualTo(Ground + Mount).Within(0.02), "the first way kept");
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4));
+        });
+    }
+
+    [Test]
     public void A_save_that_fails_is_told_by_its_kind()
     {
         Assert.Multiple(() =>

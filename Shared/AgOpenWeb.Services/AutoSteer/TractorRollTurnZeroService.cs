@@ -127,7 +127,7 @@ public sealed class TractorRollTurnZeroService
     private bool _closed;                     // AgOpenWeb's stop has ended it: nothing more is told or recorded
     private volatile bool _watching;          // the Roll step or the card is shown: the fixes are looked at
     private bool _wizardWatches;              // host loop: the Roll step is shown
-    private long _cardUntilMs;                // host loop: the card is taken as open until then
+    private long _cardUntilMs;                // the card is taken as open until then: written by the host loop under the gate (OnFix reads it)
     private bool _cardWatches;                // host loop: the card was open at the last look
     private int _tellPosted;                  // 1 while a post to tell what waits has not run
     private bool _started;
@@ -178,11 +178,13 @@ public sealed class TractorRollTurnZeroService
     }
 
     /// <summary>Tells what waits now (host loop), as every command does first: the step's <i>Zero Roll</i> calls it before
-    /// it looks at <see cref="UnderWay"/>. True when something was told.</summary>
-    public bool Deliver()
+    /// it looks at <see cref="UnderWay"/>. True when something was told; <paramref name="zeroKept"/> true when what was told
+    /// kept a zero (a refusal, a stop or the 30 minutes over keep none: a Zero Roll pressed then still sets its own; Sourcery
+    /// on fork #674).</summary>
+    public bool Deliver(out bool zeroKept)
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
-        bool told = TellWaiting();
+        bool told = TellWaiting(out zeroKept);
         if (told) PublishView(NowMs());
         return told;
     }
@@ -284,7 +286,7 @@ public sealed class TractorRollTurnZeroService
         // the lease before is looked at first: a watch that comes after CardWatchMs without one (a screen held up, then
         // back) stops a run started on the card before it opens the card again (Sourcery on fork #674)
         if (_cardWatches && _cardUntilMs <= now) UpdateWatching(now);
-        _cardUntilMs = now + CardWatchMs;
+        lock (_gate) _cardUntilMs = now + CardWatchMs;
         UpdateWatching(now);
     }
 
@@ -293,7 +295,7 @@ public sealed class TractorRollTurnZeroService
     public void CloseCard()
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
-        _cardUntilMs = 0;
+        lock (_gate) _cardUntilMs = 0;
         UpdateWatching(NowMs());
     }
 
@@ -402,11 +404,14 @@ public sealed class TractorRollTurnZeroService
     public string? ZeroNow(double rollRead)
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
-        bool told = Deliver();
+        Deliver(out bool kept);
         // still under way after what waited was told (its first way measured): said, never left without a word (Sourcery
         // on fork #674: the first way told, Zero Now did nothing and said nothing)
         if (UnderWay) return "Zero by turning round is under way: Cancel it first.";
-        if (told) return null;   // a run's end, told by its own words (the card's toast, the wizard's step)
+        // a zero kept by turning round, told by its own words (the card's toast, the wizard's step), is not put over; a
+        // refusal or a stop told first keeps none, and the zero asked for is set after it (Sourcery on fork #674: it was
+        // dropped then, with nothing said)
+        if (kept) return null;
         string? say = ZeroAndSave(_store, _config, _logger, rollRead);
         ZeroNowSet?.Invoke(_store.Ahrs.RollZero);
         return say;
@@ -493,7 +498,11 @@ public sealed class TractorRollTurnZeroService
             _live = FixOf(data, run);
             _liveMs = nowMs;
             _hasLive = true;
-            if (_run != null && _rule.Add(_live, nowMs, run.RightM, run.Invert, run.AheadM) is { } found)
+            // a run started on the card goes on only while the card is taken as open: one not heard from for CardWatchMs
+            // takes no more fixes, so none ends it with a zero kept and saved before the host loop's look stops it
+            // (Sourcery on fork #674: up to a look's 200 ms, more with the host loop held up)
+            bool cardGone = _run is { Place: TractorRollTurnPlace.RollCard } && nowMs >= _cardUntilMs;
+            if (_run != null && !cardGone && _rule.Add(_live, nowMs, run.RightM, run.Invert, run.AheadM) is { } found)
             {
                 _news.Enqueue((found, run, null));
                 if (_rule.Step == RollTurnStep.Idle) _run = null;
@@ -574,10 +583,14 @@ public sealed class TractorRollTurnZeroService
     }
 
     // What waits, told in the order it was found (host loop); true when something was.
-    private bool TellWaiting()
+    private bool TellWaiting() => TellWaiting(out _);
+
+    // As above; kept: what was told kept a zero.
+    private bool TellWaiting(out bool kept)
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
         bool told = false;
+        kept = false;
         while (true)
         {
             (RollTurnNews News, Run Run, string? StoppedBy) item;
@@ -585,7 +598,7 @@ public sealed class TractorRollTurnZeroService
             {
                 if (_closed || !_news.TryDequeue(out item)) return told;
             }
-            Tell(item.News, item.Run, item.StoppedBy);
+            kept |= Tell(item.News, item.Run, item.StoppedBy);
             told = true;
         }
     }
@@ -594,8 +607,9 @@ public sealed class TractorRollTurnZeroService
         double.IsFinite(v) ? v.ToString("F" + d, CultureInfo.InvariantCulture) : "-";
 
     // What the run came to: a zero kept written to the live setting, the operator told, the log and the calibration
-    // history given every value measured (Renato's rule: a value thrown away is measured again). Host loop.
-    private void Tell(RollTurnNews n, Run run, string? stoppedBy)
+    // history given every value measured (Renato's rule: a value thrown away is measured again). Host loop; true when a
+    // zero was kept.
+    private bool Tell(RollTurnNews n, Run run, string? stoppedBy)
     {
         // A zero found by a run's last fix is told here after: a profile loaded, Invert roll or the zero changed between
         // the two, it was worked out with settings no longer in use, and is not kept (Sourcery on fork #656).
@@ -612,7 +626,7 @@ public sealed class TractorRollTurnZeroService
                 _logger.LogInformation("[{Where}] Roll zero by turning round: first way {R}° as sent ({N} fixes, sd {Sd}°, heading {H}°)",
                     Where(run.Place), F(n.First.Value.RollDeg, 2), n.First.Value.Count, F(n.First.Value.SdDeg, 3), F(n.First.Value.HeadingDeg, 1));
                 Ended?.Invoke(new TractorRollTurnEnded(n, say, run.Place));
-                return;   // the record is made when it ends, with this way in it
+                return false;   // the record is made when it ends, with this way in it
             case RollTurnEnd.Kept:
                 say = $"Roll zero {F(n.ZeroDeg, 2)}° kept (was {F(run.ZeroBefore, 2)}°). The ground there tilts {F(n.GroundDeg, 1)}°."
                     + (run.Place == TractorRollTurnPlace.RollCard ? "" : " It is saved when the wizard ends.");
@@ -642,7 +656,7 @@ public sealed class TractorRollTurnZeroService
         lock (_gate)
         {   // the stop closes the history after this: a zero kept goes in with its record, or neither does (Sourcery on
             // fork #656: the zero was written before the record was looked at, and kept with none)
-            if (_closed) return;
+            if (_closed) return false;
             if (n.End == RollTurnEnd.Kept)
             {
                 _store.Ahrs.RollZero = n.ZeroDeg;
@@ -658,6 +672,7 @@ public sealed class TractorRollTurnZeroService
             F(n.Second?.RollDeg ?? double.NaN, 2), F(n.Second?.SdDeg ?? double.NaN, 3), n.Second?.Count ?? 0, F(n.Second?.HeadingDeg ?? double.NaN, 1),
             F(n.TurnDeg, 1), F(n.ApartAcrossM, 2), F(n.ApartAlongM, 2));
         Ended?.Invoke(new TractorRollTurnEnded(n, say, run.Place));
+        return n.End == RollTurnEnd.Kept;
     }
 
     // The vehicle profile saved with the zero the card kept (host loop): what to tell the operator. A save that fails
