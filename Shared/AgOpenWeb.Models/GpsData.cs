@@ -46,7 +46,8 @@ public class GpsData
     /// <summary>
     /// <see cref="ImuRoll"/> as the receiver or the IMU sent it, before Invert roll and Roll zero; NaN when
     /// <see cref="RollRead"/> is false. Fork only: Zero Roll takes the zero from it, so a roll calibrated with the
-    /// settings before a change is never added to the zero again.
+    /// settings before a change is never added to the zero again, and the roll zero by turning round takes its rolls
+    /// from it, whatever settings the fix was calibrated with.
     /// </summary>
     public double RollSent { get; set; } = double.NaN;
 

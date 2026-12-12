@@ -245,6 +245,44 @@ public class ImuRollTests
         });
     }
 
+    // Fork, after Sourcery's seventeenth review of fork #674: the state keeps the last fix's sentence roll until the next
+    // fix, so a snapshot made with the GPS silent (a PGN 253 switch change) read it as the tractor's roll now.
+
+    // A PGN 253 with no IMU roll (8888) and the switches' byte as given, so a change of it makes a snapshot.
+    private void SteerSwitches(byte switches)
+    {
+        var p = Packet(PgnNumbers.AUTOSTEER_DATA, 0, 8888);
+        p[11] = switches;
+        p[13] = 0;
+        for (int i = 2; i <= 12; i++) p[13] += p[i];
+        Raise(p);
+    }
+
+    [Test]
+    public void A_snapshot_made_with_the_gps_silent_a_second_carries_no_roll_read()
+    {
+        _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);
+        SteerSwitches(0x01);
+        SteerSwitches(0x03);   // a switch changed: a snapshot, the fix just heard
+        var fresh = _steer.LatestSnapshot!.Value;
+        Assert.Multiple(() =>
+        {
+            Assert.That(fresh.RollRead, Is.True);
+            Assert.That(fresh.RollSent, Is.EqualTo(1.25).Within(1e-9));
+        });
+
+        Thread.Sleep((int)AutoSteerService.ImuRollStaleMs + 100);
+        SteerSwitches(0x01);   // the GPS silent since
+        var silent = _steer.LatestSnapshot!.Value;
+        Assert.Multiple(() =>
+        {
+            Assert.That(silent.Number, Is.GreaterThan(fresh.Number));
+            Assert.That(silent.RollRead, Is.False, "the last fix's roll, 1.1 s old, is not the tractor's now");
+            Assert.That(silent.RollSent, Is.NaN);
+            Assert.That(silent.Roll, Is.Zero);
+        });
+    }
+
     [Test]
     public void The_tools_parser_gives_the_roll_as_sent_too()
     {

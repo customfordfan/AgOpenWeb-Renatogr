@@ -395,20 +395,31 @@ public class AutoSteerService : IAutoSteerService
     /// <summary>IMU roll or heading older than this is dropped (the module stopped sending it).</summary>
     internal const long ImuRollStaleMs = 1000;
 
-    /// <summary>The roll a fix carries: the sentence's own, else a fresh IMU roll, else 0 (<paramref name="read"/>
-    /// false: none was read); <paramref name="sent"/> is that roll as it was sent, before Invert roll and Roll zero (NaN
-    /// when none was read; fork, <see cref="GpsData.RollSent"/>), and <paramref name="sentAgeMs"/> how old it is (0 for
-    /// the sentence's own; fork, <see cref="GpsData.RollSentAgeMs"/>).</summary>
-    private double FixRoll(out bool read, out double sent, out long sentAgeMs)
+    // When the last fix was published (fork): the state keeps its sentence's roll until the next fix, so a snapshot made
+    // with the GPS silent (a PGN 253 switch change) read it as the tractor's now; older than ImuRollStaleMs it is none
+    // (Sourcery on fork #674).
+    private long _fixPublishedAtMs = NoImuRoll;
+
+    /// <summary>The roll a fix carries at <paramref name="nowMs"/>: the sentence's own (its fix published within
+    /// <see cref="ImuRollStaleMs"/>), else a fresh IMU roll, else 0 (<paramref name="read"/> false: none was read);
+    /// <paramref name="sent"/> is that roll as it was sent, before Invert roll and Roll zero (NaN when none was read;
+    /// fork, <see cref="GpsData.RollSent"/>), and <paramref name="sentAgeMs"/> how old it is (0 for the sentence's own as
+    /// its fix is published; fork, <see cref="GpsData.RollSentAgeMs"/>).</summary>
+    private double FixRoll(long nowMs, out bool read, out double sent, out long sentAgeMs)
     {
         read = true;
         sentAgeMs = 0;
         if (_state.RollValid)
         {
-            sent = _state.RollSent;
-            return _state.Roll;
+            long fixAge = nowMs - Volatile.Read(ref _fixPublishedAtMs);
+            if (fixAge <= ImuRollStaleMs)
+            {
+                sentAgeMs = Math.Max(0, fixAge);
+                sent = _state.RollSent;
+                return _state.Roll;
+            }
         }
-        long age = Environment.TickCount64 - Volatile.Read(ref _imuRollAtMs);
+        long age = nowMs - Volatile.Read(ref _imuRollAtMs);
         read = age <= ImuRollStaleMs;
         sent = double.NaN;
         if (!read) return 0;
@@ -1168,6 +1179,8 @@ public class AutoSteerService : IAutoSteerService
             imuHeading = moduleHeading;
         }
 
+        long publishedMs = Environment.TickCount64;
+        Volatile.Write(ref _fixPublishedAtMs, publishedMs);
         var gpsData = new GpsData
         {
             CurrentPosition = new Position
@@ -1182,7 +1195,7 @@ public class AutoSteerService : IAutoSteerService
             SatellitesInUse = _state.Satellites,
             Hdop = _state.Hdop,
             DifferentialAge = _state.DifferentialAge,
-            ImuRoll = FixRoll(out bool rollRead, out double rollSent, out long rollSentAgeMs),
+            ImuRoll = FixRoll(publishedMs, out bool rollRead, out double rollSent, out long rollSentAgeMs),
             RollRead = rollRead,
             RollSent = rollSent,
             RollSentAgeMs = rollSentAgeMs,
@@ -1405,19 +1418,26 @@ public class AutoSteerService : IAutoSteerService
 
     private void NotifyStateUpdated()
     {
-        var snapshot = CreateSnapshot();
-        _latestSnapshot = snapshot;
+        VehicleStateSnapshot snapshot;
+        // numbered and read in one step (fork): the GPS cycle and the PGN 253 receive threads both make them, and one
+        // numbered first that read the state after the next one did carried a newer roll under the lower number, which
+        // the Roll step let go (Sourcery on fork #674). Raised outside it: the step keeps the highest number it is given.
+        lock (_snapshotGate)
+        {
+            snapshot = CreateSnapshot();
+            _latestSnapshot = snapshot;
+        }
         StateUpdated?.Invoke(this, snapshot);
     }
 
-    // The number of the last snapshot made (fork): taken before the state is read, so a later number read it later or
-    // at the same time (VehicleStateSnapshot.Number).
+    // The number of the last snapshot made (fork): a later number read the state later (VehicleStateSnapshot.Number).
     private long _snapshotNumber;
+    private readonly object _snapshotGate = new();
 
     private VehicleStateSnapshot CreateSnapshot()
     {
-        long number = Interlocked.Increment(ref _snapshotNumber);
-        double roll = FixRoll(out bool rollRead, out double rollSent, out _);
+        long number = ++_snapshotNumber;   // under _snapshotGate
+        double roll = FixRoll(Environment.TickCount64, out bool rollRead, out double rollSent, out _);
         return new VehicleStateSnapshot
         {
             Number = number,

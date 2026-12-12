@@ -225,6 +225,25 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void The_run_takes_each_fix_s_roll_as_sent_whatever_settings_it_was_calibrated_with()
+    {
+        // Sourcery on fork #674: the run took the roll back to as sent from the calibrated one with its own settings, so
+        // a fix calibrated with the settings before a change (made on the GPS thread, heard after the run started) was
+        // counted as another roll. Here every fix's calibrated roll is off what its settings give (3° the first way, 1° the
+        // second): the zero and the ground's roll are the same.
+        Press("TurnRoundStart");
+        Stand(Ground + Mount, 95, spoil: (_, f) => { f.ImuRoll += 3; return f; });
+        Press("TurnRoundSecond");
+        Stand(-Ground + Mount, 275, 0.05, -0.1, spoil: (_, f) => { f.ImuRoll += 1; return f; });
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "from the rolls as sent");
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Values["groundRollDeg"],
+                Is.EqualTo(Ground).Within(0.02));
+        });
+    }
+
+    [Test]
     public void Invert_roll_or_the_zero_changed_under_it_stops_it_with_what_it_measured()
     {
         Press("TurnRoundStart");
@@ -991,6 +1010,29 @@ public class TractorRollTurnZeroTests
         });
         Assert.That(_service.ZeroNow(), Is.Null);
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.72).Within(1e-9));
+    }
+
+    [Test]
+    public void Zero_Now_takes_every_fix_of_the_last_second_however_many_come()
+    {
+        // Sourcery on fork #674: 128 rolls were kept, so above 128 fixes a second the level was taken from the newest part
+        // of the second. They are added up by when they were measured now: 200 fixes 4 ms apart, 60 at 2° then 140 at 0°.
+        _step.IsActive = false;
+        for (int i = 0; i < 200; i++)
+        {
+            _now += 4;
+            _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, Fix(0, 0, 95, i < 60 ? 2 : 0));
+        }
+        Assert.That(_service.TryLevelRoll(out double sent, out int readings), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(readings, Is.EqualTo(200), "every fix of the second");
+            Assert.That(sent, Is.EqualTo(60 * 2.0 / 200).Within(1e-9), "their mean, not the newest 128's (0)");
+        });
+
+        // a second on, none of them is in it
+        _now += TractorRollTurnZeroService.LevelRollWindowMs;
+        Assert.That(_service.TryLevelRoll(out _, out _), Is.False);
     }
 
     [Test]

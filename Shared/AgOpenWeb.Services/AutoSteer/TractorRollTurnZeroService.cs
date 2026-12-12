@@ -110,10 +110,12 @@ public sealed class TractorRollTurnZeroService
     /// fixes carried as sent in this last stretch (<see cref="TryLevelRoll"/>), never from the roll the screen shows: a
     /// press with none heard in it (the GPS or the IMU silent, no roll yet) is refused.</summary>
     public const long LevelRollWindowMs = 1_000;
-    /// <summary>How many of the last fixes' rolls are kept for <see cref="TryLevelRoll"/>: a second of fixes at up to
-    /// 100 Hz (a receiver sends 10 Hz, <c>Connections.GpsUpdateRate</c>, a dual one up to 50 Hz; Sourcery on fork #674:
-    /// 32 kept less than the second at more than 32 Hz).</summary>
-    internal const int LevelRollsKept = 128;
+    /// <summary>The rolls kept for <see cref="TryLevelRoll"/> are added up by when they were measured, in stretches this
+    /// long (ms): the whole last second is there whatever the fix rate (Sourcery on fork #674: one roll a place, 32 and
+    /// then 128 kept less than the second at a higher rate), to within one stretch at its old end.</summary>
+    internal const long LevelRollStretchMs = 10;
+    /// <summary>How many stretches of <see cref="LevelRollStretchMs"/> are kept: more than the last second and one more.</summary>
+    internal const int LevelRollStretches = 128;
 
     private const double MpsToKmh = 3.6;
 
@@ -139,9 +141,9 @@ public sealed class TractorRollTurnZeroService
     private bool _cardWatches;                // host loop: the card was open at the last look
     private int _tellPosted;                  // 1 while a post to tell what waits has not run
     private readonly object _rollsGate = new();   // the last fixes' rolls as sent: the receive thread adds, the host loop reads
-    private readonly double[] _rollsSent = new double[LevelRollsKept];
-    private readonly long[] _rollsMs = new long[LevelRollsKept];
-    private int _rollsNext, _rollsCount;
+    private readonly long[] _rollsStretch = new long[LevelRollStretches];   // the stretch each place holds (its start / StretchMs)
+    private readonly double[] _rollsSum = new double[LevelRollStretches];   // the rolls as sent measured in it, added up
+    private readonly int[] _rollsCount = new int[LevelRollStretches];       // and how many (0: the place is empty)
     private bool _started;
     private TractorRollTurnView _view = TractorRollTurnView.None;
 
@@ -464,32 +466,43 @@ public sealed class TractorRollTurnZeroService
             // it), and a clock read before a wait for the gate is older than what was added meanwhile (Sourcery on fork
             // #674: the first one out of the second ended the look)
             long now = NowMs();
-            for (int i = 0; i < _rollsCount; i++)
+            for (int i = 0; i < LevelRollStretches; i++)
             {
-                long age = now - _rollsMs[i];
-                if (age < 0 || age >= LevelRollWindowMs) continue;
-                sum += _rollsSent[i];
-                readings++;
+                if (_rollsCount[i] == 0) continue;
+                long start = _rollsStretch[i] * LevelRollStretchMs;
+                // a stretch counts when every roll in it is under a second old: the second, to a stretch at its old end
+                if (start > now || now - start >= LevelRollWindowMs) continue;
+                sum += _rollsSum[i];
+                readings += _rollsCount[i];
             }
         }
         sentDeg = readings > 0 ? sum / readings : double.NaN;
         return readings > 0;
     }
 
-    // A fix's roll as sent kept, with when it was measured (the thread that receives it): when the fix was heard, less
+    // A fix's roll as sent kept, by when it was measured (the thread that receives it): when the fix was heard, less
     // how old its roll was then (a steer module's or an IMU module's roll is carried by every fix for up to
     // AutoSteerService.ImuRollStaleMs, a second; stamped as heard, one almost two seconds old was in the last second:
-    // Sourcery on fork #674).
+    // Sourcery on fork #674). Added into the stretch it was measured in; a place that held an older stretch is that
+    // one's now, and a roll older than the stretch its place holds (more than the places' span) is let go.
     private void KeepRollSent(GpsData d, long nowMs)
     {
         if (!d.RollRead || !double.IsFinite(d.RollSent)) return;
         long measuredMs = nowMs - Math.Max(0, d.RollSentAgeMs);
+        long stretch = Math.DivRem(measuredMs, LevelRollStretchMs, out long rest);
+        if (rest < 0) stretch--;   // the stretch below, for a time before 0 (a clock the tests set)
+        int place = (int)(((stretch % LevelRollStretches) + LevelRollStretches) % LevelRollStretches);
         lock (_rollsGate)
         {
-            _rollsSent[_rollsNext] = d.RollSent;
-            _rollsMs[_rollsNext] = measuredMs;
-            _rollsNext = (_rollsNext + 1) % LevelRollsKept;
-            if (_rollsCount < LevelRollsKept) _rollsCount++;
+            if (_rollsCount[place] > 0 && _rollsStretch[place] > stretch) return;
+            if (_rollsCount[place] == 0 || _rollsStretch[place] != stretch)
+            {
+                _rollsStretch[place] = stretch;
+                _rollsSum[place] = 0;
+                _rollsCount[place] = 0;
+            }
+            _rollsSum[place] += d.RollSent;
+            _rollsCount[place]++;
         }
     }
 
@@ -641,13 +654,14 @@ public sealed class TractorRollTurnZeroService
     }
 
     // The rule's fix from the tractor's: its heading the receiver's with the dual heading offset added (none without the
-    // antennas' heading), its roll taken back to as sent with the run's settings (none when not read).
+    // antennas' heading), its roll as sent (GpsData.RollSent; none when not read). Taken back from the calibrated roll with
+    // the run's settings, a fix calibrated with the settings before a change and heard after the run started was counted
+    // as another roll (Sourcery on fork #674).
     private static RollTurnFix FixOf(GpsData d, Run run)
     {
         var p = d.CurrentPosition;
         double heading = d.HasDualHeading ? Normalize(p.Heading + run.DualOffsetDeg) : double.NaN;
-        double calibrated = d.ImuRoll + run.ZeroBefore;   // the parser's: (invert ? -sent : sent) - zero
-        double roll = d.RollRead && double.IsFinite(d.ImuRoll) ? (run.Invert ? -calibrated : calibrated) : double.NaN;
+        double roll = d.RollRead && double.IsFinite(d.RollSent) ? d.RollSent : double.NaN;
         return new RollTurnFix(p.Latitude, p.Longitude, d.FixQuality, p.Speed * MpsToKmh, heading, d.HasDualHeading, roll);
     }
 

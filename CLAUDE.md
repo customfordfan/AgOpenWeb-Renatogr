@@ -596,8 +596,14 @@ told as the tool profile or the AutoSteer settings not saved). After its eighth 
 the receiver or the IMU sent it, before *Invert roll* and the zero (`GpsData.RollSent`, kept as each fix is published:
 `VehicleState.RollSent`, set by `NmeaParserServiceFast.CalibrateRoll` before `ApplyAhrsRollCalibration`, and the IMU's raw
 roll in `AutoSteerService.FixRoll`): the service keeps the last fixes' (`KeepRollSent`, on the receive thread under its own
-lock; `LevelRollsKept`, 128, a second at up to 100 Hz) and the zero is the one that makes their mean over the last second read 0° (`TryLevelRoll`, `LevelRollWindowMs`,
-1 s; a roll kept by when it was measured, a steer module's or an IMU module's carried by the fixes after it going by its own age, `GpsData.RollSentAgeMs`, and each kept roll judged on its own with the clock read under the lock, Sourcery's sixteenth review; `LevelZero`: the roll as sent, or its opposite with *Invert roll*). It was the roll the screen showed added to the zero,
+lock, added up by the 10 ms they were measured in, `LevelRollStretchMs`, so the whole second is there at any fix rate,
+Sourcery's seventeenth review) and the zero is the one that makes their mean over the last second read 0° (`TryLevelRoll`, `LevelRollWindowMs`,
+1 s; a roll kept by when it was measured, a steer module's or an IMU module's carried by the fixes after it going by its own age, `GpsData.RollSentAgeMs`, and each kept roll judged on its own with the clock read under the lock, Sourcery's sixteenth review; `LevelZero`: the roll as sent, or its opposite with *Invert roll*). The run by turning round
+takes each fix's roll as sent too (`FixOf`: taken back from the calibrated roll with the run's settings, a fix calibrated
+with the settings before a change was another roll), a snapshot's roll is none once the last fix is a second old
+(`AutoSteerService.FixRoll`: the state kept the last sentence's roll, and a PGN 253 switch change with the GPS silent read
+it as now), and the snapshots are numbered and read in one step (`NotifyStateUpdated`, so a higher number read the state
+later; Sourcery's seventeenth review). It was the roll the screen showed added to the zero,
 so a double tap, a command sent again, a roll the screen read with the zero or *Invert roll* before a change, a fix
 calibrated with the settings before it, or a GPS gone silent added a roll twice or an old one (a count of the fixes heard
 since a change, then a wait of 1.5 s, were tried first and each left a way in). Now a second press gives the same zero,

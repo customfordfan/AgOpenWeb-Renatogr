@@ -337,8 +337,8 @@ public readonly struct VehicleStateSnapshot
     public double DifferentialAge { get; init; }
 
     public double Roll { get; init; }
-    /// <summary>Fork: whether <see cref="Roll"/> was read (the fix's sentence or a fresh IMU reading carried one): 0 with
-    /// none read is no roll (<c>GpsData.RollRead</c>).</summary>
+    /// <summary>Fork: whether <see cref="Roll"/> was read (the last fix's sentence, published within a second, or a fresh
+    /// IMU reading carried one): 0 with none read is no roll (<c>GpsData.RollRead</c>).</summary>
     public bool RollRead { get; init; }
     /// <summary>Fork: <see cref="Roll"/> as the receiver or the IMU sent it, before <i>Invert roll</i> and the roll zero
     /// (<c>GpsData.RollSent</c>); NaN when none was read. Beside <see cref="Roll"/> it says which settings the
@@ -347,7 +347,8 @@ public readonly struct VehicleStateSnapshot
     public double RollSent { get; init; }
     /// <summary>Fork: the order the AutoSteer service made its snapshots in, from 1 (0: not numbered, a test's own). They
     /// are made on the GPS thread and on the PGN 253 receive threads, so one made first can be handed over after a later
-    /// one: a subscriber that keeps the last one compares this (the Roll step; Sourcery on fork #674).</summary>
+    /// one: a subscriber that keeps the last one compares this (the Roll step; Sourcery on fork #674). Numbered and read
+    /// in one step, so a higher number read the state later.</summary>
     public long Number { get; init; }
     public double Pitch { get; init; }
     public double YawRate { get; init; }
