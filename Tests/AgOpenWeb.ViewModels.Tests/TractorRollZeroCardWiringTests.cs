@@ -55,6 +55,7 @@ public class TractorRollZeroCardWiringTests
         _state = new ApplicationState();
         _config = Substitute.For<IConfigurationService>();
         _config.Store.Returns(_store);
+        AnswerSaves();
         _gps = Substitute.For<IGpsService>();
         _service = new TractorRollTurnZeroService(_gps, _store, new InlineUiDispatcher(),
             new OneTimerFactory(), NullLogger<TractorRollTurnZeroService>.Instance, _config);
@@ -121,6 +122,25 @@ public class TractorRollZeroCardWiringTests
         }
     }
 
+    // What the save tells this save's caller (IConfigurationService.SaveProfiles with a ProfilesSaveOutcome): the vehicle
+    // profile not written, every save done, and a throw after that; set by a test, a save that worked by definition.
+    private bool _saveNotSaved, _saveWritten;
+    private Exception? _saveThrows;
+
+    private void AnswerSaves()
+    {
+        _saveNotSaved = false;
+        _saveWritten = false;
+        _saveThrows = null;
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>())).Do(ci =>
+        {
+            var outcome = ci.Arg<ProfilesSaveOutcome>();
+            outcome.VehicleProfileNotSaved = _saveNotSaved;
+            outcome.ProfilesWritten = _saveWritten;
+            if (_saveThrows != null) throw _saveThrows;
+        });
+    }
+
     [Test]
     public void The_card_s_commands_reach_the_service_and_a_whole_run_on_them_saves_the_zero()
     {
@@ -154,7 +174,7 @@ public class TractorRollZeroCardWiringTests
         {
             Assert.That(_service.UnderWay, Is.False);
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "the mean of the two ways");
-            _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta");
+            _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta", Arg.Any<ProfilesSaveOutcome>());
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Values["onTheCard"], Is.EqualTo(1));
         });
     }
@@ -189,7 +209,7 @@ public class TractorRollZeroCardWiringTests
         Assert.Multiple(() =>
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.134).Within(1e-9));
-            _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta");
+            _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta", Arg.Any<ProfilesSaveOutcome>());
             Assert.That(record, Is.Not.Null, "the calibration history gets it");
             Assert.That(record!.Outcome, Is.EqualTo(CalibrationOutcomes.Set));
             Assert.That(record.Summary, Is.EqualTo("Level set by Zero Now: the roll read 1.23°, Roll zero -1.10 -> 0.13."));
@@ -213,7 +233,7 @@ public class TractorRollZeroCardWiringTests
             Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo("Zero by turning round is under way: Cancel it first."));
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0), "not put over a run under way");
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZero), Is.Null);
-            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>());
         });
         Card("cancel");
         Assert.That(Roll("roll.zeroCalibrate"), Is.Null);
@@ -226,17 +246,17 @@ public class TractorRollZeroCardWiringTests
         // Sourcery on fork #674: a newer build's vehicle profile, or a save that threw, said nothing, and the zero was
         // gone at the next start
         Rolls(0.5);
-        _config.LastVehicleProfileNotSaved.Returns(true);
+        _saveNotSaved = true;
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero set, not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes."));
 
-        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
+        _saveThrows = new IOException("disk full");
         Rolls(0.4);
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero set, not saved (the disk refused it): it is in use until AgOpenWeb closes; save the vehicle profile."),
             "the kind of failure, never the exception's text, which can name the data folder (every screen hears a toast)");
 
-        _config.LastVehicleProfileNotSaved.Returns(false);   // written, then the tool profile's save threw
+        _saveNotSaved = false;   // written, then the tool profile's save threw
         Rolls(0.6);
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: the disk refused it)."));
@@ -258,7 +278,7 @@ public class TractorRollZeroCardWiringTests
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.0), "not changed");
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZero), Is.Null, "nothing recorded");
-            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>());
             Assert.That(_store.HasUnsavedChanges, Is.False);
         });
     }
@@ -275,7 +295,7 @@ public class TractorRollZeroCardWiringTests
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.3), "not changed");
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZero), Is.Null, "nothing recorded");
-            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>());
         });
     }
 }

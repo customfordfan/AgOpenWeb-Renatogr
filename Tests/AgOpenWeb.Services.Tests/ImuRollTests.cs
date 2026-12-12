@@ -30,6 +30,7 @@ public class ImuRollTests
     private List<double> _rolls = null!;
     private List<bool> _read = null!;
     private List<double> _sent = null!;
+    private List<long> _sentAge = null!;
 
     [SetUp]
     public void SetUp()
@@ -39,11 +40,13 @@ public class ImuRollTests
         _rolls = new List<double>();
         _read = new List<bool>();
         _sent = new List<double>();
+        _sentAge = new List<long>();
         gps.When(g => g.UpdateGpsData(Arg.Any<GpsData>())).Do(ci =>
         {
             _rolls.Add(ci.Arg<GpsData>().ImuRoll);
             _read.Add(ci.Arg<GpsData>().RollRead);
             _sent.Add(ci.Arg<GpsData>().RollSent);
+            _sentAge.Add(ci.Arg<GpsData>().RollSentAgeMs);
         });
         _config = new ConfigurationStore();
         _steer = new AutoSteerService(Substitute.For<ITrackGuidanceService>(), _udp, gps, _config);
@@ -221,6 +224,24 @@ public class ImuRollTests
             Assert.That(_sent[2], Is.NaN);
             Assert.That(_sent[3], Is.EqualTo(2.5).Within(1e-9));
             Assert.That(_rolls[3], Is.EqualTo(-3.0).Within(1e-9));
+        });
+    }
+
+    // Fork, after Sourcery's sixteenth review of fork #674: a module's roll is carried by every fix until it is a second
+    // old, and Zero Now's last second goes by when it was measured, so each fix says how old its roll is.
+
+    [Test]
+    public void A_fix_says_how_old_its_roll_is()
+    {
+        _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);   // the sentence's own roll
+        SteerModuleRoll(25);
+        Thread.Sleep(300);
+        FeedPanda();                                                     // the module's, carried 0.3 s on
+        Assert.Multiple(() =>
+        {
+            Assert.That(_sentAge[0], Is.Zero, "the sentence's own");
+            Assert.That(_sent[1], Is.EqualTo(2.5).Within(1e-9));
+            Assert.That(_sentAge[1], Is.InRange(250L, AutoSteerService.ImuRollStaleMs), "the module's, as old as it is");
         });
     }
 

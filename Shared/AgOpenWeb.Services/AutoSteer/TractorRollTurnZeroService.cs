@@ -455,16 +455,19 @@ public sealed class TractorRollTurnZeroService
     /// (the GPS or the IMU silent, no roll read yet). Any thread; Zero Roll's and Zero Now's level (fork only).</summary>
     public bool TryLevelRoll(out double sentDeg, out int readings)
     {
-        long now = NowMs();
         double sum = 0;
         readings = 0;
         lock (_rollsGate)
         {
-            for (int k = 0; k < _rollsCount; k++)
+            // the clock read once the gate is held, and each roll kept judged on its own: they are kept in the order
+            // their fixes came, which is not the order they were measured in (a module's roll carried by the fixes after
+            // it), and a clock read before a wait for the gate is older than what was added meanwhile (Sourcery on fork
+            // #674: the first one out of the second ended the look)
+            long now = NowMs();
+            for (int i = 0; i < _rollsCount; i++)
             {
-                int i = (_rollsNext - 1 - k + LevelRollsKept) % LevelRollsKept;
                 long age = now - _rollsMs[i];
-                if (age < 0 || age >= LevelRollWindowMs) break;   // the newest first: the rest are older
+                if (age < 0 || age >= LevelRollWindowMs) continue;
                 sum += _rollsSent[i];
                 readings++;
             }
@@ -473,14 +476,18 @@ public sealed class TractorRollTurnZeroService
         return readings > 0;
     }
 
-    // A fix's roll as sent kept, with when it was heard (the thread that receives it).
+    // A fix's roll as sent kept, with when it was measured (the thread that receives it): when the fix was heard, less
+    // how old its roll was then (a steer module's or an IMU module's roll is carried by every fix for up to
+    // AutoSteerService.ImuRollStaleMs, a second; stamped as heard, one almost two seconds old was in the last second:
+    // Sourcery on fork #674).
     private void KeepRollSent(GpsData d, long nowMs)
     {
         if (!d.RollRead || !double.IsFinite(d.RollSent)) return;
+        long measuredMs = nowMs - Math.Max(0, d.RollSentAgeMs);
         lock (_rollsGate)
         {
             _rollsSent[_rollsNext] = d.RollSent;
-            _rollsMs[_rollsNext] = nowMs;
+            _rollsMs[_rollsNext] = measuredMs;
             _rollsNext = (_rollsNext + 1) % LevelRollsKept;
             if (_rollsCount < LevelRollsKept) _rollsCount++;
         }
@@ -774,10 +781,12 @@ public sealed class TractorRollTurnZeroService
         ILogger logger, string tag)
     {
         if (config == null) return (Saved.NoService, null);
+        // this save's own answer, never what another save left where every save writes it (Sourcery on fork #674)
+        var outcome = new ProfilesSaveOutcome();
         try
         {
-            config.SaveProfiles(store.ActiveVehicleProfileName, store.ActiveToolProfileName);
-            if (!config.LastVehicleProfileNotSaved) return (Saved.Yes, null);
+            config.SaveProfiles(store.ActiveVehicleProfileName, store.ActiveToolProfileName, outcome);
+            if (!outcome.VehicleProfileNotSaved) return (Saved.Yes, null);
             logger.LogWarning("[{Tag}] The roll zero was not saved: the vehicle profile '{Vehicle}' is of a newer AgOpenWeb's format, which this one leaves as it is",
                 tag, store.ActiveVehicleProfileName);
             return (Saved.NewerFormat, null);
@@ -786,12 +795,12 @@ public sealed class TractorRollTurnZeroService
         {
             // past every save: a subscriber of the save's notice threw, nothing failed to be written (Sourcery on fork
             // #674: told as the tool profile or the AutoSteer settings not saved)
-            if (config.LastProfilesWritten)
+            if (outcome.ProfilesWritten)
             {
                 logger.LogWarning(ex, "[{Tag}] The profiles were saved; something told of the save failed", tag);
-                return (config.LastVehicleProfileNotSaved ? Saved.NewerFormat : Saved.Yes, null);
+                return (outcome.VehicleProfileNotSaved ? Saved.NewerFormat : Saved.Yes, null);
             }
-            if (!config.LastVehicleProfileNotSaved)
+            if (!outcome.VehicleProfileNotSaved)
             {
                 logger.LogWarning(ex, "[{Tag}] The roll zero was saved with the vehicle profile; the tool profile or the AutoSteer settings were not saved", tag);
                 return (Saved.VehicleOnly, WhyNotSaved(ex));

@@ -248,19 +248,23 @@ public class HitchModelTests
         const string newer = "{ \"formatVersion\": 4, \"vehicle\": { \"wheelbase\": 2.7, \"somethingNew\": 1 } }";
         File.WriteAllText(path, newer);
         ConfigurationStore.Instance.MarkChanged();
-        _configService.SaveProfiles("Tractor", "Rig");
+        var outcome = new ProfilesSaveOutcome();
+        _configService.SaveProfiles("Tractor", "Rig", outcome);
         Assert.Multiple(() =>
         {
-            Assert.That(_configService.LastVehicleProfileNotSaved, Is.True);
+            Assert.That(outcome.VehicleProfileNotSaved, Is.True);
+            Assert.That(outcome.ProfilesWritten, Is.True, "the tool profile and the AutoSteer settings still saved");
             Assert.That(File.ReadAllText(path), Is.EqualTo(newer));
             // what was changed is still not saved (Sourcery on fork #674: the flag was cleared)
             Assert.That(ConfigurationStore.Instance.HasUnsavedChanges, Is.True);
         });
 
-        _configService.SaveProfiles("Other", "Rig");
+        var other = new ProfilesSaveOutcome();
+        _configService.SaveProfiles("Other", "Rig", other);
         Assert.Multiple(() =>
         {
-            Assert.That(_configService.LastVehicleProfileNotSaved, Is.False);
+            Assert.That(other.VehicleProfileNotSaved, Is.False);
+            Assert.That(outcome.VehicleProfileNotSaved, Is.True, "each save its own answer (Sourcery on fork #674)");
             Assert.That(File.Exists(Path.Combine(_vehiclesDir, "Other.json")), Is.True);
             Assert.That(ConfigurationStore.Instance.HasUnsavedChanges, Is.False);
         });
@@ -275,11 +279,12 @@ public class HitchModelTests
         _configService.ProfileSaved += throws;
         try
         {
-            Assert.Throws<InvalidOperationException>(() => _configService.SaveProfiles("Tractor", "Rig"));
+            var outcome = new ProfilesSaveOutcome();
+            Assert.Throws<InvalidOperationException>(() => _configService.SaveProfiles("Tractor", "Rig", outcome));
             Assert.Multiple(() =>
             {
-                Assert.That(_configService.LastProfilesWritten, Is.True);
-                Assert.That(_configService.LastVehicleProfileNotSaved, Is.False);
+                Assert.That(outcome.ProfilesWritten, Is.True);
+                Assert.That(outcome.VehicleProfileNotSaved, Is.False);
                 Assert.That(File.Exists(Path.Combine(_vehiclesDir, "Tractor.json")), Is.True);
                 Assert.That(File.Exists(Path.Combine(_toolsDir, "Rig.json")), Is.True);
             });
@@ -289,11 +294,12 @@ public class HitchModelTests
         // a save that throws before its saves are done is not one that got through them
         var blocked = Path.Combine(_toolsDir, "Blocked.json");
         Directory.CreateDirectory(blocked);   // a folder where the tool profile's file goes: its save throws
-        Assert.Catch(() => _configService.SaveProfiles("Tractor", "Blocked"));
+        var blockedOutcome = new ProfilesSaveOutcome();
+        Assert.Catch(() => _configService.SaveProfiles("Tractor", "Blocked", blockedOutcome));
         Assert.Multiple(() =>
         {
-            Assert.That(_configService.LastProfilesWritten, Is.False);
-            Assert.That(_configService.LastVehicleProfileNotSaved, Is.False, "the vehicle profile was written first");
+            Assert.That(blockedOutcome.ProfilesWritten, Is.False);
+            Assert.That(blockedOutcome.VehicleProfileNotSaved, Is.False, "the vehicle profile was written first");
         });
     }
 

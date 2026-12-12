@@ -397,18 +397,22 @@ public class AutoSteerService : IAutoSteerService
 
     /// <summary>The roll a fix carries: the sentence's own, else a fresh IMU roll, else 0 (<paramref name="read"/>
     /// false: none was read); <paramref name="sent"/> is that roll as it was sent, before Invert roll and Roll zero (NaN
-    /// when none was read; fork, <see cref="GpsData.RollSent"/>).</summary>
-    private double FixRoll(out bool read, out double sent)
+    /// when none was read; fork, <see cref="GpsData.RollSent"/>), and <paramref name="sentAgeMs"/> how old it is (0 for
+    /// the sentence's own; fork, <see cref="GpsData.RollSentAgeMs"/>).</summary>
+    private double FixRoll(out bool read, out double sent, out long sentAgeMs)
     {
         read = true;
+        sentAgeMs = 0;
         if (_state.RollValid)
         {
             sent = _state.RollSent;
             return _state.Roll;
         }
-        read = Environment.TickCount64 - Volatile.Read(ref _imuRollAtMs) <= ImuRollStaleMs;
+        long age = Environment.TickCount64 - Volatile.Read(ref _imuRollAtMs);
+        read = age <= ImuRollStaleMs;
         sent = double.NaN;
         if (!read) return 0;
+        sentAgeMs = Math.Max(0, age);
         double roll = Volatile.Read(ref _imuRoll);
         sent = roll;
         NmeaParserServiceFast.ApplyAhrsRollCalibration(ref roll, _configStore);
@@ -1178,9 +1182,10 @@ public class AutoSteerService : IAutoSteerService
             SatellitesInUse = _state.Satellites,
             Hdop = _state.Hdop,
             DifferentialAge = _state.DifferentialAge,
-            ImuRoll = FixRoll(out bool rollRead, out double rollSent),
+            ImuRoll = FixRoll(out bool rollRead, out double rollSent, out long rollSentAgeMs),
             RollRead = rollRead,
             RollSent = rollSent,
+            RollSentAgeMs = rollSentAgeMs,
             ImuPitch = _state.Pitch,
             ImuYawRate = _state.YawRate,
             ImuHeading = imuHeading,
@@ -1412,7 +1417,7 @@ public class AutoSteerService : IAutoSteerService
     private VehicleStateSnapshot CreateSnapshot()
     {
         long number = Interlocked.Increment(ref _snapshotNumber);
-        double roll = FixRoll(out bool rollRead, out double rollSent);
+        double roll = FixRoll(out bool rollRead, out double rollSent, out _);
         return new VehicleStateSnapshot
         {
             Number = number,

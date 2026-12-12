@@ -50,6 +50,14 @@ public class GpsData
     /// </summary>
     public double RollSent { get; set; } = double.NaN;
 
+    /// <summary>
+    /// How old <see cref="RollSent"/> was when the fix was published (ms): 0 for the sentence's own roll, the time since
+    /// it came for a steer module's or an IMU module's roll, which is carried by every fix until it is
+    /// <c>AutoSteerService.ImuRollStaleMs</c> old. Fork only: Zero Roll's last second goes by when the roll was measured,
+    /// not by when the fix that carried it came (Sourcery on fork #674).
+    /// </summary>
+    public long RollSentAgeMs { get; set; }
+
     /// <summary>IMU pitch angle in degrees (from $PANDA field 14)</summary>
     public double ImuPitch { get; set; }
 

@@ -67,11 +67,31 @@ public class TractorRollTurnZeroTests
     {
         _config = Substitute.For<IConfigurationService>();
         _config.Store.Returns(_store);
+        AnswerSaves();
         _service = new TractorRollTurnZeroService(_gps, _store, host, new OneTimerFactory(_timer),
             logger ?? NullLogger<TractorRollTurnZeroService>.Instance, _config) { NowMs = () => _now };
         _service.Start();
         _step = new RollCalibrationStepViewModel(_config) { RollTurn = _service };
         _step.IsActive = true;
+    }
+
+    // What the save tells this save's caller (IConfigurationService.SaveProfiles with a ProfilesSaveOutcome): the vehicle
+    // profile not written, every save done, and a throw after that; set by a test, a save that worked by definition.
+    private bool _saveNotSaved, _saveWritten;
+    private Exception? _saveThrows;
+
+    private void AnswerSaves()
+    {
+        _saveNotSaved = false;
+        _saveWritten = false;
+        _saveThrows = null;
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>())).Do(ci =>
+        {
+            var outcome = ci.Arg<ProfilesSaveOutcome>();
+            outcome.VehicleProfileNotSaved = _saveNotSaved;
+            outcome.ProfilesWritten = _saveWritten;
+            if (_saveThrows != null) throw _saveThrows;
+        });
     }
 
     // One fix of the tractor's: its rear axle's middle at (e, n) metres, its roll as sent, as the GPS service gives it
@@ -514,7 +534,7 @@ public class TractorRollTurnZeroTests
         Assert.Multiple(() =>
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "the mean of the two ways");
-            _config.Received(1).SaveProfiles("Maxxum 135", Arg.Any<string>());
+            _config.Received(1).SaveProfiles("Maxxum 135", Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>());
             Assert.That(ended.Select(e => e.Place), Is.All.EqualTo(TractorRollTurnPlace.RollCard), "toasts, not the wizard's words");
             Assert.That(ended.Select(e => e.News.End), Is.EqualTo(new[] { RollTurnEnd.FirstWayDone, RollTurnEnd.Kept }));
             Assert.That(ended[^1].Say, Does.Contain("kept (was -0.40").And.EndWith("Saved with the vehicle profile."));
@@ -537,7 +557,7 @@ public class TractorRollTurnZeroTests
         Stand(-Ground + Mount, 275, 0.05, -0.1);
         Assert.Multiple(() =>
         {
-            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>());
             Assert.That(_step.TestResult, Does.EndWith("It is saved when the wizard ends."));
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Values["onTheCard"], Is.EqualTo(0));
         });
@@ -718,9 +738,8 @@ public class TractorRollTurnZeroTests
     public void A_save_that_fails_leaves_the_zero_in_use_and_says_so()
     {
         _step.IsActive = false;
-        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>()))
-            .Do(_ => throw new IOException("Disk full writing '/home/farm/AgOpenWeb/VehicleProfiles/Maxxum 135.json'"));
-        _config.LastVehicleProfileNotSaved.Returns(true);   // the vehicle profile not written (its save threw)
+        _saveThrows = new IOException("Disk full writing '/home/farm/AgOpenWeb/VehicleProfiles/Maxxum 135.json'");
+        _saveNotSaved = true;   // the vehicle profile not written (its save threw)
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
         Assert.Multiple(() =>
@@ -739,8 +758,8 @@ public class TractorRollTurnZeroTests
         // Sourcery on fork #674: the tool profile's or the AutoSteer settings' save threw after the vehicle profile was
         // written, and the operator was told the zero was lost
         _step.IsActive = false;
-        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new UnauthorizedAccessException("Access to the path '/home/farm/AgOpenWeb' is denied."));
-        _config.LastVehicleProfileNotSaved.Returns(false);
+        _saveThrows = new UnauthorizedAccessException("Access to the path '/home/farm/AgOpenWeb' is denied.");
+        _saveNotSaved = false;
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
         Assert.Multiple(() =>
@@ -759,9 +778,9 @@ public class TractorRollTurnZeroTests
         // AutoSteer settings were all written, and the operator read that the tool profile or the AutoSteer settings
         // were not saved
         _step.IsActive = false;
-        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new InvalidOperationException("a listener failed"));
-        _config.LastVehicleProfileNotSaved.Returns(false);
-        _config.LastProfilesWritten.Returns(true);
+        _saveThrows = new InvalidOperationException("a listener failed");
+        _saveNotSaved = false;
+        _saveWritten = true;
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
         Assert.Multiple(() =>
@@ -776,7 +795,7 @@ public class TractorRollTurnZeroTests
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 3).Within(1e-9), "the roll as sent read as level");
 
         // a newer build's vehicle profile left as it is, then the subscriber's throw: told as not saved
-        _config.LastVehicleProfileNotSaved.Returns(true);
+        _saveNotSaved = true;
         Rolls(Mount - 2);
         Assert.That(_service.ZeroNow(), Does.Contain("newer AgOpenWeb"));
     }
@@ -844,7 +863,7 @@ public class TractorRollTurnZeroTests
         {
             Assert.That(ended.Select(e => e.News.End), Is.EqualTo(new[] { RollTurnEnd.FirstWayDone }), "no zero kept");
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4), "the zero as it was");
-            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ProfilesSaveOutcome>());
         });
         _timer.Fire();   // the look: the card closed, its run stopped with what it measured
         var rec = _store.Calibrations.Latest(CalibrationKinds.RollZeroTurned);
@@ -875,7 +894,7 @@ public class TractorRollTurnZeroTests
     public void A_vehicle_profile_of_a_newer_build_left_as_it_is_is_not_told_as_saved()
     {
         _step.IsActive = false;
-        _config.LastVehicleProfileNotSaved.Returns(true);
+        _saveNotSaved = true;
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
         Assert.Multiple(() =>
@@ -917,7 +936,7 @@ public class TractorRollTurnZeroTests
         // Sourcery on fork #674: the zero changed with the settings marked clean, and a save that did not write the vehicle
         // profile left nothing saying so
         _step.IsActive = false;
-        _config.LastVehicleProfileNotSaved.Returns(true);   // a newer build's vehicle profile: not written
+        _saveNotSaved = true;   // a newer build's vehicle profile: not written
         _store.HasUnsavedChanges = false;
         Rolls(0.1);
         Assert.That(_service.ZeroNow(), Does.Contain("not saved"));
@@ -1029,6 +1048,39 @@ public class TractorRollTurnZeroTests
         {
             Assert.That(sent, Is.EqualTo(0.4).Within(1e-9));
             Assert.That(readings, Is.EqualTo(10));
+        });
+    }
+
+    [Test]
+    public void The_last_second_goes_by_when_each_roll_was_measured_not_when_its_fix_came()
+    {
+        // Sourcery on fork #674: a steer module's or an IMU module's roll is carried by every fix for up to a second
+        // (AutoSteerService.ImuRollStaleMs), and was stamped as the fix was heard, so a roll almost two seconds old was in
+        // the last second; and the look stopped at the first roll out of the second, leaving out the ones measured later
+        // but carried by a fix that came before.
+        _step.IsActive = false;
+        var old = Fix(0, 0, 95, 3);
+        old.RollSentAgeMs = 990;   // the module's last roll, carried by a fix 0.99 s after it came
+        _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, old);
+        _now += 500;
+        Assert.That(_service.TryLevelRoll(out _, out _), Is.False, "measured 1.49 s ago");
+        Assert.That(_service.ZeroNow(), Is.EqualTo(TractorRollTurnZeroService.NoRollHeard));
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4), "not changed");
+
+        // a sentence's own roll, then a fix carrying a module's roll measured long before it: the newest kept is out of
+        // the second, the one before it in
+        _now += 2_000;
+        _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, Fix(0, 0, 95, 1.0));
+        _now += 100;
+        var carried = Fix(0, 0, 95, 5);
+        carried.RollSentAgeMs = 950;
+        _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, carried);
+        _now += 100;
+        Assert.That(_service.TryLevelRoll(out double sent, out int readings), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(readings, Is.EqualTo(1), "the sentence's roll, 0.2 s old; the module's 1.05 s");
+            Assert.That(sent, Is.EqualTo(1.0).Within(1e-9));
         });
     }
 
