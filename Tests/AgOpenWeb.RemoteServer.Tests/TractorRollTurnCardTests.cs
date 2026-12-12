@@ -54,7 +54,10 @@ public class TractorRollTurnCardTests
     [Test]
     public void It_ends_the_Status_frame_s_tail_always_written()
     {
-        byte[] none = WireCodec.EncodeStatus(Base), with = WireCodec.EncodeStatus(Base with { TractorRollTurn = Second });
+        var idle = new TractorRollTurnDto(0, 0, double.NaN, 0, 0, double.NaN, double.NaN, double.NaN);
+        byte[] none = WireCodec.EncodeStatus(Base with { TractorRollTurn = idle }),
+            with = WireCodec.EncodeStatus(Base with { TractorRollTurn = Second }),
+            noService = WireCodec.EncodeStatus(Base);
         int at = with.Length - TailBytes;
         Assert.Multiple(() =>
         {
@@ -74,6 +77,10 @@ public class TractorRollTurnCardTests
             Assert.That(BitConverter.ToSingle(none, at + 6), Is.EqualTo(0f));
             Assert.That(none[at + 10], Is.EqualTo(0));
             Assert.That(BitConverter.ToSingle(none, at + 11), Is.NaN);
+            // a host without the service (no provider: a rig's own backend), Sourcery on fork #674
+            Assert.That(noService.Length, Is.EqualTo(none.Length));
+            Assert.That(noService[at], Is.EqualTo(TractorRollTurnDto.NoService), "said as no service, not as none started");
+            Assert.That(noService[(at + 1)..], Is.EqualTo(none[(at + 1)..]), "the rest as with none looked at");
         });
     }
 
@@ -135,6 +142,7 @@ public class TractorRollTurnCardTests
             press('rc-turn');
             const ready = { place: 0, checks: 1 | 2 | 4 | 8 | 64, off: NaN, across: NaN, along: NaN };
             show('none', null);
+            show('no service', { place: 255, step: 0, checks: 0, off: NaN, across: NaN, along: NaN }); press('tt-go');
             show('ready', { step: 0, ...ready }); press('tt-go');
             show('first way', { place: 2, step: 1, left: 6.2, ...ready }); press('tt-go');
             show('turned', { place: 2, step: 2, first: 1.234, checks: 127, off: -2.4, across: 0.12, along: -0.5 }); press('tt-go'); press('tt-cancel');
@@ -146,6 +154,7 @@ public class TractorRollTurnCardTests
         Assert.That(run.Split('\n', StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[]
         {
             "none: [This AgOpenWeb does not send the roll zero by turning round: update it.] go=Zero by turning round disabled |",
+            "no service: [This AgOpenWeb has no roll zero by turning round.] go=Zero by turning round disabled |",
             "ready: [Not started] go=Zero by turning round | c1-ok=RTK fixed c2-ok=The antennas' heading ($PAOGI, a dual receiver) c3-ok=Standing still",
             "first way: [Measuring the first way] go=Measuring the first way… 7 s disabled cancel | c1-ok=RTK fixed c2-ok=The antennas' heading ($PAOGI, a dual receiver) c3-ok=Standing still",
             "turned: [First way measured: turn round] go=Turned round: measure the second way cancel | c1-ok=RTK fixed c2-ok=The antennas' heading ($PAOGI, a dual receiver) c3-ok=Standing still"

@@ -1157,9 +1157,10 @@ public static class WireCodec
         // u8, u8, f32, f32, u8, f32, f32, f32: the tractor's roll zero by turning round for the Tractor Roll Zero card
         // (TractorRollTurnDto: where the run under way was started, its step, the first way's roll as sent, the seconds to
         // go, the checks, the heading from turned round and the rear axle from the first spot, across and along; 0, 0, NaN,
-        // 0, 0, NaN, NaN, NaN with none looked at).
+        // 0, 0, NaN, NaN, NaN with none looked at; the place NoService from a host without the service, a rig's own, so
+        // the card offers no Start that does nothing: Sourcery on fork #674).
         var tt = s.TractorRollTurn;
-        w.Write((byte)(tt?.Place ?? 0));
+        w.Write(tt?.Place ?? TractorRollTurnDto.NoService);
         w.Write((byte)(tt?.Step ?? 0));
         w.Write((float)(tt?.FirstDeg ?? double.NaN));
         w.Write((float)(tt?.SecondsLeft ?? 0));

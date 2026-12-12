@@ -297,6 +297,7 @@ function renderRollCorr() {
 // which says so about every second (roll.turnRound|watch); closed, it says so at once (close), and a run started here
 // stops then, as leaving the wizard's step stops one started there. A zero kept here is saved at once, as Zero Roll's. ----
 const TT_WATCH_MS = 1000;   // how often the open card tells the host (it takes it as closed 5 s after the last)
+const TT_NO_SERVICE = 255;   // the Status frame's place from a host without the service (TractorRollTurnDto.NoService)
 const ttPanel = document.getElementById('tractorturn');
 let ttParent = 'rollcorr', ttWasOpen = false, ttWatchSent = -Infinity;
 function openTractorTurn(parent) {
@@ -317,7 +318,7 @@ document.getElementById('tt-x').addEventListener('pointerdown', e => { e.stopPro
 document.getElementById('tt-go').addEventListener('pointerdown', e => {
   e.stopPropagation();
   const t = statusBar && statusBar.tractorTurn;
-  if (!iHoldControl || !t) return;
+  if (!iHoldControl || !t || t.place === TT_NO_SERVICE) return;
   if (t.step === 0) transport.send('roll.turnRound|start');
   else if (t.step === 2) transport.send('roll.turnRound|second');
 });
@@ -336,10 +337,14 @@ function renderTractorTurn() {
   ttWasOpen = true;
   const now = performance.now();
   if (iHoldControl && now - ttWatchSent >= TT_WATCH_MS) { ttWatchSent = now; transport.send('roll.turnRound|watch'); }
-  const t = statusBar && statusBar.tractorTurn, step = t ? t.step || 0 : 0;
+  // a host without the service (a rig's own backend) sends the place TT_NO_SERVICE: no Start that does nothing (Sourcery
+  // on fork #674)
+  const sent = statusBar && statusBar.tractorTurn, none = !!sent && sent.place === TT_NO_SERVICE;
+  const t = none ? null : sent, step = t ? t.step || 0 : 0;
   const texts = t ? tractorTurnTexts(t) : null;
   const set = (id, text) => { document.getElementById(id).textContent = text; };
-  set('tt-step', !statusBar ? '' : !t ? tr('This AgOpenWeb does not send the roll zero by turning round: update it.')
+  set('tt-step', !statusBar ? '' : none ? tr('This AgOpenWeb has no roll zero by turning round.')
+    : !t ? tr('This AgOpenWeb does not send the roll zero by turning round: update it.')
     : t.place === 1 ? tr('Under way in the steer wizard: {s}', { s: texts.step }) : texts.step);
   drawRollTurnBox('tt-', t && tractorTurnBox(t));
   const go = document.getElementById('tt-go');

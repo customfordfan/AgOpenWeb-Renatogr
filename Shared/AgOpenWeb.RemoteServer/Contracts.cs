@@ -385,7 +385,8 @@ public record StatusDto(
 
 /// <summary>The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only; opened from Tools › Roll
 /// Correction and Vehicle › Roll; <c>TractorRollTurnZeroService.View</c>). The Status frame's tail.</summary>
-/// <param name="Place">Where the run under way was started: 0 none, 1 the steer wizard's Roll step, 2 the card.</param>
+/// <param name="Place">Where the run under way was started: 0 none, 1 the steer wizard's Roll step, 2 the card;
+/// <see cref="NoService"/> (255) from a host without the tractor's roll zero by turning round (a rig's own backend).</param>
 /// <param name="Step">0 not started, 1 the first way measured, 2 waiting for the tractor turned round, 3 the second way.</param>
 /// <param name="FirstDeg">The first way's roll as sent; NaN before.</param>
 /// <param name="SecondsLeft">The seconds of the way being measured still to go.</param>
@@ -395,7 +396,12 @@ public record StatusDto(
 /// <param name="AcrossM">The rear axle's middle from the first way's, across (+ right); NaN before.</param>
 /// <param name="AlongM">The same, along (+ ahead); NaN before.</param>
 public sealed record TractorRollTurnDto(byte Place, byte Step, double FirstDeg, double SecondsLeft, byte Checks,
-    double OffRoundDeg, double AcrossM, double AlongM);
+    double OffRoundDeg, double AcrossM, double AlongM)
+{
+    /// <summary>The place the Status frame carries when the host has no such service: the card says so and offers no
+    /// Start.</summary>
+    public const byte NoService = 255;
+}
 
 /// <summary>The implement's own steer angle in work (fork only; <c>SteerTrimService</c>, Smart WAS's readings told apart
 /// by the work switch), for the Smart WAS panel.</summary>

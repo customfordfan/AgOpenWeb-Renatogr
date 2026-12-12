@@ -226,14 +226,29 @@ public class TractorRollZeroCardWiringTests
     }
 
     [Test]
-    public void Without_the_service_Zero_Roll_zeroes_and_saves_as_the_official_app_does()
+    public void Without_the_service_Zero_Roll_zeroes_records_and_saves_as_with_it()
     {
-        // Sourcery on fork #674: a backend with no TractorRollTurnZeroService (a rig's own) did nothing on Zero Roll
+        // Sourcery on fork #674: a backend with no TractorRollTurnZeroService (a rig's own) did nothing on Zero Roll; then
+        // it zeroed and saved with no calibration record, and said nothing when the vehicle profile was not written
         _state.Vehicle.Roll = 0.5;
         _store.Ahrs.RollZero = 1.0;
-        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""), Is.Null);
-        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9));
-        _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta");
+        _store.HasUnsavedChanges = false;
+        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""), Is.Null, "saved: nothing said");
+        var rec = _store.Calibrations.Latest(CalibrationKinds.RollZero);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9));
+            _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta");
+            Assert.That(rec, Is.Not.Null, "its calibration record");
+            Assert.That(rec!.Values["rollReadDeg"], Is.EqualTo(0.5).Within(1e-9));
+            Assert.That(rec.Values["rollZeroBefore"], Is.EqualTo(1.0).Within(1e-9));
+            Assert.That(rec.Values["rollZero"], Is.EqualTo(1.5).Within(1e-9));
+            Assert.That(_store.HasUnsavedChanges, Is.True, "marked changed (the substitute's save clears nothing)");
+        });
+
+        _config.LastVehicleProfileNotSaved.Returns(true);   // a newer build's vehicle profile: not written
+        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""),
+            Does.StartWith("Roll zero set, not saved").And.Contain("newer AgOpenWeb"));
     }
 
     [Test]

@@ -429,10 +429,10 @@ window.RemoteTransport = {
             if (fieldData) { fieldData.sessionSqM = sessionSqM; fieldData.sessionWorkS = sessionWorkS; }
           }
           // The tractor's roll zero by turning round, for the Tractor Roll Zero card: where the run under way was started
-          // (0 none, 1 the steer wizard, 2 the card), its step (0 not started, 1 first way, 2 turn round, 3 second way), the
-          // first way's roll as sent, the seconds to go, the checks (as the implement's card's, 64 its roll read), the
-          // heading from turned round (+ right) and the rear axle from the first spot, across and along (NaN before the
-          // first way); null from a host from before it.
+          // (0 none, 1 the steer wizard, 2 the card; 255 a host without it), its step (0 not started, 1 first way, 2 turn
+          // round, 3 second way), the first way's roll as sent, the seconds to go, the checks (as the implement's card's,
+          // 64 its roll read), the heading from turned round (+ right) and the rear axle from the first spot, across and
+          // along (NaN before the first way); null from a host from before it.
           let tractorTurn = null;
           if (o + 23 <= dv.byteLength) {
             const place = u8(), step = u8(), first = f32(), left = f32(), checks = u8(), off = f32(), across = f32(), along = f32();

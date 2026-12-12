@@ -1194,7 +1194,7 @@ roll.isRollInvert
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
-  app      TractorRollTurnZeroService.ZeroNow
+  app      TractorRollTurnZeroService.ZeroAndSave
   page     SceneProjector.BuildConfig -> IsRollInvert
   page     SceneProjector.ConfigFingerprint
   js       isRollInvert: hud-tools.js, left-nav.js, wizards.js; shown in index.html
@@ -1215,6 +1215,7 @@ roll.rollZero
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
+  app      TractorRollTurnZeroService.ZeroAndSave
   app      TractorRollTurnZeroService.ZeroNow
   page     SceneProjector.BuildConfig -> RollZero
   page     SceneProjector.ConfigFingerprint
@@ -1228,6 +1229,7 @@ roll.setZero
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
+  app      TractorRollTurnZeroService.ZeroAndSave
   app      TractorRollTurnZeroService.ZeroNow
   page     SceneProjector.BuildConfig -> RollZero
   page     SceneProjector.ConfigFingerprint

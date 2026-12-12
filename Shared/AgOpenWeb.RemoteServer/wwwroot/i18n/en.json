@@ -1632,6 +1632,7 @@
   "There is no network connection.": "There is no network connection.",
   "There is no room to turn here: the tractor is too near the boundary or an obstacle.": "There is no room to turn here: the tractor is too near the boundary or an obstacle.",
   "This AgOpenWeb does not send the roll zero by turning round: update it.": "This AgOpenWeb does not send the roll zero by turning round: update it.",
+  "This AgOpenWeb has no roll zero by turning round.": "This AgOpenWeb has no roll zero by turning round.",
   "This AgOpenWeb is Renato's version (renatorgr/AgOpenWeb), with changes the official one does not have. Send Report sends this report to Renato: an issue on his GitHub, the zip kept where only he can open it.": "This AgOpenWeb is Renato's version (renatorgr/AgOpenWeb), with changes the official one does not have. Send Report sends this report to Renato: an issue on his GitHub, the zip kept where only he can open it.",
   "This board's firmware does not send its WORK input: read as not in work. Update the board.": "This board's firmware does not send its WORK input: read as not in work. Update the board.",
   "This card connects when the other terminal lets it go.": "This card connects when the other terminal lets it go.",

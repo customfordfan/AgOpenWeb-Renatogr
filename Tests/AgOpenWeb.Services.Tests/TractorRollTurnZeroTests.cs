@@ -682,6 +682,70 @@ public class TractorRollTurnZeroTests
         });
     }
 
+    [Test]
+    public void A_fix_heard_before_the_card_was_opened_again_is_not_shown_as_the_tractor_s_now()
+    {
+        // Sourcery on fork #674: a fix that passed the look before the card closed, its thread held up until the card was
+        // open again, was taken under the gate as the tractor's last fix
+        _step.IsActive = false;
+        _service.WatchCard();
+        long heard = _now;
+        _now += 100;
+        _service.CloseCard();
+        _now += 100;
+        _service.WatchCard();
+        _service.OnFix(Fix(0, 0, 95, 2), heard);   // its thread goes on now
+        _timer.Fire();
+        Assert.That(_service.View.Checks.HasFlag(RollTurnChecks.Heard), Is.False, "a fix from before is not the tractor's now");
+
+        // nor is it measured by a run started since (the rule takes none heard before its press)
+        Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring"));
+        _service.OnFix(Fix(0, 0, 95, 2), heard);
+        Assert.That(_service.View.Checks.HasFlag(RollTurnChecks.Heard), Is.False);
+        _service.OnFix(Fix(0, 0, 95, 2), _now);
+        _timer.Fire();
+        Assert.That(_service.View.Checks.HasFlag(RollTurnChecks.Heard), Is.True, "a fix heard now is");
+    }
+
+    [Test]
+    public void A_zero_set_marks_the_settings_changed_so_one_not_written_still_shows_unsaved()
+    {
+        // Sourcery on fork #674: the zero changed with the settings marked clean, and a save that did not write the vehicle
+        // profile left nothing saying so
+        _step.IsActive = false;
+        _config.LastVehicleProfileNotSaved.Returns(true);   // a newer build's vehicle profile: not written
+        _store.HasUnsavedChanges = false;
+        Assert.That(_service.ZeroNow(0.5), Does.Contain("not saved"));
+        Assert.That(_store.HasUnsavedChanges, Is.True, "Zero Now");
+
+        _store.HasUnsavedChanges = false;
+        CardRun(new List<TractorRollTurnEnded>());
+        Assert.That(_store.HasUnsavedChanges, Is.True, "a zero kept on the card");
+    }
+
+    [Test]
+    public void Zero_Now_while_the_Roll_step_is_shown_is_the_step_s_zero_and_leaving_the_step_keeps_it()
+    {
+        // Sourcery on fork #674: the step's own zero, touched before, was written back over Zero Now's as it was left
+        _step.LiveRoll = 0.3; _step.HasLiveData = true;
+        Press("ZeroRoll");   // the step's zero touched: -0.4 + 0.3
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.1).Within(1e-9));
+        _now += 10_000;
+        Assert.That(_service.ZeroNow(0.25), Is.Null, "Tools › Roll Correction's Zero Roll, saved");
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.15).Within(1e-9));
+            Assert.That(_step.RollZero, Is.EqualTo(0.15).Within(1e-9), "the step's own zero");
+            Assert.That(_step.TestResult, Does.StartWith("Level set by Zero Now"));
+        });
+        _step.IsActive = false;
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.15).Within(1e-9), "leaving the step keeps Zero Now's zero");
+
+        // the step not shown: not told
+        _service.ZeroNow(0.1);
+        Assert.That(_step.RollZero, Is.EqualTo(0.15).Within(1e-9));
+    }
+
     // A host loop that is not this thread while Access is off; what it is handed waits until run.
     private sealed class StuckDispatcher : IUiDispatcher
     {

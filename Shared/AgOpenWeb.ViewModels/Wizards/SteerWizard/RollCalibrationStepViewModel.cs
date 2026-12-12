@@ -159,6 +159,17 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         TestResult = e.Say;
     }
 
+    // Tools › Roll Correction's Zero Roll or Vehicle › Roll's Zero Now set a zero while this step is shown (host loop): it
+    // is this step's zero too, or leaving the step wrote the step's older one back over it (Sourcery on fork #674).
+    private void OnZeroNowSet(double zero)
+    {
+        if (RollZero == zero) OnPropertyChanged(nameof(RollZero));
+        else RollZero = zero;
+        _zeroPending = true;   // the next Zero Roll waits for the gauge to read the new zero
+        _zeroSentUtc = Clock();
+        TestResult = "Level set by Zero Now: the roll now reads 0° here.";
+    }
+
     private void ZeroRoll()
     {
         var now = Clock();
@@ -230,6 +241,7 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         if (RollTurn != null)
         {
             RollTurn.Ended += OnTurnEnded;
+            RollTurn.ZeroNowSet += OnZeroNowSet;
             RollTurn.Watch(true);
         }
     }
@@ -242,6 +254,7 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         {   // stops a run, a zero found before it taken first (into RollZero, written back below)
             RollTurn.Watch(false);
             RollTurn.Ended -= OnTurnEnded;
+            RollTurn.ZeroNowSet -= OnZeroNowSet;
         }
 
         var ahrs = _configService.Store.Ahrs;
