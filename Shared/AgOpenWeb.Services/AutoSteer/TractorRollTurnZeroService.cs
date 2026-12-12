@@ -84,7 +84,8 @@ public sealed record TractorRollTurnEnded(RollTurnNews News, string Say,
 /// started in the wizard when the wizard ends; the wizard's step takes either into its own zero, so its end never puts
 /// an older one back.</para>
 /// <para><b>Thread.</b> The host loop runs the commands (<see cref="Watch"/>, <see cref="WatchCard"/>,
-/// <see cref="CloseCard"/>, <see cref="Begin(TractorRollTurnPlace)"/>, <see cref="Second"/>, <see cref="Cancel"/>), its
+/// <see cref="CloseCard"/>, <see cref="Begin(TractorRollTurnPlace)"/>, <see cref="Second"/>, <see cref="Cancel"/>,
+/// <see cref="ZeroNow"/>), its
 /// 5 Hz look, the telling and the card's save (<see cref="Ended"/> is raised there, a zero kept is written
 /// there, the record added there), each checked with <see cref="OwnerThread"/>. The tractor's fixes come on the thread
 /// that receives the GPS (<see cref="IGpsService.GpsDataUpdated"/>): while the Roll step is shown each is given to the
@@ -377,6 +378,48 @@ public sealed class TractorRollTurnZeroService
         CancelRun(null, null);
     }
 
+    /// <summary>Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i> (<c>roll.zeroCalibrate</c>),
+    /// on the host loop: the roll read where the tractor stands (<paramref name="rollRead"/>, the live roll after the zero,
+    /// given by the wiring: a service takes no <c>ApplicationState</c>) taken as level, <c>RollZero += rollRead</c> (it is
+    /// read after the zero, so repeated presses add up, as the steer wizard's Zero Roll), saved with the vehicle profile.
+    /// Fork: a zero by turning round found by its last fix and not yet told is told first (the operator's last word), and
+    /// one under way is not put over (its end would put its own zero over this one): nothing is changed then, as the steer
+    /// wizard's Zero Roll waits; its calibration record is kept (every value a calibration measures); and it says when the
+    /// zero was not saved (a newer build's vehicle profile, a save that failed; Sourcery on fork #674: nothing was said,
+    /// and the zero was gone at the next start). What the operator is told (a toast), or null: a save that worked says
+    /// nothing, as before. Here, not in the wiring: commands stay thin (CONTRIBUTING.md, Sourcery on fork #674).</summary>
+    public string? ZeroNow(double rollRead)
+    {
+        OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
+        if (Deliver()) return null;   // told by its own words (the card's toast, the wizard's step)
+        if (UnderWay) return "Zero by turning round is under way: Cancel it first.";
+        double before = _store.Ahrs.RollZero;
+        _store.Ahrs.RollZero += rollRead;
+        _store.Calibrations.Add(ZeroNowRecord(rollRead, before, _store.Ahrs.RollZero, _store.Ahrs.IsRollInvert));
+        _logger.LogInformation("[Roll zero] Zero Now: the roll read {Roll}°, Roll zero {Before} -> {After}",
+            F(rollRead, 2), F(before, 2), F(_store.Ahrs.RollZero, 2));
+        var (saved, why) = SaveVehicleProfile("Roll zero");
+        return saved switch
+        {
+            Saved.Yes => null,
+            Saved.NoService => "Roll zero set, not saved: it is in use until AgOpenWeb closes; save the vehicle profile to keep it.",
+            Saved.NewerFormat => "Roll zero set, not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes.",
+            Saved.VehicleOnly => "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: " + why + ").",
+            _ => "Roll zero set, not saved (" + why + "): it is in use until AgOpenWeb closes; save the vehicle profile.",
+        };
+    }
+
+    /// <summary>The calibration record of Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
+    /// (fork only: every value a calibration measures is kept), as the steer wizard's Zero Roll records it.</summary>
+    internal static CalibrationRecord ZeroNowRecord(double rollRead, double before, double after, bool invert)
+        => new CalibrationRecord(CalibrationKinds.RollZero, CalibrationOutcomes.Set,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Level set by Zero Now: the roll read {rollRead:F2}°, Roll zero {before:F2} -> {after:F2}."))
+            .Value("rollReadDeg", rollRead)
+            .Value("rollZeroBefore", before)
+            .Value("rollZero", after)
+            .Value("invertRoll", invert);
+
     // Stops the run under way, if it was started in `place` (any with null).
     private void CancelRun(string? why, TractorRollTurnPlace? place)
     {
@@ -587,31 +630,43 @@ public sealed class TractorRollTurnZeroService
     // leaves the zero in use until AgOpenWeb closes, and says so.
     private string SaveNow()
     {
-        if (_config == null) return "It is in use until AgOpenWeb closes: save the vehicle profile to keep it.";
+        var (saved, why) = SaveVehicleProfile("Tractor roll zero");
+        return saved switch
+        {
+            Saved.Yes => "Saved with the vehicle profile.",
+            Saved.NoService => "It is in use until AgOpenWeb closes: save the vehicle profile to keep it.",
+            Saved.NewerFormat => "It was not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes.",
+            Saved.VehicleOnly => "Saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: " + why + ").",
+            _ => "It could not be saved (" + why + "): it is in use until AgOpenWeb closes; save the vehicle profile.",
+        };
+    }
+
+    private enum Saved { Yes, NoService, NewerFormat, VehicleOnly, Not }
+
+    // The vehicle profile saved with a roll zero kept (host loop, as every profile save): whether it was written, and the
+    // failure's words. A newer build's vehicle profile is never written by this one (Sourcery on fork #674: told as saved,
+    // the zero was gone at the next start); a save that throws after the vehicle profile was written (the tool profile,
+    // the AutoSteer settings) has the zero saved, and only that is said (told as lost, the operator saved it again).
+    private (Saved Saved, string? Why) SaveVehicleProfile(string tag)
+    {
+        if (_config == null) return (Saved.NoService, null);
         try
         {
             _config.SaveProfiles(_store.ActiveVehicleProfileName, _store.ActiveToolProfileName);
-            // a newer build's vehicle profile is never written by this one (Sourcery on fork #674: told as saved, the
-            // zero was gone at the next start)
-            if (_config.LastVehicleProfileNotSaved)
-            {
-                _logger.LogWarning("[Tractor roll zero] The roll zero was not saved: the vehicle profile '{Vehicle}' is of a newer AgOpenWeb's format, which this one leaves as it is",
-                    _store.ActiveVehicleProfileName);
-                return "It was not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes.";
-            }
-            return "Saved with the vehicle profile.";
+            if (!_config.LastVehicleProfileNotSaved) return (Saved.Yes, null);
+            _logger.LogWarning("[{Tag}] The roll zero was not saved: the vehicle profile '{Vehicle}' is of a newer AgOpenWeb's format, which this one leaves as it is",
+                tag, _store.ActiveVehicleProfileName);
+            return (Saved.NewerFormat, null);
         }
         catch (Exception ex)
         {
-            // the vehicle profile written before a later save threw (the tool profile, the AutoSteer settings): the zero
-            // is saved, and only that is said (Sourcery on fork #674: told as lost, the operator saved it again)
             if (!_config.LastVehicleProfileNotSaved)
             {
-                _logger.LogWarning(ex, "[Tractor roll zero] The roll zero was saved with the vehicle profile; the tool profile or the AutoSteer settings were not saved");
-                return "Saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: " + ex.Message + ").";
+                _logger.LogWarning(ex, "[{Tag}] The roll zero was saved with the vehicle profile; the tool profile or the AutoSteer settings were not saved", tag);
+                return (Saved.VehicleOnly, ex.Message);
             }
-            _logger.LogWarning(ex, "[Tractor roll zero] The vehicle profile was not saved with the roll zero");
-            return "It could not be saved (" + ex.Message + "): it is in use until AgOpenWeb closes; save the vehicle profile.";
+            _logger.LogWarning(ex, "[{Tag}] The vehicle profile was not saved with the roll zero", tag);
+            return (Saved.Not, ex.Message);
         }
     }
 

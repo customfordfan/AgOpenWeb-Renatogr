@@ -240,7 +240,8 @@ public class ConfigurationService(
         LastVehicleProfileNotSaved = !profileService.Save(vehicleName, Store);
         toolProfileService.Save(toolName, Store);
         SaveAutoSteerConfig(vehicleName);
-        Store.HasUnsavedChanges = false;
+        // a vehicle profile not written leaves what was changed unsaved (Sourcery on fork #674)
+        if (!LastVehicleProfileNotSaved) Store.HasUnsavedChanges = false;
         Store.OnProfileSaved();
         ProfileSaved?.Invoke(this, vehicleName);
     }

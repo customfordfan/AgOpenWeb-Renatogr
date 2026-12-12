@@ -247,11 +247,14 @@ public class HitchModelTests
         var path = Path.Combine(_vehiclesDir, "Tractor.json");
         const string newer = "{ \"formatVersion\": 4, \"vehicle\": { \"wheelbase\": 2.7, \"somethingNew\": 1 } }";
         File.WriteAllText(path, newer);
+        ConfigurationStore.Instance.MarkChanged();
         _configService.SaveProfiles("Tractor", "Rig");
         Assert.Multiple(() =>
         {
             Assert.That(_configService.LastVehicleProfileNotSaved, Is.True);
             Assert.That(File.ReadAllText(path), Is.EqualTo(newer));
+            // what was changed is still not saved (Sourcery on fork #674: the flag was cleared)
+            Assert.That(ConfigurationStore.Instance.HasUnsavedChanges, Is.True);
         });
 
         _configService.SaveProfiles("Other", "Rig");
@@ -259,6 +262,7 @@ public class HitchModelTests
         {
             Assert.That(_configService.LastVehicleProfileNotSaved, Is.False);
             Assert.That(File.Exists(Path.Combine(_vehiclesDir, "Other.json")), Is.True);
+            Assert.That(ConfigurationStore.Instance.HasUnsavedChanges, Is.False);
         });
     }
 

@@ -73,47 +73,20 @@ public static partial class RemoteServerWiring
     }
 
     /// <summary>The roll's commands as the page sends them (fork: one door, so the tests go through it, Sourcery on fork
-    /// #674): <c>roll.turnRound|...</c> (<see cref="ApplyTractorRollTurnCommand"/>) and <c>roll.zeroCalibrate</c>
-    /// (<see cref="ZeroNow"/>). What the operator is told (a toast), or null. On the host loop.</summary>
+    /// #674): <c>roll.turnRound|...</c> (<see cref="ApplyTractorRollTurnCommand"/>) and <c>roll.zeroCalibrate</c>, Tools ›
+    /// Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
+    /// (<see cref="AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService.ZeroNow"/>, given the roll read). What the
+    /// operator is told (a toast), or null; nothing without the service (a rig's backend, which sends neither). On the
+    /// host loop.</summary>
     internal static string? ApplyRollCommand(IServiceProvider services,
         AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn, string cmd, string arg)
         => cmd switch
         {
             "roll.turnRound" => ApplyTractorRollTurnCommand(turn, arg),
-            "roll.zeroCalibrate" => ZeroNow(services, turn),
+            "roll.zeroCalibrate" => turn?.ZeroNow(
+                services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>().Vehicle.Roll),
             _ => null,
         };
-
-    /// <summary>Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>: the live roll taken as
-    /// the new zero (RollZero += the roll read; it is read after the zero, so repeated presses add up, as the steer wizard's
-    /// Zero Roll), saved with the vehicle profile. Fork: it waits for a zero by turning round
-    /// (<see cref="ZeroRollWaitsForTurnRound"/>), keeps its calibration record, and says when the zero was not saved (a
-    /// newer build's vehicle profile, a save that failed; Sourcery on fork #674: nothing was said, and the zero was gone at
-    /// the next start); a save that worked says nothing, as before. On the host loop.</summary>
-    internal static string? ZeroNow(IServiceProvider services, AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn)
-    {
-        if (ZeroRollWaitsForTurnRound(turn, out var waits)) return waits;
-        var store = services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>();
-        var state = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>();
-        double rollRead = state.Vehicle.Roll, before = store.Ahrs.RollZero;
-        store.Ahrs.RollZero += rollRead;
-        // every value a calibration measures is kept (the calibration history)
-        store.Calibrations.Add(ZeroNowRecord(rollRead, before, store.Ahrs.RollZero, store.Ahrs.IsRollInvert));
-        var cfg = services.GetRequiredService<IConfigurationService>();
-        try
-        {
-            cfg.SaveProfiles(store.ActiveVehicleProfileName, store.ActiveToolProfileName);
-            return cfg.LastVehicleProfileNotSaved
-                ? "Roll zero set, not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes."
-                : null;
-        }
-        catch (Exception ex)
-        {
-            return cfg.LastVehicleProfileNotSaved
-                ? "Roll zero set, not saved (" + ex.Message + "): it is in use until AgOpenWeb closes; save the vehicle profile."
-                : "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: " + ex.Message + ").";
-        }
-    }
 
     /// <summary>The Tractor Roll Zero card's commands (fork only; Tools › Roll Correction and Vehicle › Roll open it):
     /// <c>roll.turnRound|watch</c> (the card open on the screen in control, sent about every second), <c>close</c>,
@@ -133,34 +106,6 @@ public static partial class RemoteServerWiring
             default: return null;
         }
     }
-
-    /// <summary>Whether Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i> do nothing now, and
-    /// what the operator is told then (<paramref name="say"/>, a toast; null when nothing more is said) (fork only): a zero by turning round found by its last fix and not yet told is told first (as the operator's last
-    /// word), and one under way is not put over, as its end would put its own zero over this one (the steer wizard's
-    /// Zero Roll waits the same). On the host loop.</summary>
-    internal static bool ZeroRollWaitsForTurnRound(AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn,
-        out string? say)
-    {
-        say = null;
-        if (turn == null) return false;
-        if (turn.Deliver()) return true;   // told by its own words (the card's toast, the wizard's step)
-        if (!turn.UnderWay) return false;
-        say = "Zero by turning round is under way: Cancel it first.";
-        return true;
-    }
-
-    /// <summary>The calibration record of Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
-    /// (fork only: every value a calibration measures is kept), as the steer wizard's Zero Roll records it.</summary>
-    internal static AgOpenWeb.Models.Calibration.CalibrationRecord ZeroNowRecord(double rollRead, double before,
-        double after, bool invert)
-        => new AgOpenWeb.Models.Calibration.CalibrationRecord(AgOpenWeb.Models.Calibration.CalibrationKinds.RollZero,
-                AgOpenWeb.Models.Calibration.CalibrationOutcomes.Set,
-                string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                    $"Level set by Zero Now: the roll read {rollRead:F2}°, Roll zero {before:F2} -> {after:F2}."))
-            .Value("rollReadDeg", rollRead)
-            .Value("rollZeroBefore", before)
-            .Value("rollZero", after)
-            .Value("invertRoll", invert);
 
     /// <summary>The Status frame's tail for the Tractor Roll Zero card (fork only), from the service's view.</summary>
     internal static AgOpenWeb.RemoteServer.TractorRollTurnDto TractorRollTurnDtoOf(

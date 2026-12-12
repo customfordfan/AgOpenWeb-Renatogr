@@ -347,7 +347,7 @@ public static partial class RemoteServerWiring
                                     // Mirrors RollCalibrationStepViewModel.ZeroRollCommand
                                     // (RollZero += LiveRoll; LiveRoll is already post-calibration
                                     // so the running offset accumulates correctly on repeat presses).
-                                    // Vehicle › Roll's Zero Now sends it too (fork: RemoteServerWiring.ZeroNow).
+                                    // Vehicle › Roll's Zero Now sends it too (fork: TractorRollTurnZeroService.ZeroNow).
                                 case "roll.turnRound": // the Tractor Roll Zero card (fork only): watch, close, start, second, cancel
                                     if (ApplyRollCommand(services, tractorRollTurn, cmd, arg) is { } rollSay) server.ShowToast(rollSay);
                                     return;

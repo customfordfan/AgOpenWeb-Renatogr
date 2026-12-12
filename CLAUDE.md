@@ -573,11 +573,12 @@ run of the other is under way is refused. A zero kept by a run started on the ca
 once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves, on the host loop as every profile save; one that can't be saved is said so, and so is a vehicle profile of a newer build's format, which the save leaves as it is: `IConfigurationService.LastVehicleProfileNotSaved`, from the vehicle profile's own save, `IVehicleProfileService.Save` false; a save that throws after the vehicle profile was written is told as saved, with what failed: Sourcery on fork #674) and told as
 a toast (`Ended` with its `Place`); one started in the wizard is saved when the wizard ends, and the wizard's step takes a
 zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
-Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`, `RemoteServerWiring.ZeroNow`; both commands go
-through one door, `ApplyRollCommand`, which the tests drive) wait for a run under way, as the wizard's does
-(`ZeroRollWaitsForTurnRound`: a zero found by the last fix is told first, one under way is not put over), and now keep a
-calibration record (`ZeroNowRecord`: the roll read, the zero before and after, *Invert roll*), and say when the zero was not
-saved (a toast; saved, nothing more is said, as before). The card's line under the box says where a zero found now is
+Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`, `TractorRollTurnZeroService.ZeroNow`, given the
+roll read by the wiring, as a service takes no `ApplicationState`: commands stay thin; both commands go through one door,
+`ApplyRollCommand`, which the tests drive) wait for a run under way, as the wizard's does (a zero found by the last fix is
+told first, one under way is not put over), and now keep a calibration record (`ZeroNowRecord`: the roll read, the zero
+before and after, *Invert roll*), and say when the zero was not saved (a toast; saved, nothing more is said, as before). A
+vehicle profile not written leaves `ConfigurationStore.HasUnsavedChanges` as it was (`SaveProfiles`). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

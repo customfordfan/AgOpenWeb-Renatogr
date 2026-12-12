@@ -100,7 +100,8 @@ public interface IConfigurationService
     /// Whether the most recent <see cref="SaveProfiles"/> did not write the vehicle profile: one of a newer build's
     /// format is never written by this one, which would drop what it does not read, and a save that threw before the
     /// vehicle profile was written leaves this true; one that threw after it (the tool profile, the AutoSteer settings)
-    /// leaves it false. Fork only: a caller that tells the operator a value was saved with the vehicle profile asks this
+    /// leaves it false. The settings changed (<c>ConfigurationStore.HasUnsavedChanges</c>) stay so while it is true.
+    /// Fork only: a caller that tells the operator a value was saved with the vehicle profile asks this
     /// first, an exception too (Sourcery on fork #674: the tractor's roll zero card said "saved" over such a file, and
     /// the zero was gone at the next start).
     /// </summary>

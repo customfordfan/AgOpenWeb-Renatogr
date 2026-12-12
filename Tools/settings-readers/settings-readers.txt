@@ -1191,10 +1191,10 @@ roll.isRollInvert
   writes   AhrsConfig.IsRollInvert
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
-  app      RemoteServerWiring.ZeroNow
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
+  app      TractorRollTurnZeroService.ZeroNow
   page     SceneProjector.BuildConfig -> IsRollInvert
   page     SceneProjector.ConfigFingerprint
   js       isRollInvert: hud-tools.js, left-nav.js, wizards.js; shown in index.html
@@ -1212,10 +1212,10 @@ roll.rollZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
-  app      RemoteServerWiring.ZeroNow
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
+  app      TractorRollTurnZeroService.ZeroNow
   page     SceneProjector.BuildConfig -> RollZero
   page     SceneProjector.ConfigFingerprint
   js       rollZero: hud-tools.js, network.js, wizards.js; shown in index.html
@@ -1225,10 +1225,10 @@ roll.setZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
-  app      RemoteServerWiring.ZeroNow
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroRoll
   app      TractorRollTurnZeroService.Current
+  app      TractorRollTurnZeroService.ZeroNow
   page     SceneProjector.BuildConfig -> RollZero
   page     SceneProjector.ConfigFingerprint
   js       rollZero: hud-tools.js, network.js, wizards.js; shown in index.html
