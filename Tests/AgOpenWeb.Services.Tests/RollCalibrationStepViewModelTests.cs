@@ -47,7 +47,7 @@ public class RollCalibrationStepViewModelTests
 
     /// <summary>The parser publishes this post-calibration roll, as one state update.</summary>
     private void GivenRoll(double roll) =>
-        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer, new VehicleStateSnapshot { Roll = roll });
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer, new VehicleStateSnapshot { Roll = roll, RollRead = true });
 
     [Test]
     public void ZeroRoll_AppliedTwiceAtDifferentTilts_LandsAtZero()
@@ -121,6 +121,29 @@ public class RollCalibrationStepViewModelTests
 
         Assert.That(step.RollZero, Is.EqualTo(1.5),
             "Zero-Roll at level must preserve the existing offset, not zero it");
+    }
+
+    [Test]
+    public void ZeroRoll_without_the_turn_round_service_waits_for_a_roll_read_not_a_fix_with_none()
+    {
+        // Sourcery on fork #674: every state update counted as a roll read since the step was shown (or since the zero or
+        // Invert roll changed), and a fix with no roll in it reads 0°: Zero Roll took that 0° as the level.
+        _store.Ahrs.RollZero = 0.5;
+        var step = NewStep();
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 0, RollRead = false });
+
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(step.RollZero, Is.EqualTo(0.5), "not changed");
+            Assert.That(step.TestResult, Does.StartWith("No roll read yet"));
+            Assert.That(_store.Calibrations.Latest(AgOpenWeb.Models.Calibration.CalibrationKinds.RollZero), Is.Null);
+        });
+
+        GivenRoll(1.25);
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.That(step.RollZero, Is.EqualTo(1.75), "a roll read is taken");
     }
 
     [Test]

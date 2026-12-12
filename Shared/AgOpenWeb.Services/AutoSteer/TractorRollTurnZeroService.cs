@@ -111,8 +111,9 @@ public sealed class TractorRollTurnZeroService
     /// press with none heard in it (the GPS or the IMU silent, no roll yet) is refused.</summary>
     public const long LevelRollWindowMs = 1_000;
     /// <summary>How many of the last fixes' rolls are kept for <see cref="TryLevelRoll"/>: a second of fixes at up to
-    /// 30 Hz.</summary>
-    private const int LevelRollsKept = 32;
+    /// 100 Hz (a receiver sends 10 Hz, <c>Connections.GpsUpdateRate</c>, a dual one up to 50 Hz; Sourcery on fork #674:
+    /// 32 kept less than the second at more than 32 Hz).</summary>
+    internal const int LevelRollsKept = 128;
 
     private const double MpsToKmh = 3.6;
 

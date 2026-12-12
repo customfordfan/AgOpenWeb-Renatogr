@@ -930,6 +930,27 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void Zero_Now_takes_every_fix_of_the_last_second_at_50_Hz()
+    {
+        // Sourcery on fork #674: 32 rolls were kept, so at more than 32 Hz the newest overwrote the second's first ones and
+        // the level was taken from part of the second. A second at 50 Hz: 18 fixes at 2° then 32 at 0°.
+        _step.IsActive = false;
+        for (int i = 0; i < 50; i++)
+        {
+            _now += 20;
+            _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, Fix(0, 0, 95, i < 18 ? 2 : 0));
+        }
+        Assert.That(_service.TryLevelRoll(out double sent, out int readings), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(readings, Is.EqualTo(50), "every fix of the second");
+            Assert.That(sent, Is.EqualTo(18 * 2.0 / 50).Within(1e-9), "their mean, not the newest 32's (0)");
+        });
+        Assert.That(_service.ZeroNow(), Is.Null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.72).Within(1e-9));
+    }
+
+    [Test]
     public void Zero_Now_takes_the_level_from_the_rolls_the_last_second_s_fixes_carried_as_sent()
     {
         // Sourcery on fork #674: Zero Now added the roll the screen showed to the zero, so a double tap, a command sent

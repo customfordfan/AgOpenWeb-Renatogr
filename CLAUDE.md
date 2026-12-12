@@ -596,7 +596,7 @@ told as the tool profile or the AutoSteer settings not saved). After its eighth 
 the receiver or the IMU sent it, before *Invert roll* and the zero (`GpsData.RollSent`, kept as each fix is published:
 `VehicleState.RollSent`, set by `NmeaParserServiceFast.CalibrateRoll` before `ApplyAhrsRollCalibration`, and the IMU's raw
 roll in `AutoSteerService.FixRoll`): the service keeps the last fixes' (`KeepRollSent`, on the receive thread under its own
-lock) and the zero is the one that makes their mean over the last second read 0° (`TryLevelRoll`, `LevelRollWindowMs`,
+lock; `LevelRollsKept`, 128, a second at up to 100 Hz) and the zero is the one that makes their mean over the last second read 0° (`TryLevelRoll`, `LevelRollWindowMs`,
 1 s; `LevelZero`: the roll as sent, or its opposite with *Invert roll*). It was the roll the screen showed added to the zero,
 so a double tap, a command sent again, a roll the screen read with the zero or *Invert roll* before a change, a fix
 calibrated with the settings before it, or a GPS gone silent added a roll twice or an old one (a count of the fixes heard
@@ -604,7 +604,8 @@ since a change, then a wait of 1.5 s, were tried first and each left a way in). 
 and with no roll heard in the last second it is refused (`NoRollHeard`) and nothing changes; the wizard's Roll step follows a
 roll zero or Invert roll set in the settings by anything else while it is shown (a profile loaded), so leaving it never
 writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll reading after any such
-change and adds it, as official; closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
+change and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`, Sourcery's
+thirteenth review); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

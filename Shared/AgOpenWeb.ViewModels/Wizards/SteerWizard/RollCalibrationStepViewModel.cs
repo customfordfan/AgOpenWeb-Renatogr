@@ -229,7 +229,12 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
             // A second press before the parser applies the new zero would add the same roll again; so would a press before
             // a roll read with a zero or Invert roll set by anything else since, or since the step was shown (fork,
             // Sourcery on fork #674).
-            if (Volatile.Read(ref _readingsSinceChange) < 1 || _zeroPending && now - _zeroSentUtc < SettleWindow)
+            if (Volatile.Read(ref _readingsSinceChange) < 1)
+            {   // no roll read since: a fix with no roll in it reads 0° and is not one (Sourcery on fork #674)
+                TestResult = "No roll read yet with the roll zero as it is: wait a moment for the GPS or the IMU, then press again.";
+                return;
+            }
+            if (_zeroPending && now - _zeroSentUtc < SettleWindow)
             {
                 TestResult = "Zeroing: wait for the roll to read 0° before pressing again.";
                 return;
@@ -339,7 +344,8 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         LiveRoll = Math.Round(snapshot.Roll, 2);
         HasLiveData = true;
-        Volatile.Write(ref _readingsSinceChange, 1);
+        // only a roll read counts as one (fork): a fix that carried none reads 0° (Sourcery on fork #674)
+        if (snapshot.RollRead) Volatile.Write(ref _readingsSinceChange, 1);
         // The new zero is applied: the next press is a new zero, not a repeat.
         if (_zeroPending && Math.Abs(snapshot.Roll) < 0.3)
             _zeroPending = false;
