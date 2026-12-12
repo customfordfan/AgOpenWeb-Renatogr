@@ -106,16 +106,13 @@ public sealed class TractorRollTurnZeroService
     /// <summary>The Tractor Roll Zero card is taken as open this long (ms) after its screen last said so (it says so about
     /// every second): a screen gone without closing it (its link lost, the tablet asleep) stops a run started on it.</summary>
     public const long CardWatchMs = 5_000;
-    /// <summary>Zero Now takes the roll read only once this many fixes of the tractor's GPS have been heard since the roll
-    /// zero or <i>Invert roll</i> last changed (<see cref="ZeroNow"/>, a zero kept by turning round, the steer wizard's
-    /// Zero Roll, a profile loaded, a screen's setting): the roll a fix carries is calibrated as the fix is published
-    /// (<c>AutoSteerService.FixRoll</c>), so the first fix heard after a change may still carry the settings before it,
-    /// the second carries the new ones, and the roll the screen and Zero Now read (the GPS cycle's, applied on the host
-    /// loop) has the third's time to come through the cycle. Counted, not timed: a double tap, a command sent again or a
-    /// GPS gone silent never adds a roll read with the zero before, however long after, and a fresh roll is taken whatever
-    /// it reads (Sourcery on fork #674: a wait of 1.5 s and a roll near 0° let a stale roll in after the wait, and refused
-    /// a fresh one that read what the last one had).</summary>
-    public const int ZeroNowFixesAfter = 3;
+    /// <summary>Zero Roll and Zero Now take the ground where the tractor stands as level from the rolls the tractor's GPS
+    /// fixes carried as sent in this last stretch (<see cref="TryLevelRoll"/>), never from the roll the screen shows: a
+    /// press with none heard in it (the GPS or the IMU silent, no roll yet) is refused.</summary>
+    public const long LevelRollWindowMs = 1_000;
+    /// <summary>How many of the last fixes' rolls are kept for <see cref="TryLevelRoll"/>: a second of fixes at up to
+    /// 30 Hz.</summary>
+    private const int LevelRollsKept = 32;
 
     private const double MpsToKmh = 3.6;
 
@@ -140,7 +137,10 @@ public sealed class TractorRollTurnZeroService
     private long _cardUntilMs;                // the card is taken as open until then: written by the host loop under the gate (OnFix reads it)
     private bool _cardWatches;                // host loop: the card was open at the last look
     private int _tellPosted;                  // 1 while a post to tell what waits has not run
-    private int _fixesSinceZeroChanged = ZeroNowFixesAfter;   // the receive thread counts (up to ZeroNowFixesAfter), a change of the zero or Invert roll puts it at 0 (any thread)
+    private readonly object _rollsGate = new();   // the last fixes' rolls as sent: the receive thread adds, the host loop reads
+    private readonly double[] _rollsSent = new double[LevelRollsKept];
+    private readonly long[] _rollsMs = new long[LevelRollsKept];
+    private int _rollsNext, _rollsCount;
     private bool _started;
     private TractorRollTurnView _view = TractorRollTurnView.None;
 
@@ -206,7 +206,6 @@ public sealed class TractorRollTurnZeroService
         if (_started) return;
         _started = true;
         _gps.GpsDataUpdated += OnGpsData;
-        _store.Ahrs.PropertyChanged += OnAhrsChanged;
         _timer.Start();
     }
 
@@ -222,7 +221,6 @@ public sealed class TractorRollTurnZeroService
         if (!_started) return;
         _started = false;
         _gps.GpsDataUpdated -= OnGpsData;
-        _store.Ahrs.PropertyChanged -= OnAhrsChanged;
         int claim = 0;   // 1: the end runs, 2: the stop went on without it (whichever comes first)
         void End()
         {
@@ -410,17 +408,19 @@ public sealed class TractorRollTurnZeroService
     }
 
     /// <summary>Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i> (<c>roll.zeroCalibrate</c>),
-    /// on the host loop: the roll read where the tractor stands (<paramref name="rollRead"/>, the live roll after the zero,
-    /// given by the wiring: a service takes no <c>ApplicationState</c>) taken as level, <c>RollZero += rollRead</c> (it is
-    /// read after the zero, so repeated presses add up, as the steer wizard's Zero Roll), saved with the vehicle profile;
-    /// a press before the roll was read with a zero just set adds nothing (<see cref="ZeroNowFixesAfter"/>).
-    /// Fork: a zero by turning round found by its last fix and not yet told is told first (the operator's last word), and
-    /// one under way is not put over (its end would put its own zero over this one): nothing is changed then, as the steer
-    /// wizard's Zero Roll waits; its calibration record is kept (every value a calibration measures); and it says when the
-    /// zero was not saved (a newer build's vehicle profile, a save that failed; Sourcery on fork #674: nothing was said,
-    /// and the zero was gone at the next start). What the operator is told (a toast), or null: a save that worked says
-    /// nothing, as before. Here, not in the wiring: commands stay thin (CONTRIBUTING.md, Sourcery on fork #674).</summary>
-    public string? ZeroNow(double rollRead)
+    /// on the host loop: the ground where the tractor stands taken as level, the roll zero set to the roll the tractor's
+    /// fixes carried as sent in the last second (<see cref="TryLevelRoll"/>, with <i>Invert roll</i> as set now), saved
+    /// with the vehicle profile. Fork: the zero is worked out from the roll as sent, not added to the one before from the
+    /// roll the screen shows (official's), so a double tap, a command sent again, a roll the screen read with the zero or
+    /// <i>Invert roll</i> before a change, or a fix calibrated with the settings before it all give the same zero, never one
+    /// added twice; and a press with no roll heard in the last second (the GPS or the IMU silent, none yet) is refused
+    /// (Sourcery on fork #674). A zero by turning round found by its last fix and not yet told is told first (the
+    /// operator's last word), and one under way is not put over (its end would put its own zero over this one): nothing is
+    /// changed then, as the steer wizard's Zero Roll waits; its calibration record is kept (every value a calibration
+    /// measures); and it says when the zero was not saved (a newer build's vehicle profile, a save that failed). What the
+    /// operator is told (a toast), or null: a save that worked says nothing, as before. Here, not in the wiring: commands
+    /// stay thin (CONTRIBUTING.md).</summary>
+    public string? ZeroNow()
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
         Deliver(out bool kept);
@@ -431,44 +431,76 @@ public sealed class TractorRollTurnZeroService
         // refusal or a stop told first keeps none, and the zero asked for is set after it (Sourcery on fork #674: it was
         // dropped then, with nothing said)
         if (kept) return null;
-        // a press before the roll given was read with the zero or Invert roll last set (a double tap, a command sent
-        // again, a zero just kept by turning round, no fix since) would add a roll read with the settings before: not
-        // taken until ZeroNowFixesAfter fixes have been heard since (Sourcery on fork #674)
-        int heard = Volatile.Read(ref _fixesSinceZeroChanged);
-        if (heard < ZeroNowFixesAfter)
+        if (!TryLevelRoll(out double sent, out int readings))
         {
-            _logger.LogInformation("[Roll zero] Zero Now not taken: the roll read {Roll}° may still be read with the zero before it ({Heard} of {Needed} fixes heard since the zero or Invert roll changed)",
-                F(rollRead, 2), heard, ZeroNowFixesAfter);
-            return "Zeroing: wait for the roll to be read with the zero just set (the GPS's next fixes) before pressing again.";
+            _logger.LogInformation("[Roll zero] Zero Now not taken: no roll heard from the GPS or the IMU in the last {Ms} ms",
+                LevelRollWindowMs);
+            return NoRollHeard;
         }
-        string? say = ZeroAndSave(_store, _config, _logger, rollRead);
-        ZeroChanged();   // also with no change heard from the settings (a test's service not started)
+        string? say = ZeroAndSave(sent, readings);
         ZeroNowSet?.Invoke(_store.Ahrs.RollZero);
         return say;
     }
 
-    // The roll zero or Invert roll changed (any thread): the next Zero Now waits for the roll read with it (ZeroNow).
-    private void ZeroChanged() => Interlocked.Exchange(ref _fixesSinceZeroChanged, 0);
+    /// <summary>What Zero Roll and Zero Now say when no roll was heard in the last second.</summary>
+    public const string NoRollHeard = "No roll heard from the GPS or the IMU in the last second: the roll zero is not changed.";
 
-    private void OnAhrsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    /// <summary>The roll zero that makes a roll sent as <paramref name="sentDeg"/> read 0° with <i>Invert roll</i> as
+    /// <paramref name="invert"/> (the parser's: <c>(invert ? -sent : sent) - zero</c>).</summary>
+    public static double LevelZero(double sentDeg, bool invert) => invert ? -sentDeg : sentDeg;
+
+    /// <summary>The mean of the rolls the tractor's GPS fixes carried as sent (before <i>Invert roll</i> and the roll zero,
+    /// <see cref="GpsData.RollSent"/>) heard in the last <see cref="LevelRollWindowMs"/>, and how many; false with none
+    /// (the GPS or the IMU silent, no roll read yet). Any thread; Zero Roll's and Zero Now's level (fork only).</summary>
+    public bool TryLevelRoll(out double sentDeg, out int readings)
     {
-        if (e.PropertyName is nameof(AhrsConfig.RollZero) or nameof(AhrsConfig.IsRollInvert)) ZeroChanged();
+        long now = NowMs();
+        double sum = 0;
+        readings = 0;
+        lock (_rollsGate)
+        {
+            for (int k = 0; k < _rollsCount; k++)
+            {
+                int i = (_rollsNext - 1 - k + LevelRollsKept) % LevelRollsKept;
+                long age = now - _rollsMs[i];
+                if (age < 0 || age >= LevelRollWindowMs) break;   // the newest first: the rest are older
+                sum += _rollsSent[i];
+                readings++;
+            }
+        }
+        sentDeg = readings > 0 ? sum / readings : double.NaN;
+        return readings > 0;
     }
 
-    /// <summary>Zero Roll / Zero Now itself, with no run to wait for (host loop): the roll read added to the zero, the
-    /// settings marked changed, its calibration record kept, the vehicle profile saved; what the operator is told, or null
-    /// when it was saved. <see cref="ZeroNow"/> calls it, and so does a backend without this service (a rig's own,
-    /// <c>RemoteServerWiring.ApplyRollCommand</c>), so Zero Roll is recorded and said the same there (Sourcery on fork
-    /// #674). It adds what it is given: the wait for the roll to be read with a zero just set is <see cref="ZeroNow"/>'s.</summary>
-    public static string? ZeroAndSave(ConfigurationStore store, IConfigurationService? config, ILogger logger, double rollRead)
+    // A fix's roll as sent kept, with when it was heard (the thread that receives it).
+    private void KeepRollSent(GpsData d, long nowMs)
     {
+        if (!d.RollRead || !double.IsFinite(d.RollSent)) return;
+        lock (_rollsGate)
+        {
+            _rollsSent[_rollsNext] = d.RollSent;
+            _rollsMs[_rollsNext] = nowMs;
+            _rollsNext = (_rollsNext + 1) % LevelRollsKept;
+            if (_rollsCount < LevelRollsKept) _rollsCount++;
+        }
+    }
+
+    // Zero Now itself (host loop): the zero that makes the roll as sent read 0°, the settings marked changed, its
+    // calibration record kept (the roll as it read with the zero before, and the roll as sent it came from), the vehicle
+    // profile saved; what the operator is told, or null when it was saved.
+    private string? ZeroAndSave(double sentDeg, int readings)
+    {
+        var store = _store;
         double before = store.Ahrs.RollZero;
-        store.Ahrs.RollZero += rollRead;
+        double rollRead = LevelZero(sentDeg, store.Ahrs.IsRollInvert) - before;
+        store.Ahrs.RollZero = before + rollRead;
         store.MarkChanged();   // left so when the vehicle profile is not written (SaveProfiles clears it when it is)
-        store.Calibrations.Add(ZeroNowRecord(rollRead, before, store.Ahrs.RollZero, store.Ahrs.IsRollInvert));
-        logger.LogInformation("[Roll zero] Zero Now: the roll read {Roll}°, Roll zero {Before} -> {After}",
-            F(rollRead, 2), F(before, 2), F(store.Ahrs.RollZero, 2));
-        var (saved, why) = SaveVehicleProfile(store, config, logger, "Roll zero");
+        store.Calibrations.Add(ZeroNowRecord(rollRead, before, store.Ahrs.RollZero, store.Ahrs.IsRollInvert)
+            .Value("rollSentDeg", sentDeg)
+            .Value("readings", readings));
+        _logger.LogInformation("[Roll zero] Zero Now: the roll read {Roll}° (sent {Sent}°, {Readings} fixes), Roll zero {Before} -> {After}",
+            F(rollRead, 2), F(sentDeg, 2), readings, F(before, 2), F(store.Ahrs.RollZero, 2));
+        var (saved, why) = SaveVehicleProfile(store, _config, _logger, "Roll zero");
         return saved switch
         {
             Saved.Yes => null,
@@ -516,15 +548,9 @@ public sealed class TractorRollTurnZeroService
 
     private void OnGpsData(object? sender, GpsData data)
     {
-        CountFix();
-        if (_watching) OnFix(data, NowMs());
-    }
-
-    /// <summary>A fix of the tractor's GPS heard (the thread that receives it; the tests call it): counted for
-    /// <see cref="ZeroNow"/>'s wait, up to <see cref="ZeroNowFixesAfter"/>.</summary>
-    internal void CountFix()
-    {
-        if (Volatile.Read(ref _fixesSinceZeroChanged) < ZeroNowFixesAfter) Interlocked.Increment(ref _fixesSinceZeroChanged);
+        long now = NowMs();
+        KeepRollSent(data, now);
+        if (_watching) OnFix(data, now);
     }
 
     /// <summary>A fix of the tractor's GPS heard at <paramref name="nowMs"/>, on the thread that receives it (the tests
@@ -707,7 +733,6 @@ public sealed class TractorRollTurnZeroService
             {
                 _store.Ahrs.RollZero = n.ZeroDeg;
                 _store.MarkChanged();   // left so until a save writes the vehicle profile (the card's now, the wizard's at its end)
-                ZeroChanged();   // a Zero Now just after reads a roll of the zero before it
             }
             if (rec != null) _store.Calibrations.Add(rec);
         }

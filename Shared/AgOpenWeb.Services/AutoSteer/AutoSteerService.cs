@@ -396,14 +396,21 @@ public class AutoSteerService : IAutoSteerService
     internal const long ImuRollStaleMs = 1000;
 
     /// <summary>The roll a fix carries: the sentence's own, else a fresh IMU roll, else 0 (<paramref name="read"/>
-    /// false: none was read).</summary>
-    private double FixRoll(out bool read)
+    /// false: none was read); <paramref name="sent"/> is that roll as it was sent, before Invert roll and Roll zero (NaN
+    /// when none was read; fork, <see cref="GpsData.RollSent"/>).</summary>
+    private double FixRoll(out bool read, out double sent)
     {
         read = true;
-        if (_state.RollValid) return _state.Roll;
+        if (_state.RollValid)
+        {
+            sent = _state.RollSent;
+            return _state.Roll;
+        }
         read = Environment.TickCount64 - Volatile.Read(ref _imuRollAtMs) <= ImuRollStaleMs;
+        sent = double.NaN;
         if (!read) return 0;
         double roll = Volatile.Read(ref _imuRoll);
+        sent = roll;
         NmeaParserServiceFast.ApplyAhrsRollCalibration(ref roll, _configStore);
         return roll;
     }
@@ -1171,8 +1178,9 @@ public class AutoSteerService : IAutoSteerService
             SatellitesInUse = _state.Satellites,
             Hdop = _state.Hdop,
             DifferentialAge = _state.DifferentialAge,
-            ImuRoll = FixRoll(out bool rollRead),
+            ImuRoll = FixRoll(out bool rollRead, out double rollSent),
             RollRead = rollRead,
+            RollSent = rollSent,
             ImuPitch = _state.Pitch,
             ImuYawRate = _state.YawRate,
             ImuHeading = imuHeading,
@@ -1410,7 +1418,7 @@ public class AutoSteerService : IAutoSteerService
             Satellites = _state.Satellites,
             Hdop = _state.Hdop,
             DifferentialAge = _state.DifferentialAge,
-            Roll = FixRoll(out _),
+            Roll = FixRoll(out _, out _),
             Pitch = _state.Pitch,
             YawRate = _state.YawRate,
             Easting = _state.Easting,

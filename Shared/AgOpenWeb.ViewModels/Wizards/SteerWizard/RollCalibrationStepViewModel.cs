@@ -200,23 +200,43 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     }
 
     // Zero Roll itself, the ground under the tractor taken as level (host loop): what it says is the step's TestResult.
+    // Fork: with the turn-round service (every head's), the level is the roll the fixes carried as sent in the last second
+    // (TractorRollTurnZeroService.TryLevelRoll) and the zero is worked out from it, so a second press, a roll the gauge read
+    // with the settings before a change or a GPS gone silent never adds a roll twice or an old one (Sourcery on fork #674);
+    // without it (a rig's own backend), official's: the roll the gauge shows added to the zero, after the waits below.
     private void ZeroLevel(DateTime now)
     {
-        if (!HasLiveData)
+        double roll;
+        double sent = double.NaN;
+        int readings = 0;
+        if (RollTurn != null)
         {
-            TestResult = "No roll reading yet: the IMU is not reporting.";
-            return;
+            if (!RollTurn.TryLevelRoll(out sent, out readings))
+            {
+                TestResult = "No roll heard from the GPS or the IMU in the last second.";
+                return;
+            }
+            var ahrs = _configService.Store.Ahrs;
+            roll = TractorRollTurnZeroService.LevelZero(sent, ahrs.IsRollInvert) - ahrs.RollZero;   // as it reads now
         }
-        // A second press before the parser applies the new zero would add the same roll again; so would a press before a
-        // roll read with a zero or Invert roll set by anything else since (fork, Sourcery on fork #674).
-        if (Volatile.Read(ref _readingsSinceChange) < 1 || _zeroPending && now - _zeroSentUtc < SettleWindow)
+        else
         {
-            TestResult = "Zeroing: wait for the roll to read 0° before pressing again.";
-            return;
+            if (!HasLiveData)
+            {
+                TestResult = "No roll reading yet: the IMU is not reporting.";
+                return;
+            }
+            // A second press before the parser applies the new zero would add the same roll again; so would a press before
+            // a roll read with a zero or Invert roll set by anything else since, or since the step was shown (fork,
+            // Sourcery on fork #674).
+            if (Volatile.Read(ref _readingsSinceChange) < 1 || _zeroPending && now - _zeroSentUtc < SettleWindow)
+            {
+                TestResult = "Zeroing: wait for the roll to read 0° before pressing again.";
+                return;
+            }
+            _zeroPending = false;
+            roll = LiveRoll;
         }
-        _zeroPending = false;
-
-        double roll = LiveRoll;
         // Level ground rarely reads this much: say what it reads and take it only on a second press.
         if (Math.Abs(roll) > ConfirmDeg
             && !(now - _confirmUtc <= ConfirmWindow && Math.Abs(roll - _confirmRoll) < WasCalibrationStepViewModel.ConfirmMatchDeg))
@@ -237,13 +257,16 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         // invert sign is already baked in upstream, so the Zero
         // formula here is plain addition.
         double before = _configService.Store.Ahrs.RollZero;
-        RollZero = before + roll;
-        _configService.Store.Calibrations.Add(new CalibrationRecord(CalibrationKinds.RollZero, CalibrationOutcomes.Set,
+        RollZero = RollTurn != null ? TractorRollTurnZeroService.LevelZero(sent, _configService.Store.Ahrs.IsRollInvert)
+            : before + roll;
+        var record = new CalibrationRecord(CalibrationKinds.RollZero, CalibrationOutcomes.Set,
                 string.Create(CultureInfo.InvariantCulture, $"Level set: the roll read {roll:F2}°, Roll zero {before:F2} -> {RollZero:F2}."))
             .Value("rollReadDeg", roll)
             .Value("rollZeroBefore", before)
             .Value("rollZero", RollZero)
-            .Value("invertRoll", _configService.Store.Ahrs.IsRollInvert));
+            .Value("invertRoll", _configService.Store.Ahrs.IsRollInvert);
+        if (RollTurn != null) record.Value("rollSentDeg", sent).Value("readings", readings);
+        _configService.Store.Calibrations.Add(record);
         _zeroPending = true;
         _zeroSentUtc = now;
         TestResult = "Level set: the roll now reads 0° here.";
@@ -257,7 +280,9 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         TestResult = "";
         _zeroPending = false;
         _confirmUtc = default;
-        Volatile.Write(ref _readingsSinceChange, 1);
+        // a roll read before the step was shown again is not taken (fork, Sourcery on fork #674); with no AutoSteer service
+        // to hear the readings from (a test's step) none ever comes, and the gauge's own HasLiveData is all there is
+        Volatile.Write(ref _readingsSinceChange, _autoSteerService != null ? 0 : 1);
         _ahrsWatched = ahrs;
         ahrs.PropertyChanged += OnAhrsChanged;
 

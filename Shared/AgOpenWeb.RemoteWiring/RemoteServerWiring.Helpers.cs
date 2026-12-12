@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using AgOpenWeb.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.RemoteWiring;
 
@@ -75,9 +76,10 @@ public static partial class RemoteServerWiring
     /// <summary>The roll's commands as the page sends them (fork: one door, so the tests go through it, Sourcery on fork
     /// #674): <c>roll.turnRound|...</c> (<see cref="ApplyTractorRollTurnCommand"/>) and <c>roll.zeroCalibrate</c>, Tools ›
     /// Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
-    /// (<see cref="AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService.ZeroNow"/>, given the roll read). What the
-    /// operator is told (a toast), or null. A backend without the service (a rig's own) zeroes, records and saves as the
-    /// service does (<see cref="PlainZeroNow"/>): Zero Roll never does nothing (Sourcery on fork #674). On the host loop.</summary>
+    /// (<see cref="AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService.ZeroNow"/>, which takes the level from the rolls
+    /// the fixes carried as sent, never from the roll a screen shows). What the operator is told (a toast), or null. Every
+    /// head registers the service (<c>BackendServices</c>); a backend without it (a rig's own) says so and changes nothing,
+    /// as it has no roll heard to take the level from (Sourcery on fork #674). On the host loop.</summary>
     internal static string? ApplyRollCommand(IServiceProvider services,
         AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn, string cmd, string arg)
     {
@@ -86,23 +88,17 @@ public static partial class RemoteServerWiring
             case "roll.turnRound":
                 return ApplyTractorRollTurnCommand(turn, arg);
             case "roll.zeroCalibrate":
-                double roll = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>().Vehicle.Roll;
-                if (turn != null) return turn.ZeroNow(roll);
-                return PlainZeroNow(services, roll);
+                if (turn != null) return turn.ZeroNow();
+                services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("RemoteServerWiring")
+                    .LogWarning("[Roll zero] Zero Now refused: this backend has no TractorRollTurnZeroService to hear the roll with");
+                return NoRollZeroService;
             default:
                 return null;
         }
     }
 
-    // Zero Roll with no run to wait for: the roll read added to the zero, its calibration record, the profiles saved, and
-    // a message when the vehicle profile was not written, as the service's own (Sourcery on fork #674).
-    private static string? PlainZeroNow(IServiceProvider services, double roll)
-        => AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService.ZeroAndSave(
-            services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(),
-            services.GetService<AgOpenWeb.Services.Interfaces.IConfigurationService>(),
-            services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("RemoteServerWiring")
-                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
-            roll);
+    /// <summary>What Zero Roll says on a backend without the roll zero service (a rig's own).</summary>
+    internal const string NoRollZeroService = "Zero Roll is not available here: this AgOpenWeb hears no roll to take the level from. The roll zero is not changed.";
 
     /// <summary>The Tractor Roll Zero card's commands (fork only; Tools › Roll Correction and Vehicle › Roll open it):
     /// <c>roll.turnRound|watch</c> (the card open on the screen in control, sent about every second), <c>close</c>,

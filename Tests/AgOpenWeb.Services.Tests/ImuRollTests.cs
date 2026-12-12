@@ -29,6 +29,7 @@ public class ImuRollTests
     private AutoSteerService _steer = null!;
     private List<double> _rolls = null!;
     private List<bool> _read = null!;
+    private List<double> _sent = null!;
 
     [SetUp]
     public void SetUp()
@@ -37,10 +38,12 @@ public class ImuRollTests
         var gps = Substitute.For<IGpsService>();
         _rolls = new List<double>();
         _read = new List<bool>();
+        _sent = new List<double>();
         gps.When(g => g.UpdateGpsData(Arg.Any<GpsData>())).Do(ci =>
         {
             _rolls.Add(ci.Arg<GpsData>().ImuRoll);
             _read.Add(ci.Arg<GpsData>().RollRead);
+            _sent.Add(ci.Arg<GpsData>().RollSent);
         });
         _config = new ConfigurationStore();
         _steer = new AutoSteerService(Substitute.For<ITrackGuidanceService>(), _udp, gps, _config);
@@ -195,5 +198,44 @@ public class ImuRollTests
         });
         Assert.That(parser.ParseSpan(Paogi("")), Is.True);
         Assert.That(fix!.RollRead, Is.False);
+    }
+
+    // Fork, after Sourcery's twelfth review of fork #674: Zero Now takes the level from the roll as sent, so every fix
+    // carries it beside the roll calibrated with the settings in use (GpsData.RollSent), NaN with no roll read.
+
+    [Test]
+    public void A_fix_carries_the_roll_as_sent_before_invert_and_zero_whatever_gave_it()
+    {
+        _config.Ahrs.IsRollInvert = true;
+        _config.Ahrs.RollZero = 0.5;
+        FeedPanda();                                                   // no roll at all
+        _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);  // the sentence's roll
+        _steer.ProcessGpsDatagram(Paogi("abc"), GpsSource.ModulePort);   // a roll field that does not read
+        SteerModuleRoll(25);
+        FeedPanda();                                                   // the steer module's IMU
+        Assert.Multiple(() =>
+        {
+            Assert.That(_sent[0], Is.NaN, "no roll read");
+            Assert.That(_sent[1], Is.EqualTo(1.25).Within(1e-9));
+            Assert.That(_rolls[1], Is.EqualTo(-1.75).Within(1e-9), "calibrated: -(1.25) - 0.5");
+            Assert.That(_sent[2], Is.NaN);
+            Assert.That(_sent[3], Is.EqualTo(2.5).Within(1e-9));
+            Assert.That(_rolls[3], Is.EqualTo(-3.0).Within(1e-9));
+        });
+    }
+
+    [Test]
+    public void The_tools_parser_gives_the_roll_as_sent_too()
+    {
+        var gps = Substitute.For<IGpsService>();
+        GpsData? fix = null;
+        gps.When(g => g.UpdateGpsData(Arg.Any<GpsData>())).Do(ci => fix = ci.Arg<GpsData>());
+        _config.Ahrs.IsRollInvert = true;
+        _config.Ahrs.RollZero = 0.5;
+        var parser = new NmeaParserServiceFast(gps, _config);
+        Assert.That(parser.ParseSpan(Paogi("1.25")), Is.True);
+        Assert.That(fix!.RollSent, Is.EqualTo(1.25).Within(1e-9));
+        Assert.That(parser.ParseSpan(Paogi("")), Is.True);
+        Assert.That(fix!.RollSent, Is.NaN);
     }
 }

@@ -92,6 +92,7 @@ public class TractorRollZeroCardWiringTests
                 HasDualHeading = true,
                 ImuRoll = sentRoll + 0.04 * Math.Sin(i * 1.7) - _store.Ahrs.RollZero,
                 RollRead = true,
+                RollSent = sentRoll + 0.04 * Math.Sin(i * 1.7),
             };
             _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, fix);
             _now += 100;
@@ -99,12 +100,16 @@ public class TractorRollZeroCardWiringTests
         _now -= 100;
     }
 
-    // Fixes of the tractor's GPS heard since the last zero: Zero Now takes the roll read again
-    // (TractorRollTurnZeroService.ZeroNowFixesAfter).
-    private void Fixes()
+    // A second of the tractor's fixes at 10 Hz, its roll sent as sentRoll: Zero Now takes the level from the last second's
+    // (TractorRollTurnZeroService.TryLevelRoll).
+    private void Rolls(double sentRoll)
     {
-        for (int i = 0; i < TractorRollTurnZeroService.ZeroNowFixesAfter; i++)
-            _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, new GpsData());
+        for (int i = 0; i < 10; i++)
+        {
+            _now += 100;
+            _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps,
+                new GpsData { RollRead = true, RollSent = sentRoll, ImuRoll = sentRoll - _store.Ahrs.RollZero });
+        }
     }
 
     private void TurnRound()
@@ -178,8 +183,7 @@ public class TractorRollZeroCardWiringTests
     {
         _store.Ahrs.RollZero = -1.1;
         _store.Ahrs.IsRollInvert = true;
-        _state.Vehicle.Roll = 1.234;
-        Fixes();   // the roll read with those settings
+        Rolls(-0.134);   // sent: inverted it reads 0.134, less the zero 1.234
         Assert.That(Roll("roll.zeroCalibrate"), Is.Null, "saved: nothing more said, as before");
         var record = _store.Calibrations.Latest(CalibrationKinds.RollZero);
         Assert.Multiple(() =>
@@ -189,17 +193,19 @@ public class TractorRollZeroCardWiringTests
             Assert.That(record, Is.Not.Null, "the calibration history gets it");
             Assert.That(record!.Outcome, Is.EqualTo(CalibrationOutcomes.Set));
             Assert.That(record.Summary, Is.EqualTo("Level set by Zero Now: the roll read 1.23°, Roll zero -1.10 -> 0.13."));
-            Assert.That(record.Values["rollReadDeg"], Is.EqualTo(1.234));
+            Assert.That(record.Values["rollReadDeg"], Is.EqualTo(1.234).Within(1e-9));
             Assert.That(record.Values["rollZeroBefore"], Is.EqualTo(-1.1));
             Assert.That(record.Values["rollZero"], Is.EqualTo(0.134).Within(1e-9));
             Assert.That(record.Values["invertRoll"], Is.EqualTo(1), "Invert roll on");
+            Assert.That(record.Values["rollSentDeg"], Is.EqualTo(-0.134).Within(1e-9), "the roll as sent");
+            Assert.That(record.Values["readings"], Is.EqualTo(10), "the last second's fixes");
         });
     }
 
     [Test]
     public void Zero_Now_waits_while_a_run_is_under_way()
     {
-        _state.Vehicle.Roll = 0.8;
+        Rolls(0.8);
         Card("watch");
         Card("start");
         Assert.Multiple(() =>
@@ -211,7 +217,7 @@ public class TractorRollZeroCardWiringTests
         });
         Card("cancel");
         Assert.That(Roll("roll.zeroCalibrate"), Is.Null);
-        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.8));
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.8).Within(1e-9));
     }
 
     [Test]
@@ -219,49 +225,57 @@ public class TractorRollZeroCardWiringTests
     {
         // Sourcery on fork #674: a newer build's vehicle profile, or a save that threw, said nothing, and the zero was
         // gone at the next start
-        _state.Vehicle.Roll = 0.5;
+        Rolls(0.5);
         _config.LastVehicleProfileNotSaved.Returns(true);
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero set, not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes."));
 
         _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
-        _state.Vehicle.Roll = 0.4;   // each press a roll read since the zero before (a press before that adds nothing)
-        Fixes();
+        Rolls(0.4);
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero set, not saved (the disk refused it): it is in use until AgOpenWeb closes; save the vehicle profile."),
             "the kind of failure, never the exception's text, which can name the data folder (every screen hears a toast)");
 
         _config.LastVehicleProfileNotSaved.Returns(false);   // written, then the tool profile's save threw
-        _state.Vehicle.Roll = 0.6;
-        Fixes();
+        Rolls(0.6);
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: the disk refused it)."));
-        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "in use each time");
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.6).Within(1e-9), "in use each time");
     }
 
     [Test]
-    public void Without_the_service_Zero_Roll_zeroes_records_and_saves_as_with_it()
+    public void Without_the_service_Zero_Roll_says_so_and_changes_nothing()
     {
-        // Sourcery on fork #674: a backend with no TractorRollTurnZeroService (a rig's own) did nothing on Zero Roll; then
-        // it zeroed and saved with no calibration record, and said nothing when the vehicle profile was not written
+        // Sourcery on fork #674: a backend with no TractorRollTurnZeroService (a rig's own) zeroed with the roll the screen
+        // showed, which could be one read with the zero before or a GPS gone silent; nothing there hears the roll as sent,
+        // so it is refused (every head registers the service)
         _state.Vehicle.Roll = 0.5;
         _store.Ahrs.RollZero = 1.0;
         _store.HasUnsavedChanges = false;
-        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""), Is.Null, "saved: nothing said");
-        var rec = _store.Calibrations.Latest(CalibrationKinds.RollZero);
+        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""),
+            Is.EqualTo(RemoteServerWiring.NoRollZeroService));
         Assert.Multiple(() =>
         {
-            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9));
-            _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta");
-            Assert.That(rec, Is.Not.Null, "its calibration record");
-            Assert.That(rec!.Values["rollReadDeg"], Is.EqualTo(0.5).Within(1e-9));
-            Assert.That(rec.Values["rollZeroBefore"], Is.EqualTo(1.0).Within(1e-9));
-            Assert.That(rec.Values["rollZero"], Is.EqualTo(1.5).Within(1e-9));
-            Assert.That(_store.HasUnsavedChanges, Is.True, "marked changed (the substitute's save clears nothing)");
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.0), "not changed");
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZero), Is.Null, "nothing recorded");
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            Assert.That(_store.HasUnsavedChanges, Is.False);
         });
+    }
 
-        _config.LastVehicleProfileNotSaved.Returns(true);   // a newer build's vehicle profile: not written
-        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""),
-            Does.StartWith("Roll zero set, not saved").And.Contain("newer AgOpenWeb"));
+    [Test]
+    public void Zero_Now_with_no_roll_heard_in_the_last_second_changes_nothing()
+    {
+        _store.Ahrs.RollZero = 0.3;
+        Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(TractorRollTurnZeroService.NoRollHeard), "no fix yet");
+        Rolls(0.9);
+        _now += TractorRollTurnZeroService.LevelRollWindowMs;   // the GPS silent a second
+        Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(TractorRollTurnZeroService.NoRollHeard));
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.3), "not changed");
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZero), Is.Null, "nothing recorded");
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+        });
     }
 }

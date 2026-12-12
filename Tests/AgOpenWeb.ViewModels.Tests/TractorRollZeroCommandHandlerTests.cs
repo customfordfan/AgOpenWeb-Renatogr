@@ -103,11 +103,11 @@ public class TractorRollZeroCommandHandlerTests
     {
         var store = _sp.GetRequiredService<ConfigurationStore>();
         double before = 0;
-        OnHost(() =>
-        {
-            _sp.GetRequiredService<ApplicationState>().Vehicle.Roll = 0.5;
-            before = store.Ahrs.RollZero;
-        });
+        OnHost(() => before = store.Ahrs.RollZero);
+        // the tractor's GPS heard, its roll sent as 0.5° (as the parser hands each fix to the GPS service)
+        var gps = _sp.GetRequiredService<IGpsService>();
+        for (int i = 0; i < 5; i++)
+            gps.UpdateGpsData(new AgOpenWeb.Models.GpsData { RollRead = true, RollSent = 0.5, ImuRoll = 0.5 - before });
 
         Send("roll.zeroCalibrate");   // Tools › Roll Correction's Zero Roll, Vehicle › Roll's Zero Now
 
@@ -116,9 +116,10 @@ public class TractorRollZeroCommandHandlerTests
         OnHost(() => { after = store.Ahrs.RollZero; rec = store.Calibrations.Latest(CalibrationKinds.RollZero); });
         Assert.Multiple(() =>
         {
-            Assert.That(after, Is.EqualTo(before + 0.5).Within(1e-9), "the roll read added to the zero");
+            Assert.That(after, Is.EqualTo(0.5).Within(1e-9), "the roll as sent read as level");
             Assert.That(rec, Is.Not.Null, "its calibration record");
-            Assert.That(rec!.Values["rollReadDeg"], Is.EqualTo(0.5).Within(1e-9));
+            Assert.That(rec!.Values["rollReadDeg"], Is.EqualTo(0.5 - before).Within(1e-9));
+            Assert.That(rec.Values["readings"], Is.EqualTo(5));
         });
     }
 
