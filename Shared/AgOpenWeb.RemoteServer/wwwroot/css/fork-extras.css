@@ -160,3 +160,17 @@ body:not(.fx-off-barButtons) #bb-off { display: none; }
 .ab-forklink { min-height: 40px; padding: 0 6px; border: 0; background: none; cursor: pointer; color: #4A90D9;
   font: 600 13px system-ui, sans-serif; text-decoration: underline; text-underline-offset: 3px; }
 .ab-desc.ab-forknote { color: var(--text-2); margin: 0 0 6px; }
+
+/* The "?" beside a setting that shows or hides the orange note explaining it (.cfg-why, data-why = the note's id;
+   wireCfgControls in js/cfg-controls.js). The notes start folded, so the U-turn tab fits a tablet's screen: unfolded,
+   they made it scroll by more than half its height (a tester, 12 Dec 2026). A finger's size (32 px) whose negative
+   margins keep the label's row its height; in the note's orange, filled while the note shows. The label it is in
+   (.cfg-whyrow, its words in a span) is a row: a long label wraps beside the "?", never under it. */
+.cfg-whyrow { display: flex; align-items: center; gap: 8px; }
+.cfg-why { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box;
+  width: 32px; height: 32px; margin: -8px 0; padding: 0;
+  border: 2px solid #f0a868; border-radius: 50%; background: transparent; color: #f0a868;
+  font: 700 16px system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
+.cfg-why.active { background: #f0a868; color: #fff; }
+[data-theme="day"] .cfg-why { border-color: #d9822b; color: #d9822b; }
+[data-theme="day"] .cfg-why.active { background: #d9822b; color: #fff; }

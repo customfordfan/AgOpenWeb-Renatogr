@@ -117,6 +117,12 @@ doesn't exist.
    scrolls: give it no `overflow: hidden` and no max-height of its own. A panel with bars that
    must stay (AutoSteer's title and Set/Act/Err bars) scrolls the part between them (`.as-body`).
    Test: `PanelFitTests`.
+   A long explanation of a setting starts folded (fork only): the orange `.cfg-note` gets an `id` and
+   `hidden`, and its label a `?` button, `<button class="cfg-why" data-why="<the note's id>"
+   aria-expanded="false" aria-label="What it does">?</button>`, in a label marked `cfg-whyrow` with its
+   words in a `<span>`; `wireCfgControls` wires it (a tap or Enter shows or hides the note). Keep the note
+   to a sentence or two. The U-turn tab's notes made it scroll by more than half its height (a tester,
+   12 Dec 2026). Test: `UTurnTabNotesTests`.
 3. **Code** in the `js/` file for that feature, or a new one: open it with
    `lnOpen('<id>', '<nav button id>', populate)`, fill it from `config` / `statusBar` / `scene`,
    send changes with `cfgSend('<section>.<key>', value)` (a `config.set`) or
