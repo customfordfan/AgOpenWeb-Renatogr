@@ -108,6 +108,16 @@ public interface IConfigurationService
     bool LastVehicleProfileNotSaved { get; }
 
     /// <summary>
+    /// Whether the most recent <see cref="SaveProfiles"/> got through its saves (the vehicle profile's, the tool
+    /// profile's and the AutoSteer settings'): an exception it threw after that came from a subscriber of the save's
+    /// notice (<see cref="ProfileSaved"/>, <c>ConfigurationStore.ProfileSaved</c>), with everything written but a vehicle
+    /// profile of a newer build's format (<see cref="LastVehicleProfileNotSaved"/>). Fork only: a caller that tells the
+    /// operator what was saved asks this of an exception (Sourcery on fork #674: a subscriber that threw was told as the
+    /// tool profile or the AutoSteer settings not saved).
+    /// </summary>
+    bool LastProfilesWritten { get; }
+
+    /// <summary>
     /// Saves the live settings under these names and makes them the active pair, so the
     /// next changes and saves go to them ("New" in the picker: save as). The profiles in
     /// use before keep what they last saved.

@@ -50,6 +50,7 @@ public class ConfigurationService(
 
     /// <inheritdoc/>
     public bool LastVehicleProfileNotSaved { get; private set; }
+    public bool LastProfilesWritten { get; private set; }
 
     #region Profile Management
 
@@ -237,9 +238,12 @@ public class ConfigurationService(
         // its save says so (a save that throws before it, or leaves a newer build's file as it is, is no save), and so
         // after it whatever the tool profile's and the AutoSteer settings' saves do (Sourcery on fork #674)
         LastVehicleProfileNotSaved = true;
+        LastProfilesWritten = false;
         LastVehicleProfileNotSaved = !profileService.Save(vehicleName, Store);
         toolProfileService.Save(toolName, Store);
         SaveAutoSteerConfig(vehicleName);
+        // past the saves: a throw from here on is a subscriber's of the notices below, not a file (Sourcery on fork #674)
+        LastProfilesWritten = true;
         // a vehicle profile not written leaves what was changed unsaved (Sourcery on fork #674)
         if (!LastVehicleProfileNotSaved) Store.HasUnsavedChanges = false;
         Store.OnProfileSaved();

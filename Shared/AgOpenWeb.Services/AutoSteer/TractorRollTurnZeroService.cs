@@ -680,7 +680,8 @@ public sealed class TractorRollTurnZeroService
     // The vehicle profile saved with a roll zero kept (host loop, as every profile save): whether it was written, and the
     // failure's words. A newer build's vehicle profile is never written by this one (Sourcery on fork #674: told as saved,
     // the zero was gone at the next start); a save that throws after the vehicle profile was written (the tool profile,
-    // the AutoSteer settings) has the zero saved, and only that is said (told as lost, the operator saved it again).
+    // the AutoSteer settings) has the zero saved, and only that is said (told as lost, the operator saved it again); one
+    // that throws after every save (a subscriber of the save's notice) has everything saved, and is said as a save.
     private static (Saved Saved, string? Why) SaveVehicleProfile(ConfigurationStore store, IConfigurationService? config,
         ILogger logger, string tag)
     {
@@ -695,6 +696,13 @@ public sealed class TractorRollTurnZeroService
         }
         catch (Exception ex)
         {
+            // past every save: a subscriber of the save's notice threw, nothing failed to be written (Sourcery on fork
+            // #674: told as the tool profile or the AutoSteer settings not saved)
+            if (config.LastProfilesWritten)
+            {
+                logger.LogWarning(ex, "[{Tag}] The profiles were saved; something told of the save failed", tag);
+                return (config.LastVehicleProfileNotSaved ? Saved.NewerFormat : Saved.Yes, null);
+            }
             if (!config.LastVehicleProfileNotSaved)
             {
                 logger.LogWarning(ex, "[{Tag}] The roll zero was saved with the vehicle profile; the tool profile or the AutoSteer settings were not saved", tag);

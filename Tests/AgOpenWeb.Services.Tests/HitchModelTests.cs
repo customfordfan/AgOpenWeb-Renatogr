@@ -266,6 +266,37 @@ public class HitchModelTests
         });
     }
 
+    // fork: an exception from a subscriber of the save's notice comes after every file was written, and the save says so
+    // (Sourcery on fork #674: the roll zero card told it as the tool profile or the AutoSteer settings not saved)
+    [Test]
+    public void SaveProfiles_says_it_got_through_its_saves_when_a_subscriber_of_its_notice_throws()
+    {
+        EventHandler<string> throws = (_, _) => throw new InvalidOperationException("a listener failed");
+        _configService.ProfileSaved += throws;
+        try
+        {
+            Assert.Throws<InvalidOperationException>(() => _configService.SaveProfiles("Tractor", "Rig"));
+            Assert.Multiple(() =>
+            {
+                Assert.That(_configService.LastProfilesWritten, Is.True);
+                Assert.That(_configService.LastVehicleProfileNotSaved, Is.False);
+                Assert.That(File.Exists(Path.Combine(_vehiclesDir, "Tractor.json")), Is.True);
+                Assert.That(File.Exists(Path.Combine(_toolsDir, "Rig.json")), Is.True);
+            });
+        }
+        finally { _configService.ProfileSaved -= throws; }
+
+        // a save that throws before its saves are done is not one that got through them
+        var blocked = Path.Combine(_toolsDir, "Blocked.json");
+        Directory.CreateDirectory(blocked);   // a folder where the tool profile's file goes: its save throws
+        Assert.Catch(() => _configService.SaveProfiles("Tractor", "Blocked"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(_configService.LastProfilesWritten, Is.False);
+            Assert.That(_configService.LastVehicleProfileNotSaved, Is.False, "the vehicle profile was written first");
+        });
+    }
+
     // AgOpenGPS: one hitch length, the fixed tool's working point at it (CTool). The vehicle's hitches
     // take it and the tool's distance is 0: the tool where AgOpenGPS has it.
     [TestCase(false, -2.0)]

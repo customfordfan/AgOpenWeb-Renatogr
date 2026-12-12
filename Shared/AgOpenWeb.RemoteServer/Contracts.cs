@@ -380,7 +380,7 @@ public record StatusDto(
     // The frame's tail; null writes "not told apart" and nothing added.
     SteerTrimDto? SteerTrim = null,
     // The tractor's roll zero by turning round for the Tractor Roll Zero card (fork, 12 Dec 2026). The frame's tail, last;
-    // null writes none looked at.
+    // null writes TractorRollTurnDto.NoService (255): a host without it. None under way is a DTO with Place 0.
     TractorRollTurnDto? TractorRollTurn = null);
 
 /// <summary>The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only; opened from Tools › Roll

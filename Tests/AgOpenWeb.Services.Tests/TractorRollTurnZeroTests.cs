@@ -698,6 +698,33 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void A_subscriber_of_the_save_that_throws_after_every_save_is_told_as_a_save()
+    {
+        // Sourcery on fork #674: something told of the save threw after the vehicle profile, the tool profile and the
+        // AutoSteer settings were all written, and the operator read that the tool profile or the AutoSteer settings
+        // were not saved
+        _step.IsActive = false;
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new InvalidOperationException("a listener failed"));
+        _config.LastVehicleProfileNotSaved.Returns(false);
+        _config.LastProfilesWritten.Returns(true);
+        var ended = new List<TractorRollTurnEnded>();
+        CardRun(ended);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+            Assert.That(ended[^1].Say, Does.EndWith("Saved with the vehicle profile."));
+            Assert.That(ended[^1].Say, Does.Not.Contain("could not be saved"));
+            // Zero Now: nothing more said, as a save
+            Assert.That(_service.ZeroNow(3), Is.Null);
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 3).Within(0.02), "the roll read added");
+        });
+
+        // a newer build's vehicle profile left as it is, then the subscriber's throw: told as not saved
+        _config.LastVehicleProfileNotSaved.Returns(true);
+        Assert.That(_service.ZeroNow(-2), Does.Contain("newer AgOpenWeb"));
+    }
+
+    [Test]
     public void A_save_that_fails_is_told_by_its_kind()
     {
         Assert.Multiple(() =>
