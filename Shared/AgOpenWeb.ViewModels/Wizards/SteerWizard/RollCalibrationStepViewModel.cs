@@ -135,9 +135,18 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     // added, a state made before the change and handed over after it neither (Sourcery on fork #674: a count reset by the
     // change and set again by that state let its old roll in). The newest state is kept: the AutoSteer service makes
     // them on the GPS thread and on the PGN 253 receive threads, so one made first can be handed over after a later one,
-    // and it is left out by its number (KeepRoll; Sourcery on fork #674).
-    private sealed record RollReading(double Roll, double Sent, long Number);
+    // and it is left out by its number (KeepRoll; Sourcery on fork #674). A newer state that carried no roll is kept too,
+    // as none (NaN), and a reading is taken only within RollFreshMs of when it came (AtMs, TickClock): one kept from before
+    // the GPS and the IMU went silent was added at any later press (Sourcery's nineteenth review on fork #674).
+    private sealed record RollReading(double Roll, double Sent, long Number, long AtMs);
     private RollReading? _lastRoll;
+
+    /// <summary>How long a roll read stays the tractor's for Zero Roll without the turn-round service: a second, as the
+    /// AutoSteer service ages a roll (fork).</summary>
+    public const long RollFreshMs = 1000;
+
+    /// <summary>The monotonic clock a roll read is aged on; tests set it (fork).</summary>
+    internal Func<long> TickClock { get; set; } = () => Environment.TickCount64;
     private DateTime _confirmUtc;
     private double _confirmRoll;
 
@@ -236,8 +245,14 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
             // with a zero or Invert roll set by anything else since, or before the step was shown (fork, Sourcery on fork
             // #674). With no AutoSteer service to hear the readings from (a test's step) the gauge's LiveRoll is all there is.
             var reading = Volatile.Read(ref _lastRoll);
-            if (_autoSteerService != null && (reading == null || !CalibratedWith(reading, _configService.Store.Ahrs)))
-            {   // a fix with no roll in it reads 0° and is not one (Sourcery on fork #674)
+            if (_autoSteerService != null
+                && (reading == null || double.IsNaN(reading.Sent) || TickClock() - reading.AtMs > RollFreshMs))
+            {   // a fix with no roll in it reads 0° and is not one (Sourcery on fork #674), nor a roll a second old
+                TestResult = "No roll heard from the GPS or the IMU in the last second.";
+                return;
+            }
+            if (_autoSteerService != null && !CalibratedWith(reading!, _configService.Store.Ahrs))
+            {
                 TestResult = "No roll read yet with the roll zero as it is: wait a moment for the GPS or the IMU, then press again.";
                 return;
             }
@@ -348,8 +363,10 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         LiveRoll = Math.Round(snapshot.Roll, 2);
         HasLiveData = true;
-        // only a roll read is one (fork): a fix that carried none reads 0° (Sourcery on fork #674)
-        if (snapshot.RollRead) KeepRoll(new RollReading(snapshot.Roll, snapshot.RollSent, snapshot.Number));
+        // only a roll read is one (fork): a fix that carried none reads 0° (Sourcery on fork #674), and is kept as none
+        KeepRoll(snapshot.RollRead
+            ? new RollReading(snapshot.Roll, snapshot.RollSent, snapshot.Number, TickClock())
+            : new RollReading(double.NaN, double.NaN, snapshot.Number, TickClock()));
         // The new zero is applied: the next press is a new zero, not a repeat.
         if (_zeroPending && Math.Abs(snapshot.Roll) < 0.3)
             _zeroPending = false;

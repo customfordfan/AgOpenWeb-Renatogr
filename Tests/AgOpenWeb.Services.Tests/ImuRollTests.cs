@@ -299,6 +299,33 @@ public class ImuRollTests
     }
 
     [Test]
+    public void A_snapshot_carries_the_roll_of_the_last_fix_published_never_one_the_parser_is_writing()
+    {
+        // Sourcery's nineteenth review on fork #674: a snapshot read the roll from the state the receive thread was parsing
+        // into, so one made on a PGN 253 thread could take a sentence's roll half written, or with the last fix's time
+        _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);
+        SteerSwitches(0x01);
+        VehicleStateSnapshot? between = null;
+        _steer.FixParsed = () =>
+        {
+            SteerSwitches(0x03);   // a switch changed with the next sentence parsed into the state, its fix not published
+            between = _steer.LatestSnapshot;
+        };
+        _steer.ProcessGpsDatagram(Paogi("2.5"), GpsSource.ModulePort);
+        _steer.FixParsed = null;
+        SteerSwitches(0x01);
+        var after = _steer.LatestSnapshot!.Value;
+        Assert.Multiple(() =>
+        {
+            Assert.That(between!.Value.RollRead, Is.True);
+            Assert.That(between.Value.RollSent, Is.EqualTo(1.25).Within(1e-9), "the fix published, not the one parsed");
+            Assert.That(between.Value.Roll, Is.EqualTo(1.25).Within(1e-9));
+            Assert.That(after.RollSent, Is.EqualTo(2.5).Within(1e-9), "once published, the new one");
+            Assert.That(after.Roll, Is.EqualTo(2.5).Within(1e-9));
+        });
+    }
+
+    [Test]
     public void The_tools_parser_gives_the_roll_as_sent_too()
     {
         var gps = Substitute.For<IGpsService>();

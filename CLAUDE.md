@@ -605,7 +605,9 @@ with the settings before a change was another roll), a snapshot's roll is none o
 it as now), and the snapshots are numbered and read in one step (`NotifyStateUpdated`, so a higher number read the state
 later; Sourcery's seventeenth review; its eighteenth: a test holds one there while the GPS thread publishes, through
 `AutoSteerService.SnapshotNumbered`, and the rolls' ages go by `AutoSteerService.RollClock`, which the tests move on
-instead of sleeping). It was the roll the screen showed added to the zero,
+instead of sleeping; its nineteenth: a snapshot takes the roll the last fix was published with, put down with its time as
+the fix is published, never the state the parser is writing, and the IMU's roll with its time, under one gate,
+`AutoSteerService.PutFixRoll`, `_rollGate`; every sentence that gives a fix sets or clears its own roll). It was the roll the screen showed added to the zero,
 so a double tap, a command sent again, a roll the screen read with the zero or *Invert roll* before a change, a fix
 calibrated with the settings before it, or a GPS gone silent added a roll twice or an old one (a count of the fixes heard
 since a change, then a wait of 1.5 s, were tried first and each left a way in). Now a second press gives the same zero,
@@ -614,7 +616,8 @@ roll zero or Invert roll set in the settings by anything else while it is shown 
 writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll read with the roll zero
 and *Invert roll* in force and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`,
 Sourcery's thirteenth review; one calibrated with the settings before, made before a change and handed over after it, is none
-either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth; one made before the state kept, handed over after it by another of the threads that make them, is left out by its number, `VehicleStateSnapshot.Number`, the fifteenth); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
+either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth; one made before the state kept, handed over after it by another of the threads that make them, is left out by its number, `VehicleStateSnapshot.Number`, the fifteenth; a newer state with no roll is kept as none, and a
+roll read is taken only within a second of when it came, `RollFreshMs`, the nineteenth); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

@@ -142,7 +142,7 @@ public class RollCalibrationStepViewModelTests
         Assert.Multiple(() =>
         {
             Assert.That(step.RollZero, Is.EqualTo(0.5), "not changed");
-            Assert.That(step.TestResult, Does.StartWith("No roll read yet"));
+            Assert.That(step.TestResult, Is.EqualTo("No roll heard from the GPS or the IMU in the last second."));
             Assert.That(_store.Calibrations.Latest(AgOpenWeb.Models.Calibration.CalibrationKinds.RollZero), Is.Null);
         });
 
@@ -188,6 +188,36 @@ public class RollCalibrationStepViewModelTests
 
         ((ICommand)step.ZeroRollCommand).Execute(null);
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "the newer state's roll, not 0.4");
+    }
+
+    [Test]
+    public void ZeroRoll_without_the_turn_round_service_does_not_add_a_roll_from_before_the_gps_went_silent()
+    {
+        // Sourcery's nineteenth review on fork #674: the reading kept stayed the tractor's after the GPS and the IMU went
+        // silent, whether a newer state came with no roll or none came at all
+        _store.Ahrs.RollZero = 0;
+        var step = NewStep();
+        long now = 5_000;
+        step.TickClock = () => now;
+        GivenRoll(1.5);
+        now += RollCalibrationStepViewModel.RollFreshMs + 1;   // no state since: the GPS silent
+
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.Zero, "a roll a second old is not added");
+            Assert.That(step.TestResult, Is.EqualTo("No roll heard from the GPS or the IMU in the last second."));
+        });
+
+        GivenRoll(1.5);
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 0, RollRead = false });   // a newer state with no roll in it
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.That(_store.Ahrs.RollZero, Is.Zero, "the roll before a state that carried none is not added");
+
+        GivenRoll(1.5);
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "a roll just read is");
     }
 
     [Test]

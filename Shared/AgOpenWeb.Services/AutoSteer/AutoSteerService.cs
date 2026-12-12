@@ -138,6 +138,10 @@ public class AutoSteerService : IAutoSteerService
     /// state (<see cref="NotifyStateUpdated"/>), so a test can hold one there while another thread makes its own.</summary>
     internal Action? SnapshotNumbered { get; set; }
 
+    /// <summary>Test seam (fork): called on the receive thread with a sentence parsed into the state and its fix not yet
+    /// published, so a test can make a snapshot then (Sourcery's nineteenth review).</summary>
+    internal Action? FixParsed { get; set; }
+
     /// <summary>
     /// Test seam: lets tests shorten the debounce so they don't have
     /// to sleep the wall clock to observe coalescing behaviour.
@@ -393,7 +397,8 @@ public class AutoSteerService : IAutoSteerService
 
     // Roll from the steer module's IMU (PGN 253) or an external IMU (PGN 211), for fixes whose
     // GPS sentence carries no roll: AgOpenGPS ahrs.imuRoll (#353). Written on the UDP receive
-    // thread, read where a fix is published. Kept as sent and calibrated (invert, zero) as each
+    // thread, read where a fix is published and by a snapshot, the roll and its time under
+    // _rollGate (fork). Kept as sent and calibrated (invert, zero) as each
     // fix is published, with the settings in use then (fork, Sourcery on fork #656): calibrated
     // as it came, a fix within a second of Invert roll or Roll zero changed carried the roll of
     // the settings before, and the roll zero by turning round took it back with the new ones.
@@ -403,9 +408,18 @@ public class AutoSteerService : IAutoSteerService
     /// <summary>IMU roll or heading older than this is dropped (the module stopped sending it).</summary>
     internal const long ImuRollStaleMs = 1000;
 
-    // When the last fix was published (fork): the state keeps its sentence's roll until the next fix, so a snapshot made
-    // with the GPS silent (a PGN 253 switch change) read it as the tractor's now; older than ImuRollStaleMs it is none
-    // (Sourcery on fork #674).
+    // The roll the last fix was published with and when (fork): the state kept its sentence's roll until the next fix, so a
+    // snapshot made with the GPS silent (a PGN 253 switch change) read it as the tractor's now; older than ImuRollStaleMs it
+    // is none (Sourcery on fork #674). Put down by the receive thread as it publishes a fix, from its own parse, and read by
+    // a snapshot from any thread, under _rollGate with the IMU's roll and its time: a snapshot read the roll from the state
+    // the parser was writing, and could take one sentence's roll with the last one's roll as sent or another fix's time
+    // (Sourcery's nineteenth review). Each fix's sentence sets or clears its own roll (PANDA, PAOGI, KSXT, an epoch of GGA,
+    // INSPVAX: NmeaParserServiceFast, NmeaEpochAssembler), so the time is that of the fix that carried it, and a fix that
+    // carried none leaves none. _rollGate is a leaf: nothing else is taken under it.
+    private readonly object _rollGate = new();
+    private bool _fixRollValid;
+    private double _fixRoll;
+    private double _fixRollSent = double.NaN;
     private long _fixPublishedAtMs = NoImuRoll;
 
     /// <summary>The roll a fix carries at <paramref name="nowMs"/>: the sentence's own (its fix published within
@@ -415,33 +429,57 @@ public class AutoSteerService : IAutoSteerService
     /// its fix is published; fork, <see cref="GpsData.RollSentAgeMs"/>).</summary>
     private double FixRoll(long nowMs, out bool read, out double sent, out long sentAgeMs)
     {
-        read = true;
-        sentAgeMs = 0;
-        if (_state.RollValid)
+        double roll;
+        long age;
+        lock (_rollGate)
         {
-            long fixAge = nowMs - Volatile.Read(ref _fixPublishedAtMs);
-            if (fixAge <= ImuRollStaleMs)
+            age = nowMs - _fixPublishedAtMs;
+            if (_fixRollValid && age <= ImuRollStaleMs)
             {
-                sentAgeMs = Math.Max(0, fixAge);
-                sent = _state.RollSent;
-                return _state.Roll;
+                read = true;
+                sentAgeMs = Math.Max(0, age);
+                sent = _fixRollSent;
+                return _fixRoll;
             }
+            age = nowMs - _imuRollAtMs;
+            roll = _imuRoll;
         }
-        long age = nowMs - Volatile.Read(ref _imuRollAtMs);
         read = age <= ImuRollStaleMs;
         sent = double.NaN;
+        sentAgeMs = 0;
         if (!read) return 0;
         sentAgeMs = Math.Max(0, age);
-        double roll = Volatile.Read(ref _imuRoll);
         sent = roll;
         NmeaParserServiceFast.ApplyAhrsRollCalibration(ref roll, _configStore);
         return roll;
     }
 
+    // The roll the fix being published carries, from the parse this thread has just made (receive thread, under
+    // _gpsIngestLock), put down whole with its time (fork, Sourcery's nineteenth review).
+    private void PutFixRoll(long publishedMs)
+    {
+        lock (_rollGate)
+        {
+            _fixRollValid = _state.RollValid;
+            _fixRoll = _state.RollValid ? _state.Roll : 0;
+            _fixRollSent = _state.RollValid ? _state.RollSent : double.NaN;
+            _fixPublishedAtMs = publishedMs;
+        }
+    }
+
     private void SetImuRoll(double rawRoll)
     {
-        Volatile.Write(ref _imuRoll, rawRoll);
-        Volatile.Write(ref _imuRollAtMs, RollClock());
+        long at = RollClock();
+        lock (_rollGate)
+        {
+            _imuRoll = rawRoll;
+            _imuRollAtMs = at;
+        }
+    }
+
+    private void ForgetImuRoll()
+    {
+        lock (_rollGate) _imuRollAtMs = NoImuRoll;
     }
 
     // Heading from the same IMUs, for fixes whose sentence has no IMU heading: the heading
@@ -511,7 +549,7 @@ public class AutoSteerService : IAutoSteerService
             case PgnNumbers.IMU_DISCONNECT: // 212 - external IMU gone
                 if (e.Data.Length > 5 && e.Data[5] == 1)
                 {
-                    Volatile.Write(ref _imuRollAtMs, NoImuRoll);
+                    ForgetImuRoll();
                     Volatile.Write(ref _imuHeadingAtMs, NoImuRoll);
                 }
                 break;
@@ -1075,6 +1113,8 @@ public class AutoSteerService : IAutoSteerService
                     // this path.
                     if (_state.FixQuality > 0) _gpsService.MarkRealGpsParsed();
 
+                    FixParsed?.Invoke();
+
                     // Publish the parsed fix to GpsService. This is the sole event the
                     // cycle worker listens to; everything else runs there.
                     PublishGpsData();
@@ -1188,7 +1228,7 @@ public class AutoSteerService : IAutoSteerService
         }
 
         long publishedMs = RollClock();
-        Volatile.Write(ref _fixPublishedAtMs, publishedMs);
+        PutFixRoll(publishedMs);
         var gpsData = new GpsData
         {
             CurrentPosition = new Position
