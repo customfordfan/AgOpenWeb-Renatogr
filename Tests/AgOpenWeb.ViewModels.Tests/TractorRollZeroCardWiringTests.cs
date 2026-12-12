@@ -23,7 +23,8 @@ namespace AgOpenWeb.ViewModels.Tests;
 /// to the service, Roll Correction's <i>Zero Roll</i> and Vehicle's <i>Zero Now</i> waiting for a run under way, and their
 /// calibration record, and what they tell when the zero was not saved. Every command goes in by the door the wiring's
 /// handler sends the page's commands to (<c>RemoteServerWiring.ApplyRollCommand</c>, with the command's id as the page
-/// sends it; Sourcery on fork #674: the tests called the helpers behind it). The run itself is
+/// sends it; Sourcery on fork #674: the tests called the helpers behind it); the handler itself is
+/// <c>TractorRollZeroCommandHandlerTests</c>. The run itself is
 /// <c>TractorRollTurnZeroTests</c> (Services), the page <c>TractorRollTurnCardTests</c> (RemoteServer).
 /// </summary>
 [TestFixture, NonParallelizable] // ConfigurationStore is a singleton.
@@ -250,25 +251,4 @@ public class TractorRollZeroCardWiringTests
         Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""),
             Does.StartWith("Roll zero set, not saved").And.Contain("newer AgOpenWeb"));
     }
-
-    [Test]
-    public void The_wiring_s_handler_sends_both_commands_to_this_door()
-    {
-        // Sourcery on fork #674: the handler is a lambda over the whole backend, which only the nightly rigs drive, so
-        // its lines are read: each id once in the file, both cases falling through to ApplyRollCommand, its words a toast
-        var src = File.ReadAllText(Path.Combine(RepoRoot(), "Shared", "AgOpenWeb.RemoteWiring", "RemoteServerWiring.cs"))
-            .Replace("\r\n", "\n");
-        Assert.Multiple(() =>
-        {
-            Assert.That(System.Text.RegularExpressions.Regex.Matches(src, "\"roll\\.zeroCalibrate\"").Count, Is.EqualTo(1));
-            Assert.That(System.Text.RegularExpressions.Regex.Matches(src, "\"roll\\.turnRound\"").Count, Is.EqualTo(1));
-            Assert.That(System.Text.RegularExpressions.Regex.IsMatch(src,
-                @"case ""roll\.zeroCalibrate"":[^\n]*(\n\s*//[^\n]*)*\n\s*case ""roll\.turnRound"":[^\n]*\n" +
-                @"\s*if \(ApplyRollCommand\(services, tractorRollTurn, cmd, arg\) is \{ \} rollSay\) server\.ShowToast\(rollSay\);\n" +
-                @"\s*return;"), Is.True, "both cases go to ApplyRollCommand, and what it says is a toast");
-        });
-    }
-
-    private static string RepoRoot([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
-        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
 }

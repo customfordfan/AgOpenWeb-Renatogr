@@ -328,9 +328,14 @@ public sealed class TractorRollTurnZeroService
 
     /// <summary>The first way measured from now, by the steer wizard's Roll step or the card (<paramref name="place"/>,
     /// shown: where its zero is saved), on the host loop: what to tell the operator. A run under way is not started
-    /// again.</summary>
+    /// again. Any other place (<see cref="TractorRollTurnPlace.None"/>, a number no place has) is a caller's mistake and
+    /// throws: taken for the wizard's, its run was let go by neither place (Sourcery on fork #674).</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="place"/> is neither the steer wizard nor the
+    /// card.</exception>
     public string Begin(TractorRollTurnPlace place)
     {
+        if (place is not (TractorRollTurnPlace.SteerWizard or TractorRollTurnPlace.RollCard))
+            throw new ArgumentOutOfRangeException(nameof(place), place, "A run is started by the steer wizard or the card.");
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
         TellWaiting();
         long now = NowMs();

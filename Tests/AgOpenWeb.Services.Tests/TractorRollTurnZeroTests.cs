@@ -634,6 +634,25 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void A_place_that_is_neither_the_wizard_nor_the_card_starts_no_run()
+    {
+        // Sourcery on fork #674: every place but the card was taken for the wizard's, so None started a run that neither
+        // place let go (leaving the step stops the wizard's, closing the card the card's)
+        _step.IsActive = true;
+        _service.WatchCard();
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => _service.Begin(TractorRollTurnPlace.None), Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(() => _service.Begin((TractorRollTurnPlace)7), Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(_service.UnderWay, Is.False);
+            Assert.That(_service.View.Place, Is.EqualTo(TractorRollTurnPlace.None));
+            Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"),
+                "the card's start still works");
+        });
+        _service.Cancel();
+    }
+
+    [Test]
     public void A_watch_that_comes_after_the_card_went_unheard_stops_the_run_before_it_opens_the_card_again()
     {
         // Sourcery on fork #674: a watch held up past CardWatchMs, handled before the timer's look, renewed the lease and
