@@ -138,6 +138,10 @@ public class AutoSteerService : IAutoSteerService
     /// state (<see cref="NotifyStateUpdated"/>), so a test can hold one there while another thread makes its own.</summary>
     internal Action? SnapshotNumbered { get; set; }
 
+    /// <summary>Test seam (fork): called as a thread comes to make a snapshot, just before the step that numbers it and
+    /// reads the state, so a test knows that thread has got there before it says it waits (Sourcery's twentieth review).</summary>
+    internal Action? SnapshotWanted { get; set; }
+
     /// <summary>Test seam (fork): called on the receive thread with a sentence parsed into the state and its fix not yet
     /// published, so a test can make a snapshot then (Sourcery's nineteenth review).</summary>
     internal Action? FixParsed { get; set; }
@@ -1470,6 +1474,7 @@ public class AutoSteerService : IAutoSteerService
         // numbered and read in one step (fork): the GPS cycle and the PGN 253 receive threads both make them, and one
         // numbered first that read the state after the next one did carried a newer roll under the lower number, which
         // the Roll step let go (Sourcery on fork #674). Raised outside it: the step keeps the highest number it is given.
+        SnapshotWanted?.Invoke();
         lock (_snapshotGate)
         {
             snapshot = CreateSnapshot();

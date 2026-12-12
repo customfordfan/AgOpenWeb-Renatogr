@@ -604,7 +604,7 @@ with the settings before a change was another roll), a snapshot's roll is none o
 (`AutoSteerService.FixRoll`: the state kept the last sentence's roll, and a PGN 253 switch change with the GPS silent read
 it as now), and the snapshots are numbered and read in one step (`NotifyStateUpdated`, so a higher number read the state
 later; Sourcery's seventeenth review; its eighteenth: a test holds one there while the GPS thread publishes, through
-`AutoSteerService.SnapshotNumbered`, and the rolls' ages go by `AutoSteerService.RollClock`, which the tests move on
+`AutoSteerService.SnapshotNumbered` (its twentieth: only once the GPS thread has come to its own, `SnapshotWanted`, and is seen blocked there), and the rolls' ages go by `AutoSteerService.RollClock`, which the tests move on
 instead of sleeping; its nineteenth: a snapshot takes the roll the last fix was published with, put down with its time as
 the fix is published, never the state the parser is writing, and the IMU's roll with its time, under one gate,
 `AutoSteerService.PutFixRoll`, `_rollGate`; every sentence that gives a fix sets or clears its own roll). It was the roll the screen showed added to the zero,

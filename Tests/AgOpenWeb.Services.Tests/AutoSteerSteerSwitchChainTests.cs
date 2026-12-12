@@ -156,16 +156,10 @@ public class AutoSteerSteerSwitchChainTests
         _service.StateUpdated += (_, s) => states.Enqueue(s);
 
         using var receiveNumbered = new System.Threading.ManualResetEventSlim(false);
+        using var gpsAtGate = new System.Threading.ManualResetEventSlim(false);
         using var twoFixesDone = new System.Threading.ManualResetEventSlim(false);
         int receiveThread = 0;
-        bool heldTooLong = false;
-        _service.SnapshotNumbered = () =>
-        {
-            if (Environment.CurrentManagedThreadId != System.Threading.Volatile.Read(ref receiveThread)) return;
-            receiveNumbered.Set();
-            // the GPS thread can publish both fixes only if nothing holds its states back; 0.5 s and it is held
-            heldTooLong = !twoFixesDone.Wait(500);
-        };
+        bool gpsHeld = false;
 
         var gps = new System.Threading.Thread(() =>
         {
@@ -179,17 +173,39 @@ public class AutoSteerSteerSwitchChainTests
             System.Threading.Volatile.Write(ref receiveThread, Environment.CurrentManagedThreadId);
             RaiseSteerDataPgn(BuildPgn253(0, steerSwitch: true, workSwitchActive: false, pwm: 0));   // a switch changed
         });
+        // the GPS thread says when it comes to make its first state, so a GPS thread that was not run yet is never
+        // taken for one that waits (Sourcery's twentieth review)
+        _service.SnapshotWanted = () =>
+        {
+            if (Environment.CurrentManagedThreadId == gps.ManagedThreadId) gpsAtGate.Set();
+        };
+        _service.SnapshotNumbered = () =>
+        {
+            if (Environment.CurrentManagedThreadId != System.Threading.Volatile.Read(ref receiveThread)) return;
+            receiveNumbered.Set();
+            // once it has come to its state, the GPS thread either publishes both fixes (nothing holds it back) or is
+            // blocked waiting for this one; looked at until one of the two is seen, 5 s at most
+            bool atGate = gpsAtGate.Wait(5000);
+            long until = Environment.TickCount64 + 5000;
+            while (atGate && !twoFixesDone.IsSet && Environment.TickCount64 < until
+                   && (gps.ThreadState & System.Threading.ThreadState.WaitSleepJoin) == 0)
+                System.Threading.Thread.Sleep(1);
+            gpsHeld = atGate && !twoFixesDone.IsSet
+                && (gps.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0;
+        };
+
         gps.Start();
         receive.Start();
         Assert.That(receive.Join(10000) && gps.Join(10000), Is.True);
         _service.SnapshotNumbered = null;
+        _service.SnapshotWanted = null;
 
         var byNumber = new List<VehicleStateSnapshot>(states);
         byNumber.Sort((a, b) => a.Number.CompareTo(b.Number));
         Assert.Multiple(() =>
         {
             Assert.That(byNumber, Has.Count.EqualTo(3), "the receive thread's state and the two fixes'");
-            Assert.That(heldTooLong, Is.True, "the GPS thread's states waited for the one being numbered");
+            Assert.That(gpsHeld, Is.True, "the GPS thread came to its state and waited for the one being numbered");
             for (int i = 1; i < byNumber.Count; i++)
                 Assert.That(byNumber[i].Northing, Is.GreaterThanOrEqualTo(byNumber[i - 1].Northing),
                     $"state {byNumber[i].Number} read an older place than state {byNumber[i - 1].Number}");
