@@ -340,6 +340,11 @@ public readonly struct VehicleStateSnapshot
     /// <summary>Fork: whether <see cref="Roll"/> was read (the fix's sentence or a fresh IMU reading carried one): 0 with
     /// none read is no roll (<c>GpsData.RollRead</c>).</summary>
     public bool RollRead { get; init; }
+    /// <summary>Fork: <see cref="Roll"/> as the receiver or the IMU sent it, before <i>Invert roll</i> and the roll zero
+    /// (<c>GpsData.RollSent</c>); NaN when none was read. Beside <see cref="Roll"/> it says which settings the
+    /// roll was calibrated with: the steer wizard's Roll step takes a roll only when they are the ones in force (Sourcery on
+    /// fork #674: a state made before a change and handed over after it).</summary>
+    public double RollSent { get; init; }
     public double Pitch { get; init; }
     public double YawRate { get; init; }
 

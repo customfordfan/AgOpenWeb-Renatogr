@@ -128,10 +128,14 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
 
     private DateTime _zeroSentUtc;
     private bool _zeroPending;
-    // Roll readings come in since the roll zero or Invert roll last changed (any cause: this step, Zero Now, a zero kept
-    // by turning round, a profile loaded): a roll read before is one of the settings before it, and Zero Roll does not
-    // add it (Sourcery on fork #674). Up to 1; set to 0 by a change on its thread, counted on the readings'.
-    private int _readingsSinceChange = 1;
+    // The last state update that carried a roll since the step was shown: its roll and that roll as sent, put in whole
+    // by the readings' thread, read whole by the host loop. Zero Roll without the turn-round service adds it only when it
+    // was calibrated with the roll zero and Invert roll in force at the press (CalibratedWith): a roll read with the
+    // settings before a change (any cause: this step, Zero Now, a zero kept by turning round, a profile loaded) is not
+    // added, a state made before the change and handed over after it neither (Sourcery on fork #674: a count reset by the
+    // change and set again by that state let its old roll in).
+    private sealed record RollReading(double Roll, double Sent);
+    private RollReading? _lastRoll;
     private DateTime _confirmUtc;
     private double _confirmRoll;
 
@@ -226,11 +230,12 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
                 TestResult = "No roll reading yet: the IMU is not reporting.";
                 return;
             }
-            // A second press before the parser applies the new zero would add the same roll again; so would a press before
-            // a roll read with a zero or Invert roll set by anything else since, or since the step was shown (fork,
-            // Sourcery on fork #674).
-            if (Volatile.Read(ref _readingsSinceChange) < 1)
-            {   // no roll read since: a fix with no roll in it reads 0° and is not one (Sourcery on fork #674)
+            // A second press before the parser applies the new zero would add the same roll again; so would a roll read
+            // with a zero or Invert roll set by anything else since, or before the step was shown (fork, Sourcery on fork
+            // #674). With no AutoSteer service to hear the readings from (a test's step) the gauge's LiveRoll is all there is.
+            var reading = Volatile.Read(ref _lastRoll);
+            if (_autoSteerService != null && (reading == null || !CalibratedWith(reading, _configService.Store.Ahrs)))
+            {   // a fix with no roll in it reads 0° and is not one (Sourcery on fork #674)
                 TestResult = "No roll read yet with the roll zero as it is: wait a moment for the GPS or the IMU, then press again.";
                 return;
             }
@@ -240,7 +245,7 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
                 return;
             }
             _zeroPending = false;
-            roll = LiveRoll;
+            roll = _autoSteerService != null ? reading!.Roll : LiveRoll;
         }
         // Level ground rarely reads this much: say what it reads and take it only on a second press.
         if (Math.Abs(roll) > ConfirmDeg
@@ -285,9 +290,8 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         TestResult = "";
         _zeroPending = false;
         _confirmUtc = default;
-        // a roll read before the step was shown again is not taken (fork, Sourcery on fork #674); with no AutoSteer service
-        // to hear the readings from (a test's step) none ever comes, and the gauge's own HasLiveData is all there is
-        Volatile.Write(ref _readingsSinceChange, _autoSteerService != null ? 0 : 1);
+        // a roll read before the step was shown again is not taken (fork, Sourcery on fork #674)
+        Volatile.Write(ref _lastRoll, null);
         _ahrsWatched = ahrs;
         ahrs.PropertyChanged += OnAhrsChanged;
 
@@ -332,8 +336,6 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     private void OnAhrsChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is not AhrsConfig ahrs) return;
-        if (e.PropertyName is nameof(AhrsConfig.RollZero) or nameof(AhrsConfig.IsRollInvert))
-            Volatile.Write(ref _readingsSinceChange, 0);   // this step's own too: the next roll is read with it
         if (e.PropertyName == nameof(AhrsConfig.RollZero) && !ahrs.RollZero.Equals(_rollZero))
             SetUntouched(() => RollZero = ahrs.RollZero);
         else if (e.PropertyName == nameof(AhrsConfig.IsRollInvert) && ahrs.IsRollInvert != _isRollInvert)
@@ -344,12 +346,17 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         LiveRoll = Math.Round(snapshot.Roll, 2);
         HasLiveData = true;
-        // only a roll read counts as one (fork): a fix that carried none reads 0° (Sourcery on fork #674)
-        if (snapshot.RollRead) Volatile.Write(ref _readingsSinceChange, 1);
+        // only a roll read is one (fork): a fix that carried none reads 0° (Sourcery on fork #674)
+        if (snapshot.RollRead) Volatile.Write(ref _lastRoll, new RollReading(snapshot.Roll, snapshot.RollSent));
         // The new zero is applied: the next press is a new zero, not a repeat.
         if (_zeroPending && Math.Abs(snapshot.Roll) < 0.3)
             _zeroPending = false;
     }
+
+    // Whether a roll was calibrated with these settings: the parser's (invert ? -sent : sent) - zero gives it from the
+    // roll as sent (NmeaParserServiceFast.ApplyAhrsRollCalibration). One whose roll as sent is not known is not.
+    private static bool CalibratedWith(RollReading r, AhrsConfig ahrs) =>
+        !double.IsNaN(r.Sent) && Math.Abs((ahrs.IsRollInvert ? -r.Sent : r.Sent) - ahrs.RollZero - r.Roll) < 1e-9;
 
     public override Task<bool> ValidateAsync()
     {

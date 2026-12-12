@@ -628,6 +628,30 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void A_zero_kept_on_the_card_is_the_wizard_step_s_zero_also_after_the_step_set_its_own()
+    {
+        // Sourcery on fork #674: the step's Zero Roll pressed first, a zero kept on the card while the step is shown must
+        // still be the one its end writes back (the step takes every zero kept by turning round, wherever started)
+        Rolls(0.4);
+        Press("ZeroRoll");
+        Assert.That(_step.RollZero, Is.EqualTo(0.4).Within(1e-9), "the step's own zero");
+
+        _service.WatchCard();
+        Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring"));
+        Stand(Ground + Mount, 95, card: true);
+        TurnRoundWithTheCardOpen();
+        _service.Second();
+        Stand(-Ground + Mount, 275, 0.05, -0.1, card: true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+            Assert.That(_step.RollZero, Is.EqualTo(_store.Ahrs.RollZero), "the card's zero taken over the step's own");
+        });
+        _step.IsActive = false;   // its end writes the step's zero back: the card's, not 0.4
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+    }
+
+    [Test]
     public void The_card_starts_nothing_while_it_is_not_open_or_a_run_is_under_way_in_the_wizard()
     {
         _step.IsActive = false;

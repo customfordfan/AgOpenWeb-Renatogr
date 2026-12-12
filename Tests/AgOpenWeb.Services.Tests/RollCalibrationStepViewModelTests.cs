@@ -45,9 +45,14 @@ public class RollCalibrationStepViewModelTests
     private RollCalibrationStepViewModel NewStep() =>
         new(_configService, _autoSteer) { IsActive = true };
 
-    /// <summary>The parser publishes this post-calibration roll, as one state update.</summary>
+    /// <summary>The parser publishes this post-calibration roll, as one state update (fork: with the roll as sent that
+    /// gives it with the settings in force, as the AutoSteer service's snapshot carries it).</summary>
     private void GivenRoll(double roll) =>
-        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer, new VehicleStateSnapshot { Roll = roll, RollRead = true });
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer, new VehicleStateSnapshot
+        {
+            Roll = roll, RollRead = true,
+            RollSent = _store.Ahrs.IsRollInvert ? -(roll + _store.Ahrs.RollZero) : roll + _store.Ahrs.RollZero,
+        });
 
     [Test]
     public void ZeroRoll_AppliedTwiceAtDifferentTilts_LandsAtZero()
@@ -144,6 +149,29 @@ public class RollCalibrationStepViewModelTests
         GivenRoll(1.25);
         ((ICommand)step.ZeroRollCommand).Execute(null);
         Assert.That(step.RollZero, Is.EqualTo(1.75), "a roll read is taken");
+    }
+
+    [Test]
+    public void ZeroRoll_without_the_turn_round_service_does_not_add_a_roll_calibrated_before_a_change_handed_over_after_it()
+    {
+        // Sourcery on fork #674: a state made with the roll zero before a change, handed over after the change had reset
+        // the count of readings, counted as a reading with the new zero, and its old roll was added to it
+        _store.Ahrs.RollZero = 0;
+        var step = NewStep();
+        _store.Ahrs.RollZero = 2.0;   // set by something else (a profile loaded, Zero Now)
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 0.8, RollRead = true, RollSent = 0.8 });   // calibrated with the zero 0
+
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(2.0), "not 2.8");
+            Assert.That(step.TestResult, Does.StartWith("No roll read yet"));
+        });
+
+        GivenRoll(-1.2);   // the same tractor read with the zero 2.0
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.8).Within(1e-9));
     }
 
     [Test]

@@ -603,9 +603,10 @@ calibrated with the settings before it, or a GPS gone silent added a roll twice 
 since a change, then a wait of 1.5 s, were tried first and each left a way in). Now a second press gives the same zero,
 and with no roll heard in the last second it is refused (`NoRollHeard`) and nothing changes; the wizard's Roll step follows a
 roll zero or Invert roll set in the settings by anything else while it is shown (a profile loaded), so leaving it never
-writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll reading after any such
-change and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`, Sourcery's
-thirteenth review); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
+writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll read with the roll zero
+and *Invert roll* in force and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`,
+Sourcery's thirteenth review; one calibrated with the settings before, made before a change and handed over after it, is none
+either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

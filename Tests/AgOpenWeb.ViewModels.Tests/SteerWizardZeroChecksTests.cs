@@ -50,7 +50,11 @@ public class SteerWizardZeroChecksTests
 
         /// <summary>A state update, as the host raises one per fix.</summary>
         public void Update(double roll = 0) =>
-            Service.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(Service, new VehicleStateSnapshot { Roll = roll, RollRead = true });
+            Service.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(Service, new VehicleStateSnapshot
+            {
+                Roll = roll, RollRead = true,   // fork: with the roll as sent that gives it with the settings in force
+                RollSent = Store.Ahrs.IsRollInvert ? -(roll + Store.Ahrs.RollZero) : roll + Store.Ahrs.RollZero,
+            });
     }
 
     private static WasCalibrationStepViewModel WasStep(Module m)

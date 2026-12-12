@@ -1407,7 +1407,7 @@ public class AutoSteerService : IAutoSteerService
 
     private VehicleStateSnapshot CreateSnapshot()
     {
-        double roll = FixRoll(out bool rollRead, out _);
+        double roll = FixRoll(out bool rollRead, out double rollSent);
         return new VehicleStateSnapshot
         {
             Latitude = _state.Latitude,
@@ -1421,6 +1421,7 @@ public class AutoSteerService : IAutoSteerService
             DifferentialAge = _state.DifferentialAge,
             Roll = roll,
             RollRead = rollRead,
+            RollSent = rollSent,
             Pitch = _state.Pitch,
             YawRate = _state.YawRate,
             Easting = _state.Easting,

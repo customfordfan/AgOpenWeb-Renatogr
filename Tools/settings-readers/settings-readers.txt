@@ -1191,6 +1191,7 @@ roll.isRollInvert
   writes   AhrsConfig.IsRollInvert
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
+  app      RollCalibrationStepViewModel.CalibratedWith
   app      RollCalibrationStepViewModel.OnAhrsChanged
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroLevel
@@ -1213,6 +1214,7 @@ roll.rollZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
+  app      RollCalibrationStepViewModel.CalibratedWith
   app      RollCalibrationStepViewModel.OnAhrsChanged
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroLevel
@@ -1228,6 +1230,7 @@ roll.setZero
   writes   AhrsConfig.RollZero
   app      MainViewModel.SteeringGeometry
   app      NmeaParserServiceFast.ApplyAhrsRollCalibration
+  app      RollCalibrationStepViewModel.CalibratedWith
   app      RollCalibrationStepViewModel.OnAhrsChanged
   app      RollCalibrationStepViewModel.OnEntering
   app      RollCalibrationStepViewModel.ZeroLevel
