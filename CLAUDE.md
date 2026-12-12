@@ -603,7 +603,9 @@ takes each fix's roll as sent too (`FixOf`: taken back from the calibrated roll 
 with the settings before a change was another roll), a snapshot's roll is none once the last fix is a second old
 (`AutoSteerService.FixRoll`: the state kept the last sentence's roll, and a PGN 253 switch change with the GPS silent read
 it as now), and the snapshots are numbered and read in one step (`NotifyStateUpdated`, so a higher number read the state
-later; Sourcery's seventeenth review). It was the roll the screen showed added to the zero,
+later; Sourcery's seventeenth review; its eighteenth: a test holds one there while the GPS thread publishes, through
+`AutoSteerService.SnapshotNumbered`, and the rolls' ages go by `AutoSteerService.RollClock`, which the tests move on
+instead of sleeping). It was the roll the screen showed added to the zero,
 so a double tap, a command sent again, a roll the screen read with the zero or *Invert roll* before a change, a fix
 calibrated with the settings before it, or a GPS gone silent added a roll twice or an old one (a count of the fixes heard
 since a change, then a wait of 1.5 s, were tried first and each left a way in). Now a second press gives the same zero,

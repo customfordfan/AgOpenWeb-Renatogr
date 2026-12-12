@@ -130,6 +130,14 @@ public class AutoSteerService : IAutoSteerService
     /// <summary>Test seam: the clock the silence above is measured on.</summary>
     internal Func<long> TickClock { get; set; } = () => Environment.TickCount64;
 
+    /// <summary>Test seam (fork): the clock a roll's age is measured on, the IMU's and the last fix's, and the IMU
+    /// heading's (<see cref="ImuRollStaleMs"/>), so a test moves it on instead of sleeping (Sourcery on fork #674).</summary>
+    internal Func<long> RollClock { get; set; } = () => Environment.TickCount64;
+
+    /// <summary>Test seam (fork): called as each snapshot has its number, in the step that numbers it and reads the
+    /// state (<see cref="NotifyStateUpdated"/>), so a test can hold one there while another thread makes its own.</summary>
+    internal Action? SnapshotNumbered { get; set; }
+
     /// <summary>
     /// Test seam: lets tests shorten the debounce so they don't have
     /// to sleep the wall clock to observe coalescing behaviour.
@@ -433,7 +441,7 @@ public class AutoSteerService : IAutoSteerService
     private void SetImuRoll(double rawRoll)
     {
         Volatile.Write(ref _imuRoll, rawRoll);
-        Volatile.Write(ref _imuRollAtMs, Environment.TickCount64);
+        Volatile.Write(ref _imuRollAtMs, RollClock());
     }
 
     // Heading from the same IMUs, for fixes whose sentence has no IMU heading: the heading
@@ -445,13 +453,13 @@ public class AutoSteerService : IAutoSteerService
     private bool TryFreshImuHeading(out double headingDegrees)
     {
         headingDegrees = Volatile.Read(ref _imuHeading);
-        return Environment.TickCount64 - Volatile.Read(ref _imuHeadingAtMs) <= ImuRollStaleMs;
+        return RollClock() - Volatile.Read(ref _imuHeadingAtMs) <= ImuRollStaleMs;
     }
 
     private void SetImuHeading(double headingDegrees)
     {
         Volatile.Write(ref _imuHeading, headingDegrees);
-        Volatile.Write(ref _imuHeadingAtMs, Environment.TickCount64);
+        Volatile.Write(ref _imuHeadingAtMs, RollClock());
     }
 
     /// <summary>Latest sensor data from module (PGN 250).</summary>
@@ -1179,7 +1187,7 @@ public class AutoSteerService : IAutoSteerService
             imuHeading = moduleHeading;
         }
 
-        long publishedMs = Environment.TickCount64;
+        long publishedMs = RollClock();
         Volatile.Write(ref _fixPublishedAtMs, publishedMs);
         var gpsData = new GpsData
         {
@@ -1437,7 +1445,8 @@ public class AutoSteerService : IAutoSteerService
     private VehicleStateSnapshot CreateSnapshot()
     {
         long number = ++_snapshotNumber;   // under _snapshotGate
-        double roll = FixRoll(Environment.TickCount64, out bool rollRead, out double rollSent, out _);
+        SnapshotNumbered?.Invoke();
+        double roll = FixRoll(RollClock(), out bool rollRead, out double rollSent, out _);
         return new VehicleStateSnapshot
         {
             Number = number,

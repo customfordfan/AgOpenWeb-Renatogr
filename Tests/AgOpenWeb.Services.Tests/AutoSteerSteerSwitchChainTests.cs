@@ -143,6 +143,61 @@ public class AutoSteerSteerSwitchChainTests
     }
 
     [Test]
+    public void A_state_numbered_on_a_receive_thread_reads_the_state_before_the_gps_thread_numbers_its_next()
+    {
+        // Fork (Sourcery's eighteenth review of fork #674): the GPS thread and a PGN 253 receive thread make states at
+        // once. The receive thread is held just after its state has its number; meanwhile the GPS thread publishes two
+        // fixes. Numbered apart from reading the state, the receive thread's state then read the second fix's place under
+        // a lower number than the GPS thread's state of the first: a subscriber that keeps the highest number kept the
+        // older place. Numbered and read in one step, the GPS thread's states wait for it.
+        var states = new System.Collections.Concurrent.ConcurrentQueue<VehicleStateSnapshot>();
+        RaiseSteerDataPgn(BuildPgn253(0, steerSwitch: false, workSwitchActive: false, pwm: 0));
+        _service.ProcessSimulatedPosition(0, 0, 0, 0, 1, 4, 12, 0.9, 0, northing: 0, measuredBy: true);
+        _service.StateUpdated += (_, s) => states.Enqueue(s);
+
+        using var receiveNumbered = new System.Threading.ManualResetEventSlim(false);
+        using var twoFixesDone = new System.Threading.ManualResetEventSlim(false);
+        int receiveThread = 0;
+        bool heldTooLong = false;
+        _service.SnapshotNumbered = () =>
+        {
+            if (Environment.CurrentManagedThreadId != System.Threading.Volatile.Read(ref receiveThread)) return;
+            receiveNumbered.Set();
+            // the GPS thread can publish both fixes only if nothing holds its states back; 0.5 s and it is held
+            heldTooLong = !twoFixesDone.Wait(500);
+        };
+
+        var gps = new System.Threading.Thread(() =>
+        {
+            receiveNumbered.Wait(5000);
+            _service.ProcessSimulatedPosition(0, 0, 0, 0, 1, 4, 12, 0.9, 0, northing: 1, measuredBy: true);
+            _service.ProcessSimulatedPosition(0, 0, 0, 0, 1, 4, 12, 0.9, 0, northing: 2, measuredBy: true);
+            twoFixesDone.Set();
+        });
+        var receive = new System.Threading.Thread(() =>
+        {
+            System.Threading.Volatile.Write(ref receiveThread, Environment.CurrentManagedThreadId);
+            RaiseSteerDataPgn(BuildPgn253(0, steerSwitch: true, workSwitchActive: false, pwm: 0));   // a switch changed
+        });
+        gps.Start();
+        receive.Start();
+        Assert.That(receive.Join(10000) && gps.Join(10000), Is.True);
+        _service.SnapshotNumbered = null;
+
+        var byNumber = new List<VehicleStateSnapshot>(states);
+        byNumber.Sort((a, b) => a.Number.CompareTo(b.Number));
+        Assert.Multiple(() =>
+        {
+            Assert.That(byNumber, Has.Count.EqualTo(3), "the receive thread's state and the two fixes'");
+            Assert.That(heldTooLong, Is.True, "the GPS thread's states waited for the one being numbered");
+            for (int i = 1; i < byNumber.Count; i++)
+                Assert.That(byNumber[i].Northing, Is.GreaterThanOrEqualTo(byNumber[i - 1].Northing),
+                    $"state {byNumber[i].Number} read an older place than state {byNumber[i - 1].Number}");
+            Assert.That(_service.LatestSnapshot!.Value.Northing, Is.EqualTo(2), "the latest is the last fix's");
+        });
+    }
+
+    [Test]
     public void Pgn253SteadyState_DoesNotSpamStateUpdated()
     {
         // The PGN 253 stream runs at 10 Hz; if every packet fired

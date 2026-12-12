@@ -233,15 +233,24 @@ public class ImuRollTests
     [Test]
     public void A_fix_says_how_old_its_roll_is()
     {
+        long now = 1_000_000;   // a clock the test moves on (Sourcery's eighteenth review: a sleep could pass the second)
+        _steer.RollClock = () => now;
         _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);   // the sentence's own roll
         SteerModuleRoll(25);
-        Thread.Sleep(300);
+        now += 300;
         FeedPanda();                                                     // the module's, carried 0.3 s on
+        now += AutoSteerService.ImuRollStaleMs - 300;
+        FeedPanda();                                                     // a second old: still carried
+        now += 1;
+        FeedPanda();                                                     // older: none
         Assert.Multiple(() =>
         {
             Assert.That(_sentAge[0], Is.Zero, "the sentence's own");
             Assert.That(_sent[1], Is.EqualTo(2.5).Within(1e-9));
-            Assert.That(_sentAge[1], Is.InRange(250L, AutoSteerService.ImuRollStaleMs), "the module's, as old as it is");
+            Assert.That(_sentAge[1], Is.EqualTo(300L), "the module's, as old as it is");
+            Assert.That(_sentAge[2], Is.EqualTo(AutoSteerService.ImuRollStaleMs));
+            Assert.That(_read[3], Is.False);
+            Assert.That(_sent[3], Is.NaN);
         });
     }
 
@@ -261,6 +270,8 @@ public class ImuRollTests
     [Test]
     public void A_snapshot_made_with_the_gps_silent_a_second_carries_no_roll_read()
     {
+        long now = 1_000_000;
+        _steer.RollClock = () => now;
         _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);
         SteerSwitches(0x01);
         SteerSwitches(0x03);   // a switch changed: a snapshot, the fix just heard
@@ -271,8 +282,12 @@ public class ImuRollTests
             Assert.That(fresh.RollSent, Is.EqualTo(1.25).Within(1e-9));
         });
 
-        Thread.Sleep((int)AutoSteerService.ImuRollStaleMs + 100);
-        SteerSwitches(0x01);   // the GPS silent since
+        now += AutoSteerService.ImuRollStaleMs;
+        SteerSwitches(0x01);   // a second on: still the fix's roll
+        Assert.That(_steer.LatestSnapshot!.Value.RollSent, Is.EqualTo(1.25).Within(1e-9));
+
+        now += 100;
+        SteerSwitches(0x03);   // the GPS silent since
         var silent = _steer.LatestSnapshot!.Value;
         Assert.Multiple(() =>
         {
