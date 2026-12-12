@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Models.State;
 using AgOpenWeb.Services;
@@ -122,6 +123,23 @@ public class AutoSteerSteerSwitchChainTests
         Assert.That(callCount, Is.EqualTo(1),
             "StateUpdated must fire when the steer-switch bit changes");
         Assert.That(_service.LastSteerData.SteerSwitchActive, Is.True);
+    }
+
+    [Test]
+    public void States_are_numbered_in_the_order_they_are_made()
+    {
+        // Fork (Sourcery on fork #674): the states come from the GPS thread and the PGN 253 receive threads, so a
+        // subscriber that keeps the last one tells a state handed over late by its number
+        var numbers = new List<long>();
+        _service.StateUpdated += (_, s) => numbers.Add(s.Number);
+
+        RaiseSteerDataPgn(BuildPgn253(0, steerSwitch: false, workSwitchActive: false, pwm: 0));
+        RaiseSteerDataPgn(BuildPgn253(0, steerSwitch: true, workSwitchActive: false, pwm: 0));
+        RaiseSteerDataPgn(BuildPgn253(0, steerSwitch: false, workSwitchActive: false, pwm: 0));
+
+        Assert.That(numbers, Has.Count.GreaterThanOrEqualTo(2));
+        Assert.That(numbers, Is.Ordered.Ascending.And.Unique);
+        Assert.That(numbers[0], Is.GreaterThan(0));
     }
 
     [Test]

@@ -1405,11 +1405,17 @@ public class AutoSteerService : IAutoSteerService
         StateUpdated?.Invoke(this, snapshot);
     }
 
+    // The number of the last snapshot made (fork): taken before the state is read, so a later number read it later or
+    // at the same time (VehicleStateSnapshot.Number).
+    private long _snapshotNumber;
+
     private VehicleStateSnapshot CreateSnapshot()
     {
+        long number = Interlocked.Increment(ref _snapshotNumber);
         double roll = FixRoll(out bool rollRead, out double rollSent);
         return new VehicleStateSnapshot
         {
+            Number = number,
             Latitude = _state.Latitude,
             Longitude = _state.Longitude,
             Altitude = _state.Altitude,

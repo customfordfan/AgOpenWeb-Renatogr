@@ -606,7 +606,7 @@ roll zero or Invert roll set in the settings by anything else while it is shown 
 writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll read with the roll zero
 and *Invert roll* in force and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`,
 Sourcery's thirteenth review; one calibrated with the settings before, made before a change and handed over after it, is none
-either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
+either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth; one made before the state kept, handed over after it by another of the threads that make them, is left out by its number, `VehicleStateSnapshot.Number`, the fifteenth); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

@@ -175,6 +175,22 @@ public class RollCalibrationStepViewModelTests
     }
 
     [Test]
+    public void ZeroRoll_without_the_turn_round_service_does_not_take_a_state_made_before_the_one_kept()
+    {
+        // Sourcery on fork #674: the AutoSteer service makes its states on the GPS thread and on the PGN 253 receive
+        // threads, and one made first, handed over after a later one, put its older roll in the later one's place
+        _store.Ahrs.RollZero = 0;
+        var step = NewStep();
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 1.5, RollRead = true, RollSent = 1.5, Number = 8 });
+        _autoSteer.StateUpdated += Raise.Event<EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Roll = 0.4, RollRead = true, RollSent = 0.4, Number = 7 });   // made first
+
+        ((ICommand)step.ZeroRollCommand).Execute(null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "the newer state's roll, not 0.4");
+    }
+
+    [Test]
     public void ZeroRoll_is_kept_in_the_calibration_history_with_the_reading()
     {
         _store.Ahrs.RollZero = 0.5;

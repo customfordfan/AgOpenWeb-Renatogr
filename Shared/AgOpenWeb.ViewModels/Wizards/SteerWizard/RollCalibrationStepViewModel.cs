@@ -133,8 +133,10 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     // was calibrated with the roll zero and Invert roll in force at the press (CalibratedWith): a roll read with the
     // settings before a change (any cause: this step, Zero Now, a zero kept by turning round, a profile loaded) is not
     // added, a state made before the change and handed over after it neither (Sourcery on fork #674: a count reset by the
-    // change and set again by that state let its old roll in).
-    private sealed record RollReading(double Roll, double Sent);
+    // change and set again by that state let its old roll in). The newest state is kept: the AutoSteer service makes
+    // them on the GPS thread and on the PGN 253 receive threads, so one made first can be handed over after a later one,
+    // and it is left out by its number (KeepRoll; Sourcery on fork #674).
+    private sealed record RollReading(double Roll, double Sent, long Number);
     private RollReading? _lastRoll;
     private DateTime _confirmUtc;
     private double _confirmRoll;
@@ -347,10 +349,22 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         LiveRoll = Math.Round(snapshot.Roll, 2);
         HasLiveData = true;
         // only a roll read is one (fork): a fix that carried none reads 0° (Sourcery on fork #674)
-        if (snapshot.RollRead) Volatile.Write(ref _lastRoll, new RollReading(snapshot.Roll, snapshot.RollSent));
+        if (snapshot.RollRead) KeepRoll(new RollReading(snapshot.Roll, snapshot.RollSent, snapshot.Number));
         // The new zero is applied: the next press is a new zero, not a repeat.
         if (_zeroPending && Math.Abs(snapshot.Roll) < 0.3)
             _zeroPending = false;
+    }
+
+    // Keeps a reading unless the one kept was made after it (a state not numbered, 0, is taken as it comes). The readings'
+    // threads can hand theirs over at the same time, so the one kept is swapped only for the one it was compared with.
+    private void KeepRoll(RollReading reading)
+    {
+        while (true)
+        {
+            var kept = Volatile.Read(ref _lastRoll);
+            if (kept != null && reading.Number != 0 && reading.Number <= kept.Number) return;
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _lastRoll, reading, kept), kept)) return;
+        }
     }
 
     // Whether a roll was calibrated with these settings: the parser's (invert ? -sent : sent) - zero gives it from the
