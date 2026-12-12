@@ -2,6 +2,7 @@
 // Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -65,18 +66,18 @@ public class TractorRollTurnCardTests
             Assert.That(with[..at], Is.EqualTo(none[..at]), "every byte before it as before");
             Assert.That(with[at], Is.EqualTo(2), "started on the card");
             Assert.That(with[at + 1], Is.EqualTo(3), "the step");
-            Assert.That(BitConverter.ToSingle(with, at + 2), Is.EqualTo(1.234f), "the first way's roll as sent");
-            Assert.That(BitConverter.ToSingle(with, at + 6), Is.EqualTo(6.5f), "the seconds to go");
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(with.AsSpan(at + 2)), Is.EqualTo(1.234f), "the first way's roll as sent");
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(with.AsSpan(at + 6)), Is.EqualTo(6.5f), "the seconds to go");
             Assert.That(with[at + 10], Is.EqualTo(127), "the checks");
-            Assert.That(BitConverter.ToSingle(with, at + 11), Is.EqualTo(-2.4f));
-            Assert.That(BitConverter.ToSingle(with, at + 15), Is.EqualTo(0.12f));
-            Assert.That(BitConverter.ToSingle(with, at + 19), Is.EqualTo(-0.5f));
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(with.AsSpan(at + 11)), Is.EqualTo(-2.4f));
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(with.AsSpan(at + 15)), Is.EqualTo(0.12f));
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(with.AsSpan(at + 19)), Is.EqualTo(-0.5f));
             // none looked at
             Assert.That(none[at..(at + 2)], Is.All.EqualTo(0));
-            Assert.That(BitConverter.ToSingle(none, at + 2), Is.NaN);
-            Assert.That(BitConverter.ToSingle(none, at + 6), Is.EqualTo(0f));
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(none.AsSpan(at + 2)), Is.NaN);
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(none.AsSpan(at + 6)), Is.EqualTo(0f));
             Assert.That(none[at + 10], Is.EqualTo(0));
-            Assert.That(BitConverter.ToSingle(none, at + 11), Is.NaN);
+            Assert.That(BinaryPrimitives.ReadSingleLittleEndian(none.AsSpan(at + 11)), Is.NaN);
             // a host without the service (no provider: a rig's own backend), Sourcery on fork #674
             Assert.That(noService.Length, Is.EqualTo(none.Length));
             Assert.That(noService[at], Is.EqualTo(TractorRollTurnDto.NoService), "said as no service, not as none started");

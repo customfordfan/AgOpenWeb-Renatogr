@@ -402,8 +402,11 @@ public sealed class TractorRollTurnZeroService
     public string? ZeroNow(double rollRead)
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
-        if (Deliver()) return null;   // told by its own words (the card's toast, the wizard's step)
+        bool told = Deliver();
+        // still under way after what waited was told (its first way measured): said, never left without a word (Sourcery
+        // on fork #674: the first way told, Zero Now did nothing and said nothing)
         if (UnderWay) return "Zero by turning round is under way: Cancel it first.";
+        if (told) return null;   // a run's end, told by its own words (the card's toast, the wizard's step)
         string? say = ZeroAndSave(_store, _config, _logger, rollRead);
         ZeroNowSet?.Invoke(_store.Ahrs.RollZero);
         return say;

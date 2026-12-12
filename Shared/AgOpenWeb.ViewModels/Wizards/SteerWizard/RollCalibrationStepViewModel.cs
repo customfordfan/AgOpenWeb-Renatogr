@@ -174,13 +174,16 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         var now = Clock();
         // a zero by turning round found by its last fix and not yet told is told first, as the operator's last word
-        if (RollTurn?.Deliver() == true) return;
-        // its end would put its own zero over this one
+        bool told = RollTurn?.Deliver() == true;
+        // its end would put its own zero over this one; said also after its first way was just told, before what that
+        // way says to do next (Sourcery on fork #674: Zero Roll did nothing and said nothing then)
         if (RollTurn?.UnderWay == true)
         {
-            TestResult = "Zero by turning round is under way: Cancel it first.";
+            const string underWay = "Zero by turning round is under way: Cancel it first.";
+            TestResult = told ? underWay + "\n" + TestResult : underWay;
             return;
         }
+        if (told) return;   // a run's end, told by its own words
         if (!HasLiveData)
         {
             TestResult = "No roll reading yet: the IMU is not reporting.";

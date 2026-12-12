@@ -589,7 +589,8 @@ write still shows unsaved; Zero Now while the wizard's Roll step is shown is the
 kept on the card is, so leaving the step never puts its older zero back; a fix heard before the card or the step was shown
 again (its thread held up) is let go under the gate (`_watchFromMs`; the rule takes none heard before its way's press
 either); and a host without the service sends the card's place as `TractorRollTurnDto.NoService` (255), so the card says
-so and offers no Start. The card's line under the box says where a zero found now is
+so and offers no Start. After its sixth review (12 Dec 2026): Zero Now or the step's Zero Roll pressed as a run's first
+way is told says the run is under way (it said nothing). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

@@ -380,6 +380,49 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void Zero_pressed_as_the_first_way_is_told_says_it_is_under_way_and_takes_no_roll()
+    {
+        // Sourcery on fork #674: the first way told first left the run under way, and Zero Now / Zero Roll did nothing and
+        // said nothing
+        foreach (bool card in new[] { true, false })
+        {
+            var held = new HeldDispatcher();
+            _step.IsActive = false;
+            _service.Stop(TimeSpan.Zero);
+            Build(held);
+            var ended = new List<TractorRollTurnEnded>();
+            _service.Ended += ended.Add;
+            if (card)
+            {
+                _step.IsActive = false;
+                _service.WatchCard();
+                held.RunAll();
+                Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"));
+            }
+            else Press("TurnRoundStart");
+            Stand(Ground + Mount, 95, card: card);
+            Assert.That(held.Waiting, Is.GreaterThan(0), "the first way found, not told yet");
+            double zero = _store.Ahrs.RollZero;
+            if (card)
+                Assert.That(_service.ZeroNow(3), Is.EqualTo("Zero by turning round is under way: Cancel it first."));
+            else
+            {
+                _step.HasLiveData = true;
+                _step.LiveRoll = 3;
+                Press("ZeroRoll");
+                Assert.That(_step.TestResult, Does.StartWith("Zero by turning round is under way: Cancel it first.\nFirst way:"),
+                    "said, with what the first way says to do next");
+            }
+            Assert.Multiple(() =>
+            {
+                Assert.That(ended.Select(e => e.News.End), Is.EqualTo(new[] { RollTurnEnd.FirstWayDone }), "the first way told first");
+                Assert.That(_store.Ahrs.RollZero, Is.EqualTo(zero), "no roll taken");
+                Assert.That(_service.UnderWay, Is.True);
+            });
+        }
+    }
+
+    [Test]
     public void A_zero_the_same_as_the_one_before_still_counts_as_done()
     {
         // numbers a double holds exactly, with no noise: the mean of the two ways is 1.0, the zero already in use
