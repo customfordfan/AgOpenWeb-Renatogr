@@ -239,6 +239,29 @@ public class HitchModelTests
         Assert.That(File.ReadAllText(path), Is.EqualTo(newer));
     }
 
+    // fork: the save says whether it left the vehicle's file as it was, so a caller that tells the operator "saved"
+    // can tell the truth (Sourcery on fork #674, the tractor's roll zero card)
+    [Test]
+    public void SaveProfiles_says_when_it_left_a_newer_builds_vehicle_profile_as_it_was()
+    {
+        var path = Path.Combine(_vehiclesDir, "Tractor.json");
+        const string newer = "{ \"formatVersion\": 4, \"vehicle\": { \"wheelbase\": 2.7, \"somethingNew\": 1 } }";
+        File.WriteAllText(path, newer);
+        _configService.SaveProfiles("Tractor", "Rig");
+        Assert.Multiple(() =>
+        {
+            Assert.That(_configService.LastVehicleProfileNotSaved, Is.True);
+            Assert.That(File.ReadAllText(path), Is.EqualTo(newer));
+        });
+
+        _configService.SaveProfiles("Other", "Rig");
+        Assert.Multiple(() =>
+        {
+            Assert.That(_configService.LastVehicleProfileNotSaved, Is.False);
+            Assert.That(File.Exists(Path.Combine(_vehiclesDir, "Other.json")), Is.True);
+        });
+    }
+
     // AgOpenGPS: one hitch length, the fixed tool's working point at it (CTool). The vehicle's hitches
     // take it and the tool's distance is 0: the tool where AgOpenGPS has it.
     [TestCase(false, -2.0)]

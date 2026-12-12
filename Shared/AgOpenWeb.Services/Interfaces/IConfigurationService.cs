@@ -97,6 +97,14 @@ public interface IConfigurationService
     void SaveProfiles(string vehicleName, string toolName);
 
     /// <summary>
+    /// Whether the most recent <see cref="SaveProfiles"/> left the vehicle profile's file as it was: one of a newer
+    /// build's format is never written by this one, which would drop what it does not read. Fork only: a caller that
+    /// tells the operator a value was saved with the vehicle profile asks this first (Sourcery on fork #674: the
+    /// tractor's roll zero card said "saved" over such a file, and the zero was gone at the next start).
+    /// </summary>
+    bool LastVehicleProfileNotSaved { get; }
+
+    /// <summary>
     /// Saves the live settings under these names and makes them the active pair, so the
     /// next changes and saves go to them ("New" in the picker: save as). The profiles in
     /// use before keep what they last saved.

@@ -596,6 +596,21 @@ public class TractorRollTurnZeroTests
         });
     }
 
+    [Test]
+    public void A_vehicle_profile_of_a_newer_build_left_as_it_is_is_not_told_as_saved()
+    {
+        _step.IsActive = false;
+        _config.LastVehicleProfileNotSaved.Returns(true);
+        var ended = new List<TractorRollTurnEnded>();
+        CardRun(ended);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "in use until AgOpenWeb closes");
+            Assert.That(ended[^1].Say, Does.Contain("It was not saved").And.Contain("newer AgOpenWeb")
+                .And.Not.Contain("Saved with the vehicle profile"));
+        });
+    }
+
     // A host loop that is not this thread while Access is off; what it is handed waits until run.
     private sealed class StuckDispatcher : IUiDispatcher
     {

@@ -48,6 +48,9 @@ public class ConfigurationService(
     /// <inheritdoc/>
     public bool LastToolSettingsFromVehicle { get; private set; }
 
+    /// <inheritdoc/>
+    public bool LastVehicleProfileNotSaved { get; private set; }
+
     #region Profile Management
 
     public IReadOnlyList<string> GetAvailableProfiles()
@@ -230,6 +233,9 @@ public class ConfigurationService(
 
     public void SaveProfiles(string vehicleName, string toolName)
     {
+        // fork: the vehicle profile's save leaves a newer build's file as it is (VehicleProfileJsonService.Save), and
+        // says nothing: whether it did is kept for a caller that tells the operator "saved"
+        LastVehicleProfileNotSaved = VehicleProfileJsonService.IsNewerFormat(profileService.VehiclesDirectory, vehicleName);
         profileService.Save(vehicleName, Store);
         toolProfileService.Save(toolName, Store);
         SaveAutoSteerConfig(vehicleName);

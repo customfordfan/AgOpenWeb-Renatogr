@@ -44,6 +44,10 @@ public static class VehicleProfileJsonService
         AtomicJsonFile.WriteJson(path, ToDto(store), Options);
     }
 
+    /// <summary>Whether <see cref="Save"/> leaves this profile's file as it is: it is of a newer build's format.</summary>
+    public static bool IsNewerFormat(string vehiclesDirectory, string profileName)
+        => HitchMigration.IsNewerFormat(GetJsonPath(vehiclesDirectory, profileName));
+
     public static bool Load(string vehiclesDirectory, string profileName, ConfigurationStore store)
         => Load(vehiclesDirectory, profileName, store, out _, out _);
 

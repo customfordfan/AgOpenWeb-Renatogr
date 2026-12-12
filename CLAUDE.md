@@ -569,7 +569,7 @@ turned round; Back goes to the panel it was opened from), which runs the same se
 shown; a run stops when the place it was started in goes (the step left, the card closed with `close`, or not heard from
 for `CardWatchMs`, 5 s: a screen gone without closing it), not when the other one does, and a start in one place while a
 run of the other is under way is refused. A zero kept by a run started on the card is saved with the vehicle profile at
-once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves; one that can't be saved is said so) and told as
+once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves, on the host loop as every profile save; one that can't be saved is said so, and so is a vehicle profile of a newer build's format, which the save leaves as it is: `IConfigurationService.LastVehicleProfileNotSaved`, Sourcery on fork #674) and told as
 a toast (`Ended` with its `Place`); one started in the wizard is saved when the wizard ends, and the wizard's step takes a
 zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
 Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`) wait for a run under way, as the wizard's does

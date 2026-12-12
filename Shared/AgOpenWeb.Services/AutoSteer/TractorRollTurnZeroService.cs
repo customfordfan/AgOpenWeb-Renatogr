@@ -587,6 +587,14 @@ public sealed class TractorRollTurnZeroService
         try
         {
             _config.SaveProfiles(_store.ActiveVehicleProfileName, _store.ActiveToolProfileName);
+            // a newer build's vehicle profile is never written by this one (Sourcery on fork #674: told as saved, the
+            // zero was gone at the next start)
+            if (_config.LastVehicleProfileNotSaved)
+            {
+                _logger.LogWarning("[Tractor roll zero] The roll zero was not saved: the vehicle profile '{Vehicle}' is of a newer AgOpenWeb's format, which this one leaves as it is",
+                    _store.ActiveVehicleProfileName);
+                return "It was not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes.";
+            }
             return "Saved with the vehicle profile.";
         }
         catch (Exception ex)
