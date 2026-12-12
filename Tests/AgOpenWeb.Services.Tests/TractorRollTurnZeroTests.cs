@@ -733,13 +733,15 @@ public class TractorRollTurnZeroTests
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
             Assert.That(ended[^1].Say, Does.EndWith("Saved with the vehicle profile."));
             Assert.That(ended[^1].Say, Does.Not.Contain("could not be saved"));
-            // Zero Now: nothing more said, as a save
-            Assert.That(_service.ZeroNow(3), Is.Null);
-            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 3).Within(0.02), "the roll read added");
         });
+        // Zero Now, once the roll is read with the zero kept: nothing more said, as a save
+        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        Assert.That(_service.ZeroNow(3), Is.Null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 3).Within(0.02), "the roll read added");
 
         // a newer build's vehicle profile left as it is, then the subscriber's throw: told as not saved
         _config.LastVehicleProfileNotSaved.Returns(true);
+        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
         Assert.That(_service.ZeroNow(-2), Does.Contain("newer AgOpenWeb"));
     }
 
@@ -909,6 +911,82 @@ public class TractorRollTurnZeroTests
 
         // the step not shown: not told
         _service.ZeroNow(0.1);
+        Assert.That(_step.RollZero, Is.EqualTo(0.15).Within(1e-9));
+    }
+
+    [Test]
+    public void A_second_Zero_Now_before_the_roll_is_read_with_the_new_zero_does_not_add_it_again()
+    {
+        // Sourcery on fork #674: a double tap, or the command sent again, before the screen's roll was read with the zero
+        // the first press set added the same roll a second time
+        _step.IsActive = false;
+        const string wait = "Zeroing: wait for the roll to read 0° before pressing again.";
+        Assert.That(_service.ZeroNow(1.0), Is.Null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.6).Within(1e-9));
+        int records = _store.Calibrations.Records.Count;
+
+        Assert.That(_service.ZeroNow(1.0), Is.EqualTo(wait), "the same roll at once: a double tap");
+        _now += 200;
+        Assert.That(_service.ZeroNow(0.97), Is.EqualTo(wait), "a roll read with the zero before, come late");
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.6).Within(1e-9), "added once");
+            Assert.That(_store.Calibrations.Records, Has.Count.EqualTo(records), "and recorded once");
+            _config.Received(1).SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+        });
+
+        Assert.That(_service.ZeroNow(0.04), Is.Null, "read with the new zero (near 0°): taken");
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.64).Within(1e-9));
+
+        _now += 10_000;
+        Assert.That(_service.ZeroNow(0.04), Is.EqualTo(wait),
+            "the very roll read last time, the zero still the one it set: no fix since (no GPS), never added twice");
+        Assert.That(_service.ZeroNow(0.6), Is.Null, "a roll read since (the tractor moved): taken, whatever it reads");
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.24).Within(1e-9));
+    }
+
+    [Test]
+    public void A_Zero_Now_just_after_a_zero_kept_by_turning_round_waits_for_the_roll_to_be_read_with_it()
+    {
+        // Sourcery on fork #674: the roll the screen shows right after a zero is kept may still be one read with the zero
+        // before it
+        _step.IsActive = false;
+        CardRun(new List<TractorRollTurnEnded>());
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+        Assert.That(_service.ZeroNow(Ground + Mount + 0.4), Does.StartWith("Zeroing: wait"));
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "the zero kept, not put over");
+        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
+        Assert.That(_service.ZeroNow(0.5), Is.Null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount + 0.5).Within(0.02));
+    }
+
+    [Test]
+    public void The_Roll_step_follows_a_zero_set_in_the_settings_by_anything_else_and_leaving_it_keeps_that_zero()
+    {
+        // Sourcery on fork #674: a backend without the turn-round service set the zero with no ZeroNowSet, and the step's
+        // touched zero was written back over it as the step was left
+        _step.IsActive = false;
+        _step = new RollCalibrationStepViewModel(_config);   // no service, as such a backend's wizard
+        _step.IsActive = true;
+        _step.LiveRoll = 0.3; _step.HasLiveData = true;
+        Press("ZeroRoll");   // the step's zero touched: -0.4 + 0.3
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.1).Within(1e-9));
+
+        TractorRollTurnZeroService.ZeroAndSave(_store, _config, NullLogger.Instance, 0.25);   // the wiring's own Zero Now
+        _store.Ahrs.IsRollInvert = true;                                                       // a screen's Invert roll
+        Assert.Multiple(() =>
+        {
+            Assert.That(_step.RollZero, Is.EqualTo(0.15).Within(1e-9), "the step's copy follows");
+            Assert.That(_step.IsRollInvert, Is.True);
+        });
+        _step.IsActive = false;
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(0.15).Within(1e-9), "leaving the step keeps it");
+            Assert.That(_store.Ahrs.IsRollInvert, Is.True);
+        });
+
+        _store.Ahrs.RollZero = 2;   // the step not shown: no longer followed
         Assert.That(_step.RollZero, Is.EqualTo(0.15).Within(1e-9));
     }
 

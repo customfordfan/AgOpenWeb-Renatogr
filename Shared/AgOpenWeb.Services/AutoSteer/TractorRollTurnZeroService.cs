@@ -106,6 +106,13 @@ public sealed class TractorRollTurnZeroService
     /// <summary>The Tractor Roll Zero card is taken as open this long (ms) after its screen last said so (it says so about
     /// every second): a screen gone without closing it (its link lost, the tablet asleep) stops a run started on it.</summary>
     public const long CardWatchMs = 5_000;
+    /// <summary>After a zero is set (<see cref="ZeroNow"/>, or kept by turning round), the roll the next Zero Now is given
+    /// may still be one read with the zero before it (the fix in the GPS cycle, the screen's last value) for this long (ms):
+    /// as the steer wizard's Zero Roll waits (<c>RollCalibrationStepViewModel.SettleWindow</c>), a roll read further from
+    /// 0° than <see cref="ZeroNowSettledDeg"/> is not added within it.</summary>
+    public const long ZeroNowSettleMs = 1_500;
+    /// <summary>A roll read this near 0° (degrees) after a zero is set is one read with it (the steer wizard's rule).</summary>
+    public const double ZeroNowSettledDeg = 0.3;
 
     private const double MpsToKmh = 3.6;
 
@@ -130,6 +137,9 @@ public sealed class TractorRollTurnZeroService
     private long _cardUntilMs;                // the card is taken as open until then: written by the host loop under the gate (OnFix reads it)
     private bool _cardWatches;                // host loop: the card was open at the last look
     private int _tellPosted;                  // 1 while a post to tell what waits has not run
+    private long _zeroSetMs = long.MinValue;  // host loop: when Zero Now set a zero, or one was kept by turning round
+    private double _zeroSetFromRead = double.NaN;   // host loop: the roll read Zero Now took then (none for a zero kept)
+    private double _zeroSet = double.NaN;     // host loop: the zero set then
     private bool _started;
     private TractorRollTurnView _view = TractorRollTurnView.None;
 
@@ -399,7 +409,8 @@ public sealed class TractorRollTurnZeroService
     /// <summary>Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i> (<c>roll.zeroCalibrate</c>),
     /// on the host loop: the roll read where the tractor stands (<paramref name="rollRead"/>, the live roll after the zero,
     /// given by the wiring: a service takes no <c>ApplicationState</c>) taken as level, <c>RollZero += rollRead</c> (it is
-    /// read after the zero, so repeated presses add up, as the steer wizard's Zero Roll), saved with the vehicle profile.
+    /// read after the zero, so repeated presses add up, as the steer wizard's Zero Roll), saved with the vehicle profile;
+    /// a press before the roll was read with a zero just set adds nothing (<see cref="ZeroNowSettleMs"/>).
     /// Fork: a zero by turning round found by its last fix and not yet told is told first (the operator's last word), and
     /// one under way is not put over (its end would put its own zero over this one): nothing is changed then, as the steer
     /// wizard's Zero Roll waits; its calibration record is kept (every value a calibration measures); and it says when the
@@ -417,16 +428,39 @@ public sealed class TractorRollTurnZeroService
         // refusal or a stop told first keeps none, and the zero asked for is set after it (Sourcery on fork #674: it was
         // dropped then, with nothing said)
         if (kept) return null;
+        // a second press before the roll given was read with the zero the first set (a double tap, a command sent again,
+        // no fix since) would add the same roll again: within ZeroNowSettleMs a roll read away from 0° is not added, and
+        // the very roll read last time, with that zero still in force, is never added twice, however long after (no GPS:
+        // the screen's roll stays as it was). Sourcery on fork #674, the steer wizard's Zero Roll's rule.
+        long now = NowMs();
+        bool sameRead = rollRead != 0 && rollRead.Equals(_zeroSetFromRead) && _store.Ahrs.RollZero.Equals(_zeroSet);
+        bool settling = _zeroSetMs != long.MinValue && now - _zeroSetMs < ZeroNowSettleMs
+            && !(Math.Abs(rollRead) < ZeroNowSettledDeg);
+        if (sameRead || settling)
+        {
+            _logger.LogInformation("[Roll zero] Zero Now not taken: the roll read {Roll}° may still be read with the zero before it ({Ms} ms after the last zero set)",
+                F(rollRead, 2), _zeroSetMs == long.MinValue ? -1 : now - _zeroSetMs);
+            return "Zeroing: wait for the roll to read 0° before pressing again.";
+        }
         string? say = ZeroAndSave(_store, _config, _logger, rollRead);
+        MarkZeroSet(now, rollRead);
         ZeroNowSet?.Invoke(_store.Ahrs.RollZero);
         return say;
+    }
+
+    // A zero just set (host loop): the next Zero Now waits for the roll to be read with it (ZeroNow).
+    private void MarkZeroSet(long now, double fromRead)
+    {
+        _zeroSetMs = now;
+        _zeroSetFromRead = fromRead;
+        _zeroSet = _store.Ahrs.RollZero;
     }
 
     /// <summary>Zero Roll / Zero Now itself, with no run to wait for (host loop): the roll read added to the zero, the
     /// settings marked changed, its calibration record kept, the vehicle profile saved; what the operator is told, or null
     /// when it was saved. <see cref="ZeroNow"/> calls it, and so does a backend without this service (a rig's own,
     /// <c>RemoteServerWiring.ApplyRollCommand</c>), so Zero Roll is recorded and said the same there (Sourcery on fork
-    /// #674).</summary>
+    /// #674). It adds what it is given: the wait for the roll to be read with a zero just set is <see cref="ZeroNow"/>'s.</summary>
     public static string? ZeroAndSave(ConfigurationStore store, IConfigurationService? config, ILogger logger, double rollRead)
     {
         double before = store.Ahrs.RollZero;
@@ -666,6 +700,7 @@ public sealed class TractorRollTurnZeroService
             {
                 _store.Ahrs.RollZero = n.ZeroDeg;
                 _store.MarkChanged();   // left so until a save writes the vehicle profile (the card's now, the wizard's at its end)
+                MarkZeroSet(NowMs(), double.NaN);   // a Zero Now just after reads a roll of the zero before it
             }
             if (rec != null) _store.Calibrations.Add(rec);
         }

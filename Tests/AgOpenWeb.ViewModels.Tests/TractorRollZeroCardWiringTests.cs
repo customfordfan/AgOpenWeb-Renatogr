@@ -216,11 +216,15 @@ public class TractorRollZeroCardWiringTests
             "Roll zero set, not saved: the vehicle profile was written by a newer AgOpenWeb, which this one leaves as it is. It is in use until AgOpenWeb closes."));
 
         _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
+        _state.Vehicle.Roll = 0.4;   // each press a roll read since the zero before (a press before that adds nothing)
+        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero set, not saved (the disk refused it): it is in use until AgOpenWeb closes; save the vehicle profile."),
             "the kind of failure, never the exception's text, which can name the data folder (every screen hears a toast)");
 
         _config.LastVehicleProfileNotSaved.Returns(false);   // written, then the tool profile's save threw
+        _state.Vehicle.Roll = 0.6;
+        _now += TractorRollTurnZeroService.ZeroNowSettleMs;
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
             "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: the disk refused it)."));
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "in use each time");

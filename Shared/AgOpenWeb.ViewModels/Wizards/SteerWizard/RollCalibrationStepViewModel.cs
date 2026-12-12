@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.ComponentModel;
 using System.Globalization;
 using System.Threading.Tasks;
 using System.Windows.Input;
 
 using AgOpenWeb.Models.Calibration;
+using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Models.GPS;
 using AgOpenWeb.Services.AutoSteer;
 using AgOpenWeb.Services.Interfaces;
@@ -249,6 +251,8 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         TestResult = "";
         _zeroPending = false;
         _confirmUtc = default;
+        _ahrsWatched = ahrs;
+        ahrs.PropertyChanged += OnAhrsChanged;
 
         if (_autoSteerService != null)
             _autoSteerService.StateUpdated += OnStateUpdated;
@@ -264,6 +268,11 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
     {
         if (_autoSteerService != null)
             _autoSteerService.StateUpdated -= OnStateUpdated;
+        if (_ahrsWatched != null)
+        {
+            _ahrsWatched.PropertyChanged -= OnAhrsChanged;
+            _ahrsWatched = null;
+        }
         if (RollTurn != null)
         {   // stops a run, a zero found before it taken first (into RollZero, written back below)
             RollTurn.Watch(false);
@@ -274,6 +283,22 @@ public class RollCalibrationStepViewModel : WizardStepViewModel
         var ahrs = _configService.Store.Ahrs;
         if (Touched(nameof(IsRollInvert))) ahrs.IsRollInvert = IsRollInvert;
         if (Touched(nameof(RollZero))) ahrs.RollZero = RollZero;
+    }
+
+    // The roll zero or Invert roll set in the settings by anything but this step while it is shown (Zero Roll / Zero Now
+    // with or without the turn-round service, a profile loaded, a screen's config.set): the step's copy follows, so leaving
+    // the step never writes its older value back over it (Sourcery on fork #674: a backend without the service set the
+    // zero with no ZeroNowSet, and the step's touched zero was written back). Not marked touched: it is not this step's
+    // own (Zero Now's is, by ZeroNowSet). On the thread that set it, the host loop's.
+    private AhrsConfig? _ahrsWatched;
+
+    private void OnAhrsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not AhrsConfig ahrs) return;
+        if (e.PropertyName == nameof(AhrsConfig.RollZero) && !ahrs.RollZero.Equals(_rollZero))
+            SetUntouched(() => RollZero = ahrs.RollZero);
+        else if (e.PropertyName == nameof(AhrsConfig.IsRollInvert) && ahrs.IsRollInvert != _isRollInvert)
+            SetUntouched(() => IsRollInvert = ahrs.IsRollInvert);
     }
 
     private void OnStateUpdated(object? sender, VehicleStateSnapshot snapshot)
