@@ -575,10 +575,15 @@ a toast (`Ended` with its `Place`); one started in the wizard is saved when the 
 zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
 Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`, `TractorRollTurnZeroService.ZeroNow`, given the
 roll read by the wiring, as a service takes no `ApplicationState`: commands stay thin; both commands go through one door,
-`ApplyRollCommand`, which the tests drive) wait for a run under way, as the wizard's does (a zero found by the last fix is
+`ApplyRollCommand`, which the tests drive, and the handler's lines are read to hold it to it; a backend without the
+service, a rig's own, zeroes and saves as the official app does) wait for a run under way, as the wizard's does (a zero found by the last fix is
 told first, one under way is not put over), and now keep a calibration record (`ZeroNowRecord`: the roll read, the zero
 before and after, *Invert roll*), and say when the zero was not saved (a toast; saved, nothing more is said, as before). A
-vehicle profile not written leaves `ConfigurationStore.HasUnsavedChanges` as it was (`SaveProfiles`). The card's line under the box says where a zero found now is
+save that failed is told by its kind (`TractorRollTurnZeroService.WhyNotSaved`: no permission, the disk refused it, an
+error), never the exception's own text, which can name the data folder and goes to every screen, an observer too; the
+log has the whole exception. A vehicle profile not written leaves `ConfigurationStore.HasUnsavedChanges` as it was
+(`SaveProfiles`), and `ProfileSaved` is still raised: its subscribers read the settings in use, never whether a file was
+written (`IConfigurationService.ProfileSaved`). The card's line under the box says where a zero found now is
 saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
 Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
 the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in

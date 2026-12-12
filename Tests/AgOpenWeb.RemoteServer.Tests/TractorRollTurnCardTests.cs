@@ -200,6 +200,41 @@ public class TractorRollTurnCardTests
         });
     }
 
+    [Test]
+    public void Opened_by_the_left_menu_s_own_lnOpen_it_leaves_the_map_free()
+    {
+        // Sourcery on fork #674: the set's entry was read, not what lnOpen does with it. js/left-nav.js's lnOpen and its
+        // two sets in node, the elements fakes that keep their classes (lnCloseAll takes every 'open' off, as it does).
+        var nav = File.ReadAllText(Path.Combine(WwwRoot(), "js", "left-nav.js"));
+        var script = new StringBuilder("""
+            const out = v => process.stdout.write(String(v));
+            const els = {};
+            const el = id => els[id] ??= { id, classList: { s: new Set(), add(c) { this.s.add(c); }, contains(c) { return this.s.has(c); } } };
+            globalThis.document = { getElementById: el };
+            let abFlow = null;
+            const abCancel = () => {};
+            const lnCloseAll = () => { for (const e of Object.values(els)) e.classList.s.delete('open'); };
+            const transport = { send() {} };
+            const lnScrim = el('ln-scrim');
+
+            """);
+        script.AppendLine(Slice(nav, "const NO_SCRIM = ", ";\n"));
+        script.AppendLine(Slice(nav, "const LIST_PANELS = ", ");\n"));
+        script.AppendLine(Slice(nav, "function lnOpen(", "\n}\n"));
+        script.AppendLine("""
+            for (const [id, by] of [['rollcorr', 'ln-tools'], ['tractorturn', 'ln-tools'], ['vehiclecfg', 'ln-vehicle'], ['tractorturn', 'ln-vehicle']]) {
+              lnOpen(id, by);
+              out(id + ' ' + by + ': ' + (el(id).classList.contains('open') ? 'open' : 'closed')
+                + ', scrim ' + (lnScrim.classList.contains('open') ? 'on' : 'off') + '\n');
+            }
+            """);
+        Assert.That(Node(script.ToString()), Is.EqualTo(
+            "rollcorr ln-tools: open, scrim on\n" +
+            "tractorturn ln-tools: open, scrim off\n" +
+            "vehiclecfg ln-vehicle: open, scrim on\n" +
+            "tractorturn ln-vehicle: open, scrim off\n"), "the map shows and takes taps while the tractor is turned round");
+    }
+
     // transport.js in node: a Hello, then the Status frame; prints the card's tail.
     private static string RunTransport(byte[] status)
     {

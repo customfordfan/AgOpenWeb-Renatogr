@@ -216,11 +216,44 @@ public class TractorRollZeroCardWiringTests
 
         _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
-            "Roll zero set, not saved (disk full): it is in use until AgOpenWeb closes; save the vehicle profile."));
+            "Roll zero set, not saved (the disk refused it): it is in use until AgOpenWeb closes; save the vehicle profile."),
+            "the kind of failure, never the exception's text, which can name the data folder (every screen hears a toast)");
 
         _config.LastVehicleProfileNotSaved.Returns(false);   // written, then the tool profile's save threw
         Assert.That(Roll("roll.zeroCalibrate"), Is.EqualTo(
-            "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: disk full)."));
+            "Roll zero saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: the disk refused it)."));
         Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9), "in use each time");
     }
+
+    [Test]
+    public void Without_the_service_Zero_Roll_zeroes_and_saves_as_the_official_app_does()
+    {
+        // Sourcery on fork #674: a backend with no TractorRollTurnZeroService (a rig's own) did nothing on Zero Roll
+        _state.Vehicle.Roll = 0.5;
+        _store.Ahrs.RollZero = 1.0;
+        Assert.That(RemoteServerWiring.ApplyRollCommand(_services, null, "roll.zeroCalibrate", ""), Is.Null);
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(1.5).Within(1e-9));
+        _config.Received(1).SaveProfiles("Maxxum 135", "Gaspardo Diretta");
+    }
+
+    [Test]
+    public void The_wiring_s_handler_sends_both_commands_to_this_door()
+    {
+        // Sourcery on fork #674: the handler is a lambda over the whole backend, which only the nightly rigs drive, so
+        // its lines are read: each id once in the file, both cases falling through to ApplyRollCommand, its words a toast
+        var src = File.ReadAllText(Path.Combine(RepoRoot(), "Shared", "AgOpenWeb.RemoteWiring", "RemoteServerWiring.cs"))
+            .Replace("\r\n", "\n");
+        Assert.Multiple(() =>
+        {
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(src, "\"roll\\.zeroCalibrate\"").Count, Is.EqualTo(1));
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(src, "\"roll\\.turnRound\"").Count, Is.EqualTo(1));
+            Assert.That(System.Text.RegularExpressions.Regex.IsMatch(src,
+                @"case ""roll\.zeroCalibrate"":[^\n]*(\n\s*//[^\n]*)*\n\s*case ""roll\.turnRound"":[^\n]*\n" +
+                @"\s*if \(ApplyRollCommand\(services, tractorRollTurn, cmd, arg\) is \{ \} rollSay\) server\.ShowToast\(rollSay\);\n" +
+                @"\s*return;"), Is.True, "both cases go to ApplyRollCommand, and what it says is a toast");
+        });
+    }
+
+    private static string RepoRoot([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", ".."));
 }

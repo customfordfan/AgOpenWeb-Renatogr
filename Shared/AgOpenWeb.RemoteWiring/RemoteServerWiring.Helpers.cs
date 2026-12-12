@@ -76,17 +76,33 @@ public static partial class RemoteServerWiring
     /// #674): <c>roll.turnRound|...</c> (<see cref="ApplyTractorRollTurnCommand"/>) and <c>roll.zeroCalibrate</c>, Tools ›
     /// Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
     /// (<see cref="AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService.ZeroNow"/>, given the roll read). What the
-    /// operator is told (a toast), or null; nothing without the service (a rig's backend, which sends neither). On the
-    /// host loop.</summary>
+    /// operator is told (a toast), or null. A backend without the service (a rig's own) zeroes and saves as the official
+    /// app does (<see cref="PlainZeroNow"/>): Zero Roll never does nothing (Sourcery on fork #674). On the host loop.</summary>
     internal static string? ApplyRollCommand(IServiceProvider services,
         AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn, string cmd, string arg)
-        => cmd switch
+    {
+        switch (cmd)
         {
-            "roll.turnRound" => ApplyTractorRollTurnCommand(turn, arg),
-            "roll.zeroCalibrate" => turn?.ZeroNow(
-                services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>().Vehicle.Roll),
-            _ => null,
-        };
+            case "roll.turnRound":
+                return ApplyTractorRollTurnCommand(turn, arg);
+            case "roll.zeroCalibrate":
+                double roll = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>().Vehicle.Roll;
+                if (turn != null) return turn.ZeroNow(roll);
+                PlainZeroNow(services, roll);
+                return null;
+            default:
+                return null;
+        }
+    }
+
+    // Zero Roll as the official app has it: the roll read added to the zero, the profiles saved.
+    private static void PlainZeroNow(IServiceProvider services, double roll)
+    {
+        var store = services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>();
+        store.Ahrs.RollZero += roll;
+        services.GetRequiredService<AgOpenWeb.Services.Interfaces.IConfigurationService>()
+            .SaveProfiles(store.ActiveVehicleProfileName, store.ActiveToolProfileName);
+    }
 
     /// <summary>The Tractor Roll Zero card's commands (fork only; Tools › Roll Correction and Vehicle › Roll open it):
     /// <c>roll.turnRound|watch</c> (the card open on the screen in control, sent about every second), <c>close</c>,

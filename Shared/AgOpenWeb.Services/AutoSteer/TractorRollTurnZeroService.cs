@@ -663,12 +663,22 @@ public sealed class TractorRollTurnZeroService
             if (!_config.LastVehicleProfileNotSaved)
             {
                 _logger.LogWarning(ex, "[{Tag}] The roll zero was saved with the vehicle profile; the tool profile or the AutoSteer settings were not saved", tag);
-                return (Saved.VehicleOnly, ex.Message);
+                return (Saved.VehicleOnly, WhyNotSaved(ex));
             }
             _logger.LogWarning(ex, "[{Tag}] The vehicle profile was not saved with the roll zero", tag);
-            return (Saved.Not, ex.Message);
+            return (Saved.Not, WhyNotSaved(ex));
         }
     }
+
+    // What the screens are told of a save that failed: its kind, never the exception's own text, which can name the
+    // data folder's path, and every screen hears a toast, an observer too; the whole exception is in the log (Sourcery
+    // on fork #674).
+    internal static string WhyNotSaved(Exception ex) => ex switch
+    {
+        UnauthorizedAccessException => "no permission to write to the data folder",
+        IOException => "the disk refused it",
+        _ => "an error, written to the log",
+    };
 
     private static CalibrationRecord RecordOf(RollTurnNews n, Run run, string outcome, string say)
     {

@@ -620,14 +620,17 @@ public class TractorRollTurnZeroTests
     public void A_save_that_fails_leaves_the_zero_in_use_and_says_so()
     {
         _step.IsActive = false;
-        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>()))
+            .Do(_ => throw new IOException("Disk full writing '/home/farm/AgOpenWeb/VehicleProfiles/Maxxum 135.json'"));
         _config.LastVehicleProfileNotSaved.Returns(true);   // the vehicle profile not written (its save threw)
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
         Assert.Multiple(() =>
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "in use until AgOpenWeb closes");
-            Assert.That(ended[^1].Say, Does.Contain("could not be saved (disk full)").And.Contain("save the vehicle profile"));
+            Assert.That(ended[^1].Say, Does.Contain("could not be saved (the disk refused it)").And.Contain("save the vehicle profile"));
+            // Sourcery on fork #674: every screen hears it, an observer too, and the exception's text names the folder
+            Assert.That(ended[^1].Say, Does.Not.Contain("/home/farm"));
             Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Outcome, Is.EqualTo(CalibrationOutcomes.Set));
         });
     }
@@ -638,7 +641,7 @@ public class TractorRollTurnZeroTests
         // Sourcery on fork #674: the tool profile's or the AutoSteer settings' save threw after the vehicle profile was
         // written, and the operator was told the zero was lost
         _step.IsActive = false;
-        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("tool file locked"));
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new UnauthorizedAccessException("Access to the path '/home/farm/AgOpenWeb' is denied."));
         _config.LastVehicleProfileNotSaved.Returns(false);
         var ended = new List<TractorRollTurnEnded>();
         CardRun(ended);
@@ -646,8 +649,21 @@ public class TractorRollTurnZeroTests
         {
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
             Assert.That(ended[^1].Say, Does.EndWith(
-                "Saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: tool file locked)."));
+                "Saved with the vehicle profile (the tool profile or the AutoSteer settings could not be saved: no permission to write to the data folder)."));
             Assert.That(ended[^1].Say, Does.Not.Contain("could not be saved (").And.Not.Contain("save the vehicle profile"));
+        });
+    }
+
+    [Test]
+    public void A_save_that_fails_is_told_by_its_kind()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(TractorRollTurnZeroService.WhyNotSaved(new UnauthorizedAccessException("Access to '/x' is denied.")),
+                Is.EqualTo("no permission to write to the data folder"));
+            Assert.That(TractorRollTurnZeroService.WhyNotSaved(new IOException("Disk full '/x'")), Is.EqualTo("the disk refused it"));
+            Assert.That(TractorRollTurnZeroService.WhyNotSaved(new InvalidOperationException("'/x' in use")),
+                Is.EqualTo("an error, written to the log"));
         });
     }
 

@@ -217,7 +217,11 @@ public interface IConfigurationService
     event EventHandler<string>? ProfileLoaded;
 
     /// <summary>
-    /// Raised when a profile is saved
+    /// Raised when a profile save has run. The settings in use are as before it, so its subscribers (the section
+    /// dimensions sent to the module, the profile's name on the screen, the machine kept in the job) read them, never
+    /// whether a file was written: a vehicle profile of a newer build's format is left as it is and the tool profile
+    /// and the AutoSteer settings are still saved, and a caller that tells the operator "saved" asks
+    /// <see cref="LastVehicleProfileNotSaved"/> (fork; Sourcery on fork #674).
     /// </summary>
     event EventHandler<string>? ProfileSaved;
 
