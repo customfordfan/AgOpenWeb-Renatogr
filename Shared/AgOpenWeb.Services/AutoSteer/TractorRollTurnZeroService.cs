@@ -16,8 +16,21 @@ using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.Services.AutoSteer;
 
-/// <summary>What the steer wizard's Roll step shows of the tractor's roll zero by turning round
-/// (<see cref="TractorRollTurnZeroService.View"/>, one object replaced whole).</summary>
+/// <summary>Where a run of the tractor's roll zero by turning round was started (fork only), which says where its zero is
+/// saved.</summary>
+public enum TractorRollTurnPlace : byte
+{
+    /// <summary>None under way.</summary>
+    None = 0,
+    /// <summary>The steer wizard's Roll step: a zero kept is saved when the wizard ends, as its <i>Zero Roll</i>'s.</summary>
+    SteerWizard = 1,
+    /// <summary>The Tractor Roll Zero card, opened from Tools › Roll Correction and Vehicle › Roll: a zero kept is saved at
+    /// once, as their <i>Zero Roll</i> and <i>Zero Now</i> save theirs.</summary>
+    RollCard = 2,
+}
+
+/// <summary>What the steer wizard's Roll step and the Tractor Roll Zero card show of the tractor's roll zero by turning
+/// round (<see cref="TractorRollTurnZeroService.View"/>, one object replaced whole).</summary>
 /// <param name="Step">Where it is.</param>
 /// <param name="FirstDeg">The first way's roll as sent (no invert, no zero); NaN before it is measured.</param>
 /// <param name="SecondsLeft">The seconds of the way being measured still to go (0 when none is).</param>
@@ -26,17 +39,19 @@ namespace AgOpenWeb.Services.AutoSteer;
 /// first way is measured.</param>
 /// <param name="AcrossM">Its rear axle's middle from the first way's, across the first way (+ right); NaN before.</param>
 /// <param name="AlongM">The same, along the first way (+ ahead); NaN before.</param>
+/// <param name="Place">Where the run under way was started; <see cref="TractorRollTurnPlace.None"/> with none.</param>
 public sealed record TractorRollTurnView(RollTurnStep Step, double FirstDeg, double SecondsLeft, RollTurnChecks Checks,
-    double OffRoundDeg, double AcrossM, double AlongM)
+    double OffRoundDeg, double AcrossM, double AlongM, TractorRollTurnPlace Place = TractorRollTurnPlace.None)
 {
-    /// <summary>Nothing started and nothing looked at (the Roll step not shown).</summary>
+    /// <summary>Nothing started and nothing looked at (neither the Roll step nor the card shown).</summary>
     public static readonly TractorRollTurnView None = new(RollTurnStep.Idle, double.NaN, 0, RollTurnChecks.None,
         double.NaN, double.NaN, double.NaN);
 }
 
-/// <summary>What a run came to (<see cref="TractorRollTurnZeroService.Ended"/>): the rule's news and its words for the
-/// operator.</summary>
-public sealed record TractorRollTurnEnded(RollTurnNews News, string Say);
+/// <summary>What a run came to (<see cref="TractorRollTurnZeroService.Ended"/>): the rule's news, its words for the
+/// operator and where the run was started (the card's words are a toast, the wizard's its step's).</summary>
+public sealed record TractorRollTurnEnded(RollTurnNews News, string Say,
+    TractorRollTurnPlace Place = TractorRollTurnPlace.SteerWizard);
 
 /// <summary>
 /// The tractor's roll zero with no level ground, in the steer wizard's Roll step (fork only). The step's <i>Zero Roll</i>
@@ -59,14 +74,25 @@ public sealed record TractorRollTurnEnded(RollTurnNews News, string Say);
 /// calibration record (<see cref="CalibrationKinds.RollZeroTurned"/>: both ways, the zero before and after, the ground's
 /// roll, the turn and the spot, never the place). The step shows the checks, the turn and the spot as the drill's card
 /// does (<see cref="View"/>).</para>
-/// <para><b>Thread.</b> The host loop runs the commands (<see cref="Watch"/>, <see cref="Begin"/>, <see cref="Second"/>,
-/// <see cref="Cancel"/>), its 5 Hz look and the telling (<see cref="Ended"/> is raised there, a zero kept is written
+/// <para><b>Its own card</b> (12 Dec 2026; the same tester asked for it in Tools › Roll Correction too, and in Vehicle ›
+/// Roll, beside their <i>Zero Roll</i> and <i>Zero Now</i>): both open the Tractor Roll Zero card, which runs the same
+/// rule (<see cref="Begin(TractorRollTurnPlace)"/> with <see cref="TractorRollTurnPlace.RollCard"/>). The card open on the
+/// screen in control says so about every second (<see cref="WatchCard"/>), and the fixes are looked at while the Roll
+/// step or the card is shown; a run stops when the place it was started in goes (the step left, the card closed, or not
+/// heard from for <see cref="CardWatchMs"/>), not when the other does. A zero kept by a run started on the card is saved
+/// with the vehicle profile at once (<see cref="IConfigurationService.SaveProfiles"/>, as <i>Zero Now</i> saves), one
+/// started in the wizard when the wizard ends; the wizard's step takes either into its own zero, so its end never puts
+/// an older one back.</para>
+/// <para><b>Thread.</b> The host loop runs the commands (<see cref="Watch"/>, <see cref="WatchCard"/>,
+/// <see cref="CloseCard"/>, <see cref="Begin(TractorRollTurnPlace)"/>, <see cref="Second"/>, <see cref="Cancel"/>), its
+/// 5 Hz look, the telling and the card's save (<see cref="Ended"/> is raised there, a zero kept is written
 /// there, the record added there), each checked with <see cref="OwnerThread"/>. The tractor's fixes come on the thread
 /// that receives the GPS (<see cref="IGpsService.GpsDataUpdated"/>): while the Roll step is shown each is given to the
 /// rule there, so no fix of a way is missed. The rule, the last fix, the run's settings and the news waiting to be told
 /// are under one lock (<c>_gate</c>); news found on the receive thread waits there and is told on the host loop (one post
 /// at a time), and every command tells what waits first, so a zero kept is never lost behind a Cancel. <see cref="View"/>
-/// is one object replaced whole by the host loop, read by the web server's threads. <see cref="Stop"/> may be called
+/// is one object replaced whole by the host loop, read by the web server's threads. Who watches (the step, the card's
+/// time) is the host loop's alone. <see cref="Stop"/> may be called
 /// from any thread: it ends a run on the host loop and waits for it.</para>
 /// </summary>
 public sealed class TractorRollTurnZeroService
@@ -76,6 +102,9 @@ public sealed class TractorRollTurnZeroService
     public static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(200);
     /// <summary>The last fix is heard while it is newer than this (ms): the card's first check.</summary>
     public const long HeardMs = 2_000;
+    /// <summary>The Tractor Roll Zero card is taken as open this long (ms) after its screen last said so (it says so about
+    /// every second): a screen gone without closing it (its link lost, the tablet asleep) stops a run started on it.</summary>
+    public const long CardWatchMs = 5_000;
 
     private const double MpsToKmh = 3.6;
 
@@ -84,6 +113,7 @@ public sealed class TractorRollTurnZeroService
     private readonly IUiDispatcher _host;
     private readonly IUiTimer _timer;
     private readonly ILogger<TractorRollTurnZeroService> _logger;
+    private readonly IConfigurationService? _config;   // saves a zero the card keeps; none: kept until AgOpenWeb closes
 
     private readonly object _gate = new();   // what follows, to the view
     private readonly RollTurnZero _rule = new(RollTurnZero.TractorMaxApartAlongM);
@@ -93,23 +123,30 @@ public sealed class TractorRollTurnZeroService
     private bool _hasLive;
     private Run? _run;                        // the settings the run started with; null while none is under way
     private bool _closed;                     // AgOpenWeb's stop has ended it: nothing more is told or recorded
-    private volatile bool _watching;          // the Roll step is shown: the fixes are looked at
+    private volatile bool _watching;          // the Roll step or the card is shown: the fixes are looked at
+    private bool _wizardWatches;              // host loop: the Roll step is shown
+    private long _cardUntilMs;                // host loop: the card is taken as open until then
+    private bool _cardWatches;                // host loop: the card was open at the last look
     private int _tellPosted;                  // 1 while a post to tell what waits has not run
     private bool _started;
     private TractorRollTurnView _view = TractorRollTurnView.None;
 
     // The settings a run takes each fix back to the roll as sent with, and puts on both ways: changed under it, it stops.
     // The antenna's height is kept for the record only.
+    // Where it was started is kept with it (not compared).
     private sealed record Run(double ZeroBefore, bool Invert, double AheadM, double RightM, double DualOffsetDeg,
-        string Vehicle, double HeightM);
+        string Vehicle, double HeightM, TractorRollTurnPlace Place);
 
+    /// <param name="config">Saves the vehicle profile when a run started on the card keeps a zero (the backend's); none
+    /// (a test's own), the zero is in use until AgOpenWeb closes and the operator is told so.</param>
     public TractorRollTurnZeroService(IGpsService gps, ConfigurationStore store, IUiDispatcher host,
-        IUiTimerFactory timers, ILogger<TractorRollTurnZeroService> logger)
+        IUiTimerFactory timers, ILogger<TractorRollTurnZeroService> logger, IConfigurationService? config = null)
     {
         _gps = gps;
         _store = store;
         _host = host;
         _logger = logger;
+        _config = config;
         _timer = timers.Create();
         _timer.Interval = LookInterval;
         _timer.Tick += (_, _) => Look();
@@ -119,10 +156,10 @@ public sealed class TractorRollTurnZeroService
     internal Func<long> NowMs { get; set; } = () => Environment.TickCount64;
 
     /// <summary>What a run came to, or the first way measured (host loop): the step shows the words, and takes a zero kept
-    /// into its own setting.</summary>
+    /// into its own setting; the card's are a toast (<see cref="TractorRollTurnEnded.Place"/>).</summary>
     public event Action<TractorRollTurnEnded>? Ended;
 
-    /// <summary>What the Roll step shows (any thread).</summary>
+    /// <summary>What the Roll step and the card show (any thread).</summary>
     public TractorRollTurnView View => Volatile.Read(ref _view);
 
     /// <summary>A run is under way, or what it came to waits to be told (any thread): the step's <i>Zero Roll</i> waits.
@@ -168,7 +205,7 @@ public sealed class TractorRollTurnZeroService
         void End()
         {
             if (Interlocked.CompareExchange(ref claim, 1, 0) != 0 || Closed) return;
-            CancelRun("AgOpenWeb closed");
+            CancelRun("AgOpenWeb closed", null);
             _watching = false;
             _timer.Stop();
             Close();
@@ -221,35 +258,82 @@ public sealed class TractorRollTurnZeroService
         lock (_gate) _closed = true;
     }
 
-    /// <summary>The Roll step shown (true) or left (false), on the host loop: the fixes are looked at only while it is
-    /// shown, and leaving it stops a run (what was found before is told first).</summary>
+    /// <summary>The Roll step shown (true) or left (false), on the host loop: the fixes are looked at while it (or the
+    /// card) is shown, and leaving it stops a run started there (what was found before is told first).</summary>
     public void Watch(bool on)
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
-        if (!on) CancelRun("the Roll step was left");
-        lock (_gate) _hasLive = false;
-        _watching = on && !Closed;
-        PublishView(NowMs());
+        _wizardWatches = on;
+        if (!on) CancelRun("the Roll step was left", TractorRollTurnPlace.SteerWizard);
+        UpdateWatching(NowMs(), fresh: true);
+    }
+
+    /// <summary>The Tractor Roll Zero card is open on the screen in control (said about every second while it is), on the
+    /// host loop: the fixes are looked at for <see cref="CardWatchMs"/> from now.</summary>
+    public void WatchCard()
+    {
+        OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
+        long now = NowMs();
+        _cardUntilMs = now + CardWatchMs;
+        UpdateWatching(now);
+    }
+
+    /// <summary>The card closed (its Back or ✕, another panel opened), on the host loop: a run started on it stops (what
+    /// was found before is told first).</summary>
+    public void CloseCard()
+    {
+        OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
+        _cardUntilMs = 0;
+        UpdateWatching(NowMs());
+    }
+
+    // Who watches now (host loop): the card not heard from for CardWatchMs is closed, which stops a run started on it;
+    // the fixes are looked at while the step or the card is shown. The last fix is forgotten when looking starts or stops,
+    // or with fresh (the step shown or left), so a fix from before is not shown as the tractor's now.
+    private void UpdateWatching(long now, bool fresh = false)
+    {
+        bool card = _cardUntilMs > now;
+        if (_cardWatches && !card)
+        {
+            _cardWatches = false;
+            CancelRun("the roll zero card was closed", TractorRollTurnPlace.RollCard);
+        }
+        _cardWatches = card;
+        bool on = (_wizardWatches || card) && !Closed;
+        if (fresh || on != _watching) lock (_gate) _hasLive = false;
+        _watching = on;
+        PublishView(now);
     }
 
     /// <summary>The first way measured from now (the step's <i>Zero by turning round</i>), on the host loop: what to tell
     /// the operator. A run under way is not started again.</summary>
-    public string Begin()
+    public string Begin() => Begin(TractorRollTurnPlace.SteerWizard);
+
+    /// <summary>The first way measured from now, by the steer wizard's Roll step or the card (<paramref name="place"/>,
+    /// shown: where its zero is saved), on the host loop: what to tell the operator. A run under way is not started
+    /// again.</summary>
+    public string Begin(TractorRollTurnPlace place)
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
         TellWaiting();
         long now = NowMs();
+        if (_cardWatches && _cardUntilMs <= now) UpdateWatching(now);
+        bool card = place == TractorRollTurnPlace.RollCard;
         Run run;
         lock (_gate)
         {
             if (_closed) return "AgOpenWeb is closing: the roll zero by turning round is not started.";
-            if (!_watching) return "Open the Roll step to zero by turning round.";
-            if (_rule.Step != RollTurnStep.Idle) return "Zero by turning round is under way: Cancel it to start again.";
-            _run = run = Current();
+            if (card ? !_cardWatches : !_wizardWatches)
+                return card ? "Open the Tractor Roll Zero card to zero by turning round." : "Open the Roll step to zero by turning round.";
+            if (_rule.Step != RollTurnStep.Idle)
+                return "Zero by turning round is under way" + (_run is { } under && under.Place != place
+                    ? under.Place == TractorRollTurnPlace.SteerWizard ? " in the steer wizard" : " on the Tractor Roll Zero card" : "")
+                    + ": Cancel it to start again.";
+            _run = run = Current(place);
             _rule.Begin(now);
         }
-        _logger.LogInformation("[Steer wizard] Roll zero by turning round: measuring the first way ({S} s; roll zero {Z}°, invert {I}, antenna {A} m ahead, {R} m right)",
-            RollTurnZero.MeasureMs / 1000, F(run.ZeroBefore, 2), run.Invert, F(run.AheadM, 2), F(run.RightM, 2));
+        _logger.LogInformation("[{Where}] Roll zero by turning round: measuring the first way ({S} s; roll zero {Z}°, invert {I}, antenna {A} m ahead, {R} m right)",
+            Where(place), RollTurnZero.MeasureMs / 1000, F(run.ZeroBefore, 2), run.Invert, F(run.AheadM, 2), F(run.RightM, 2));
         PublishView(now);
         return $"Measuring the first way ({RollTurnZero.MeasureMs / 1000} s): keep still.";
     }
@@ -275,30 +359,43 @@ public sealed class TractorRollTurnZeroService
         }
         TellWaiting();
         if (!started) return null;
-        _logger.LogInformation("[Steer wizard] Roll zero by turning round: measuring the second way ({S} s)",
-            RollTurnZero.MeasureMs / 1000);
+        _logger.LogInformation("[{Where}] Roll zero by turning round: measuring the second way ({S} s)",
+            Where(RunPlace()), RollTurnZero.MeasureMs / 1000);
         PublishView(now);
         return $"Measuring the second way ({RollTurnZero.MeasureMs / 1000} s): keep still.";
     }
 
-    /// <summary>Stops a run (the step's Cancel), on the host loop; told by <see cref="Ended"/>.</summary>
+    /// <summary>Stops a run (the step's or the card's Cancel, wherever it was started), on the host loop; told by
+    /// <see cref="Ended"/>.</summary>
     public void Cancel()
     {
         OwnerThread.Assert(_host, "The tractor's roll zero by turning round");
-        CancelRun(null);
+        CancelRun(null, null);
     }
 
-    private void CancelRun(string? why)
+    // Stops the run under way, if it was started in `place` (any with null).
+    private void CancelRun(string? why, TractorRollTurnPlace? place)
     {
         TellWaiting();   // a zero found before the stop is kept, not lost behind it
         lock (_gate)
         {
-            if (_run is { } run && _rule.Cancel() is { } news) _news.Enqueue((news, run, why));
+            if (_run is not { } run || (place is { } p && run.Place != p)) return;
+            if (_rule.Cancel() is { } news) _news.Enqueue((news, run, why));
             _run = null;
         }
         TellWaiting();
         PublishView(NowMs());
     }
+
+    // Where the run under way was started (None with none).
+    private TractorRollTurnPlace RunPlace()
+    {
+        lock (_gate) return _run?.Place ?? TractorRollTurnPlace.None;
+    }
+
+    // The log's tag for a place.
+    private static string Where(TractorRollTurnPlace place) =>
+        place == TractorRollTurnPlace.RollCard ? "Tractor roll zero" : "Steer wizard";
 
     private void OnGpsData(object? sender, GpsData data)
     {
@@ -315,7 +412,7 @@ public sealed class TractorRollTurnZeroService
         {
             if (_closed) return;
             news = StopIfSettingsChanged();
-            var run = _run ?? Current();   // none under way: the settings in use, for the card
+            var run = _run ?? Current(TractorRollTurnPlace.None);   // none under way: the settings in use, for the card
             _live = FixOf(data, run);
             _liveMs = nowMs;
             _hasLive = true;
@@ -333,8 +430,9 @@ public sealed class TractorRollTurnZeroService
     // not measured in time; then the view.
     private void Look()
     {
-        if (!_watching) return;
         long now = NowMs();
+        if (_cardWatches && _cardUntilMs <= now) UpdateWatching(now);   // the card not heard from: closed
+        if (!_watching) return;
         lock (_gate)
         {
             if (_closed) return;
@@ -354,7 +452,7 @@ public sealed class TractorRollTurnZeroService
     private bool StopIfSettingsChanged()
     {
         if (_run is not { } run) return false;
-        if (Changed(run, Current()) is not { } why) return false;
+        if (Changed(run, Current(run.Place)) is not { } why) return false;
         if (_rule.Cancel() is { } news) _news.Enqueue((news, run, why));
         _run = null;
         return true;
@@ -369,11 +467,11 @@ public sealed class TractorRollTurnZeroService
             ? "the antenna's place or the dual heading offset was changed"
         : null;
 
-    private Run Current()
+    private Run Current(TractorRollTurnPlace place)
     {
         var v = _store.Vehicle;
         return new Run(_store.Ahrs.RollZero, _store.Ahrs.IsRollInvert, v.AntennaPivot, v.AntennaOffset,
-            _store.Connections.DualHeadingOffset, _store.ActiveVehicleProfileName ?? "", v.AntennaHeight);
+            _store.Connections.DualHeadingOffset, _store.ActiveVehicleProfileName ?? "", v.AntennaHeight, place);
     }
 
     // The rule's fix from the tractor's: its heading the receiver's with the dual heading offset added (none without the
@@ -424,7 +522,7 @@ public sealed class TractorRollTurnZeroService
     {
         // A zero found by a run's last fix is told here after: a profile loaded, Invert roll or the zero changed between
         // the two, it was worked out with settings no longer in use, and is not kept (Sourcery on fork #656).
-        if (n.End == RollTurnEnd.Kept && Changed(run, Current()) is { } changed)
+        if (n.End == RollTurnEnd.Kept && Changed(run, Current(run.Place)) is { } changed)
         {
             n = n with { End = RollTurnEnd.Cancelled };
             stoppedBy = changed;
@@ -434,12 +532,13 @@ public sealed class TractorRollTurnZeroService
         {
             case RollTurnEnd.FirstWayDone:
                 say = $"First way: the roll reads {F(n.First!.Value.RollDeg, 2)}° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other's mark), stand still until the turn and the spot are green, and press Measure the second way.";
-                _logger.LogInformation("[Steer wizard] Roll zero by turning round: first way {R}° as sent ({N} fixes, sd {Sd}°, heading {H}°)",
-                    F(n.First.Value.RollDeg, 2), n.First.Value.Count, F(n.First.Value.SdDeg, 3), F(n.First.Value.HeadingDeg, 1));
-                Ended?.Invoke(new TractorRollTurnEnded(n, say));
+                _logger.LogInformation("[{Where}] Roll zero by turning round: first way {R}° as sent ({N} fixes, sd {Sd}°, heading {H}°)",
+                    Where(run.Place), F(n.First.Value.RollDeg, 2), n.First.Value.Count, F(n.First.Value.SdDeg, 3), F(n.First.Value.HeadingDeg, 1));
+                Ended?.Invoke(new TractorRollTurnEnded(n, say, run.Place));
                 return;   // the record is made when it ends, with this way in it
             case RollTurnEnd.Kept:
-                say = $"Roll zero {F(n.ZeroDeg, 2)}° kept (was {F(run.ZeroBefore, 2)}°). The ground there tilts {F(n.GroundDeg, 1)}°. It is saved when the wizard ends.";
+                say = $"Roll zero {F(n.ZeroDeg, 2)}° kept (was {F(run.ZeroBefore, 2)}°). The ground there tilts {F(n.GroundDeg, 1)}°."
+                    + (run.Place == TractorRollTurnPlace.RollCard ? "" : " It is saved when the wizard ends.");
                 outcome = CalibrationOutcomes.Set;
                 break;
             case RollTurnEnd.Refused:
@@ -470,11 +569,31 @@ public sealed class TractorRollTurnZeroService
             if (n.End == RollTurnEnd.Kept) _store.Ahrs.RollZero = n.ZeroDeg;
             if (rec != null) _store.Calibrations.Add(rec);
         }
-        _logger.LogInformation("[Steer wizard] {Say} First way {R1}° (sd {S1}, {N1} fixes, heading {H1}°), second way {R2}° (sd {S2}, {N2} fixes, heading {H2}°), turned {T}°, {A} m across, {L} m along",
-            say, F(n.First?.RollDeg ?? double.NaN, 2), F(n.First?.SdDeg ?? double.NaN, 3), n.First?.Count ?? 0, F(n.First?.HeadingDeg ?? double.NaN, 1),
+        // started on the card: saved now, as its Zero Roll and Vehicle › Roll's Zero Now save theirs (outside the gate: the
+        // receive thread takes it for every fix, and a save writes files)
+        if (n.End == RollTurnEnd.Kept && run.Place == TractorRollTurnPlace.RollCard) say += " " + SaveNow();
+        _logger.LogInformation("[{Where}] {Say} First way {R1}° (sd {S1}, {N1} fixes, heading {H1}°), second way {R2}° (sd {S2}, {N2} fixes, heading {H2}°), turned {T}°, {A} m across, {L} m along",
+            Where(run.Place), say, F(n.First?.RollDeg ?? double.NaN, 2), F(n.First?.SdDeg ?? double.NaN, 3), n.First?.Count ?? 0, F(n.First?.HeadingDeg ?? double.NaN, 1),
             F(n.Second?.RollDeg ?? double.NaN, 2), F(n.Second?.SdDeg ?? double.NaN, 3), n.Second?.Count ?? 0, F(n.Second?.HeadingDeg ?? double.NaN, 1),
             F(n.TurnDeg, 1), F(n.ApartAcrossM, 2), F(n.ApartAlongM, 2));
-        Ended?.Invoke(new TractorRollTurnEnded(n, say));
+        Ended?.Invoke(new TractorRollTurnEnded(n, say, run.Place));
+    }
+
+    // The vehicle profile saved with the zero the card kept (host loop): what to tell the operator. A save that fails
+    // leaves the zero in use until AgOpenWeb closes, and says so.
+    private string SaveNow()
+    {
+        if (_config == null) return "It is in use until AgOpenWeb closes: save the vehicle profile to keep it.";
+        try
+        {
+            _config.SaveProfiles(_store.ActiveVehicleProfileName, _store.ActiveToolProfileName);
+            return "Saved with the vehicle profile.";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[Tractor roll zero] The vehicle profile was not saved with the roll zero");
+            return "It could not be saved (" + ex.Message + "): it is in use until AgOpenWeb closes; save the vehicle profile.";
+        }
     }
 
     private static CalibrationRecord RecordOf(RollTurnNews n, Run run, string outcome, string say)
@@ -495,6 +614,7 @@ public sealed class TractorRollTurnZeroService
             .Value("zeroBeforeDeg", run.ZeroBefore).Value("rollInvert", run.Invert)
             .Value("antennaAheadM", run.AheadM).Value("antennaRightM", run.RightM).Value("antennaHeightM", run.HeightM)
             .Value("dualHeadingOffsetDeg", run.DualOffsetDeg)
+            .Value("onTheCard", run.Place == TractorRollTurnPlace.RollCard)
             .Note(n.Why is { } why ? "Refused: " + why : "");
         return rec;
     }
@@ -516,7 +636,7 @@ public sealed class TractorRollTurnZeroService
     };
 
     // The view (host loop): the step, the first way, the seconds to go, and the checks, turn and spot on the last fix,
-    // with the run's settings while it is under way.
+    // with the run's settings while it is under way, and where it was started.
     private void PublishView(long now)
     {
         TractorRollTurnView view;
@@ -525,10 +645,11 @@ public sealed class TractorRollTurnZeroService
             if (!_watching || _closed) view = TractorRollTurnView.None;
             else
             {
-                var run = _run ?? Current();
+                var run = _run ?? Current(TractorRollTurnPlace.None);
                 var checks = _rule.Checks(_live, _hasLive && now - _liveMs < HeardMs, run.RightM, out var live, run.AheadM);
                 view = new TractorRollTurnView(_rule.Step, _rule.First?.RollDeg ?? double.NaN, _rule.SecondsLeft, checks,
-                    live?.OffRoundDeg ?? double.NaN, live?.AcrossM ?? double.NaN, live?.AlongM ?? double.NaN);
+                    live?.OffRoundDeg ?? double.NaN, live?.AcrossM ?? double.NaN, live?.AlongM ?? double.NaN,
+                    _run?.Place ?? TractorRollTurnPlace.None);
             }
         }
         Volatile.Write(ref _view, view);

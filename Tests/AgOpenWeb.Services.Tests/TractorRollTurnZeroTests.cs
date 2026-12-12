@@ -21,7 +21,9 @@ namespace AgOpenWeb.Services.Tests;
 /// is not, 8 Dec 2026). The tractor's fixes as the GPS service gives them (the roll already calibrated by the parser:
 /// invert, then less the zero), the first way measured standing still, the tractor turned round with its rear wheels on
 /// the same marks, the second way, and the zero kept in the step and the live setting, told and kept in the calibration
-/// history. The rule itself is <c>ImplementRollTurnZeroTests</c> (Models).
+/// history. The rule itself is <c>ImplementRollTurnZeroTests</c> (Models). The Tractor Roll Zero card (12 Dec 2026, opened
+/// from Tools › Roll Correction and Vehicle › Roll) runs the same: its zero saved with the vehicle profile at once, its run
+/// stopped when the card closes, not when the wizard's step does.
 /// </summary>
 [TestFixture]
 [NonParallelizable] // ConfigurationStore is a singleton.
@@ -38,6 +40,7 @@ public class TractorRollTurnZeroTests
     private ManualUiTimer _timer = null!;
     private TractorRollTurnZeroService _service = null!;
     private RollCalibrationStepViewModel _step = null!;
+    private IConfigurationService _config = null!;
     private long _now;
 
     private sealed class OneTimerFactory(ManualUiTimer timer) : IUiTimerFactory
@@ -62,12 +65,12 @@ public class TractorRollTurnZeroTests
 
     private void Build(IUiDispatcher host, ILogger<TractorRollTurnZeroService>? logger = null)
     {
+        _config = Substitute.For<IConfigurationService>();
+        _config.Store.Returns(_store);
         _service = new TractorRollTurnZeroService(_gps, _store, host, new OneTimerFactory(_timer),
-            logger ?? NullLogger<TractorRollTurnZeroService>.Instance) { NowMs = () => _now };
+            logger ?? NullLogger<TractorRollTurnZeroService>.Instance, _config) { NowMs = () => _now };
         _service.Start();
-        var config = Substitute.For<IConfigurationService>();
-        config.Store.Returns(_store);
-        _step = new RollCalibrationStepViewModel(config) { RollTurn = _service };
+        _step = new RollCalibrationStepViewModel(_config) { RollTurn = _service };
         _step.IsActive = true;
     }
 
@@ -415,6 +418,181 @@ public class TractorRollTurnZeroTests
             Assert.That(_store.Calibrations.Records, Has.Count.EqualTo(records), "nothing after the history stopped");
             Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4));
             Assert.That(log.All, Has.Some.Contains("not ended within").And.Contains($"first way {(Ground + Mount).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}"));
+        });
+    }
+
+    // ---- The Tractor Roll Zero card (fork, 12 Dec 2026: the tester asked for the wizard's button in Tools › Roll
+    // Correction and in Vehicle › Roll too). The page tells the host the card is open about every second (WatchCard). ----
+
+    // A whole run on the card: the first way, the tractor turned round on the rear wheels' marks, the second way; the card
+    // says it is open before each look and each press.
+    private void CardRun(List<TractorRollTurnEnded>? ended = null)
+    {
+        if (ended != null) _service.Ended += ended.Add;
+        _service.WatchCard();
+        Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring the first way"));
+        Stand(Ground + Mount, 95);
+        _now += 30_000;
+        _service.WatchCard();
+        Assert.That(_service.Second(), Does.StartWith("Measuring the second way"));
+        Stand(-Ground + Mount, 275, 0.05, -0.1);
+    }
+
+    [Test]
+    public void On_the_card_the_zero_kept_is_saved_with_the_vehicle_profile_at_once_and_told_as_the_card_s()
+    {
+        _step.IsActive = false;   // the wizard not open
+        var ended = new List<TractorRollTurnEnded>();
+        CardRun(ended);
+        var rec = _store.Calibrations.Latest(CalibrationKinds.RollZeroTurned);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "the mean of the two ways");
+            _config.Received(1).SaveProfiles("Maxxum 135", Arg.Any<string>());
+            Assert.That(ended.Select(e => e.Place), Is.All.EqualTo(TractorRollTurnPlace.RollCard), "toasts, not the wizard's words");
+            Assert.That(ended.Select(e => e.News.End), Is.EqualTo(new[] { RollTurnEnd.FirstWayDone, RollTurnEnd.Kept }));
+            Assert.That(ended[^1].Say, Does.Contain("kept (was -0.40").And.EndWith("Saved with the vehicle profile."));
+            Assert.That(ended[^1].Say, Does.Not.Contain("wizard"));
+            Assert.That(rec!.Outcome, Is.EqualTo(CalibrationOutcomes.Set));
+            Assert.That(rec.Values["onTheCard"], Is.EqualTo(1), "the record says where it was found");
+            Assert.That(rec.Values["zeroDeg"], Is.EqualTo(Mount).Within(0.02));
+            Assert.That(_service.View.Step, Is.EqualTo(RollTurnStep.Idle));
+            Assert.That(_service.View.Place, Is.EqualTo(TractorRollTurnPlace.None));
+        });
+    }
+
+    [Test]
+    public void In_the_wizard_nothing_is_saved_before_it_ends_and_the_record_says_so()
+    {
+        Press("TurnRoundStart");
+        Stand(Ground + Mount, 95);
+        _now += 30_000;
+        Press("TurnRoundSecond");
+        Stand(-Ground + Mount, 275, 0.05, -0.1);
+        Assert.Multiple(() =>
+        {
+            _config.DidNotReceive().SaveProfiles(Arg.Any<string>(), Arg.Any<string>());
+            Assert.That(_step.TestResult, Does.EndWith("It is saved when the wizard ends."));
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Values["onTheCard"], Is.EqualTo(0));
+        });
+    }
+
+    [Test]
+    public void The_card_shows_the_checks_and_the_turn_while_it_is_open_and_nothing_once_closed()
+    {
+        _step.IsActive = false;
+        _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, Fix(0, 0, 95, 2));
+        _timer.Fire();
+        Assert.That(_service.View, Is.EqualTo(TractorRollTurnView.None), "neither open: no fix looked at");
+
+        _service.WatchCard();
+        _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, Fix(0, 0, 95, 2));
+        _timer.Fire();
+        var c = _service.View.Checks;
+        Assert.That(c.HasFlag(RollTurnChecks.Heard | RollTurnChecks.RtkFixed | RollTurnChecks.DualHeading | RollTurnChecks.Still
+            | RollTurnChecks.RollRead), Is.True, c.ToString());
+
+        _service.CloseCard();
+        Assert.That(_service.View, Is.EqualTo(TractorRollTurnView.None));
+    }
+
+    [Test]
+    public void The_card_closed_or_not_heard_from_stops_a_run_started_on_it_with_what_it_measured()
+    {
+        _step.IsActive = false;
+        _service.WatchCard();
+        _service.Begin(TractorRollTurnPlace.RollCard);
+        Stand(Ground + Mount, 95, fixes: 30);
+        _service.CloseCard();   // its Back, its ✕, another panel
+        var rec = _store.Calibrations.Latest(CalibrationKinds.RollZeroTurned);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_service.View.Step, Is.EqualTo(RollTurnStep.Idle));
+            Assert.That(rec!.Outcome, Is.EqualTo(CalibrationOutcomes.Stopped));
+            Assert.That(rec.Summary, Does.Contain("the roll zero card was closed"));
+            Assert.That(rec.Values["partialCount"], Is.EqualTo(30), "the fixes taken by then");
+        });
+
+        // the screen gone without closing it (its link lost, the tablet asleep): taken as closed 5 s after it last said so
+        _service.WatchCard();
+        _service.Begin(TractorRollTurnPlace.RollCard);
+        Stand(Ground + Mount, 95, fixes: 20);
+        _timer.Fire();
+        Assert.That(_service.View.Step, Is.EqualTo(RollTurnStep.FirstWay), "2 s: still open");
+        _now += TractorRollTurnZeroService.CardWatchMs;
+        _timer.Fire();
+        Assert.Multiple(() =>
+        {
+            Assert.That(_service.View, Is.EqualTo(TractorRollTurnView.None));
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Summary, Does.Contain("card was closed"));
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(-0.4), "the zero as it was");
+        });
+    }
+
+    [Test]
+    public void Each_place_stops_only_the_run_started_there_and_the_wizard_s_step_takes_the_card_s_zero()
+    {
+        // the wizard's run: the card closing does not stop it
+        _service.WatchCard();
+        Press("TurnRoundStart");
+        Assert.That(_service.View.Place, Is.EqualTo(TractorRollTurnPlace.SteerWizard));
+        _service.CloseCard();
+        Assert.That(_service.View.Step, Is.EqualTo(RollTurnStep.FirstWay));
+        Press("TurnRoundCancel");
+
+        // the card's run: the wizard's step left does not stop it, and shown again it takes the zero kept (its end would
+        // otherwise put its own back)
+        _service.WatchCard();
+        Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Does.StartWith("Measuring"));
+        _step.IsActive = false;
+        Assert.That(_service.View.Step, Is.EqualTo(RollTurnStep.FirstWay), "started on the card");
+        Stand(Ground + Mount, 95);
+        _service.WatchCard();     // the card still open: it says so every second
+        _step.IsActive = true;
+        _now += 30_000;
+        _service.WatchCard();
+        _service.Second();
+        Stand(-Ground + Mount, 275, 0.05, -0.1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+            Assert.That(_step.RollZero, Is.EqualTo(_store.Ahrs.RollZero), "the step's own zero");
+            Assert.That(_step.TestResult, Does.EndWith("Saved with the vehicle profile."));
+        });
+        _step.IsActive = false;   // its end writes the step's zero back: the card's
+        Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02));
+    }
+
+    [Test]
+    public void The_card_starts_nothing_while_it_is_not_open_or_a_run_is_under_way_in_the_wizard()
+    {
+        _step.IsActive = false;
+        Assert.That(_service.Begin(TractorRollTurnPlace.RollCard), Is.EqualTo("Open the Tractor Roll Zero card to zero by turning round."));
+        _step.IsActive = true;
+        Press("TurnRoundStart");
+        _service.WatchCard();
+        Assert.Multiple(() =>
+        {
+            Assert.That(_service.Begin(TractorRollTurnPlace.RollCard),
+                Is.EqualTo("Zero by turning round is under way in the steer wizard: Cancel it to start again."));
+            Assert.That(_service.View.Place, Is.EqualTo(TractorRollTurnPlace.SteerWizard), "the card shows it as the wizard's");
+        });
+        _service.Cancel();   // the card's Cancel stops it wherever it was started
+        Assert.That(_service.UnderWay, Is.False);
+    }
+
+    [Test]
+    public void A_save_that_fails_leaves_the_zero_in_use_and_says_so()
+    {
+        _step.IsActive = false;
+        _config.When(c => c.SaveProfiles(Arg.Any<string>(), Arg.Any<string>())).Do(_ => throw new IOException("disk full"));
+        var ended = new List<TractorRollTurnEnded>();
+        CardRun(ended);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_store.Ahrs.RollZero, Is.EqualTo(Mount).Within(0.02), "in use until AgOpenWeb closes");
+            Assert.That(ended[^1].Say, Does.Contain("could not be saved (disk full)").And.Contain("save the vehicle profile"));
+            Assert.That(_store.Calibrations.Latest(CalibrationKinds.RollZeroTurned)!.Outcome, Is.EqualTo(CalibrationOutcomes.Set));
         });
     }
 

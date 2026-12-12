@@ -1154,6 +1154,19 @@ public static class WireCodec
         // (the field card's Session area and Session work time; NaN with no field open).
         w.Write(fd?.SessionPaintedSqM ?? double.NaN);
         w.Write(fd?.SessionWorkSeconds ?? double.NaN);
+        // u8, u8, f32, f32, u8, f32, f32, f32: the tractor's roll zero by turning round for the Tractor Roll Zero card
+        // (TractorRollTurnDto: where the run under way was started, its step, the first way's roll as sent, the seconds to
+        // go, the checks, the heading from turned round and the rear axle from the first spot, across and along; 0, 0, NaN,
+        // 0, 0, NaN, NaN, NaN with none looked at).
+        var tt = s.TractorRollTurn;
+        w.Write((byte)(tt?.Place ?? 0));
+        w.Write((byte)(tt?.Step ?? 0));
+        w.Write((float)(tt?.FirstDeg ?? double.NaN));
+        w.Write((float)(tt?.SecondsLeft ?? 0));
+        w.Write((byte)(tt?.Checks ?? 0));
+        w.Write((float)(tt?.OffRoundDeg ?? double.NaN));
+        w.Write((float)(tt?.AcrossM ?? double.NaN));
+        w.Write((float)(tt?.AlongM ?? double.NaN));
         return ms.ToArray();
     }
 

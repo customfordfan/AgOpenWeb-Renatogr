@@ -26,9 +26,9 @@ public class SteerTrimFrameTests
     /// <summary>The Status frame's tail bytes this adds.</summary>
     public const int TailBytes = 1 + 4 + 4 + 4 + 4 + 1 + 4;
 
-    /// <summary>Its bytes and what the tail holds after them, to the frame's end: the session's count
-    /// (<see cref="SessionCountFrameTests"/>).</summary>
-    public const int ToEnd = TailBytes + SessionCountFrameTests.TailBytes;
+    /// <summary>Its bytes and what the tail holds after them, to the frame's end: the session's count and the tractor's
+    /// roll zero card (<see cref="SessionCountFrameTests"/>, <see cref="TractorRollTurnCardTests"/>).</summary>
+    public const int ToEnd = TailBytes + SessionCountFrameTests.ToEnd;
 
     private static SceneProjector Projector(ConfigurationStore config, SmartWasSnapshot snap)
     {

@@ -528,6 +528,7 @@
       <div class="cfg-grid">
         <label>Roll zero (°)</label><input class="cfg-num" data-key="roll.rollZero" type="number" step="0.01" inputmode="decimal">
         <label></label><button id="vc-rollzero" class="cfg-act cfg-actwide" title="Take the current roll as zero (AgOpenGPS Zero Roll)">Zero Now</button>
+        <label></label><button id="vc-rollturn" class="cfg-act cfg-actwide" title="No level ground: the roll measured one way, then turned round on the rear wheels' marks">Zero by turning round…</button>
         <label></label><button class="cfg-act cfg-actwide" data-key="roll.setZero" data-val="1" title="Set the roll offset back to 0">Remove Offset</button>
         <label>Roll filter</label><input class="cfg-num" data-key="roll.rollFilter" type="number" step="0.01" inputmode="decimal">
         <label>Invert roll</label><button class="cfg-tgl" data-key="roll.isRollInvert">Off</button>
@@ -1506,8 +1507,37 @@
     <div class="rc-rows">
       <div class="rc-row"><span>Invert roll</span><button class="rc-tgl" id="rc-invert">Off</button></div>
       <div class="rc-row"><span>Zero Roll</span><button class="fo-btn rc-zerobtn" id="rc-zero">Zero Roll</button></div>
+      <div class="rc-row"><span>No level ground</span><button class="fo-btn rc-zerobtn" id="rc-turn">Zero by turning round…</button></div>
       <div class="rc-row"><span>Roll Zero Offset</span><span id="rc-offset" class="rc-ro">—</span></div>
     </div>
+  </div>
+  <!-- The tractor's roll zero by turning round (fork only): its own card, opened from Roll Correction and from Vehicle ›
+       Roll, with no scrim so the map shows while the tractor is turned round. The same as the steer wizard's Roll step:
+       the checks every fix of a way must pass, then the turn and the rear axle's spot against the first way as they are
+       made (renderTractorTurn in js/hud-tools.js, drawRollTurnBox in js/network.js). Back reopens the panel it came from. -->
+  <div id="tractorturn" class="ln-panel rt-panel">
+    <div class="ln-hdr"><button class="ln-x" id="tt-back" title="Back">←</button><span class="ln-hdr-title">Tractor Roll Zero</span><button class="ln-x" id="tt-x" title="Close">✕</button></div>
+    <div class="rt-step" id="tt-step"></div>
+    <div class="rt-checks" id="tt-checks">
+      <div class="rt-check" id="tt-c1"></div>
+      <div class="rt-check" id="tt-c2"></div>
+      <div class="rt-check" id="tt-c3"></div>
+    </div>
+    <div class="rt-turnbox" id="tt-turnbox" hidden>
+      <div class="rt-turned" id="tt-turned"></div>
+      <div class="rt-bar" title="Turned round exactly in the middle; the green zone is 5° either side, the ends 20°">
+        <div class="rt-zone"></div><div class="rt-mid"></div><div class="rt-pin" id="tt-pin"></div>
+      </div>
+      <div class="rt-scale"><span>20° left</span><span>180°</span><span>20° right</span></div>
+      <div class="sa-hint" id="tt-side"></div>
+      <div class="rt-check" id="tt-spot"></div>
+    </div>
+    <div class="nio-btnrow">
+      <button id="tt-go" class="cfg-act rn-gated">Zero by turning round</button>
+      <button id="tt-cancel" class="cfg-act rn-gated" hidden>Cancel</button>
+    </div>
+    <div class="sa-hint" id="tt-hint"></div>
+    <div class="sa-hint" id="tt-zero"></div>
   </div>
   <!-- Diagnostic chart cards (floating overlays, drawn by renderCharts each frame).
        Each can be open independently; map stays interactive. Drag by the header. -->

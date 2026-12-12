@@ -72,6 +72,58 @@ public static partial class RemoteServerWiring
         }
     }
 
+    /// <summary>The Tractor Roll Zero card's commands (fork only; Tools › Roll Correction and Vehicle › Roll open it):
+    /// <c>roll.turnRound|watch</c> (the card open on the screen in control, sent about every second), <c>close</c>,
+    /// <c>start</c>, <c>second</c> and <c>cancel</c>, to the tractor's roll zero by turning round. What the operator is
+    /// told (a toast), or null; nothing without the service (a rig's backend). On the host loop.</summary>
+    internal static string? ApplyTractorRollTurnCommand(AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn,
+        string arg)
+    {
+        if (turn == null) return null;
+        switch (arg)
+        {
+            case "watch": turn.WatchCard(); return null;
+            case "close": turn.CloseCard(); return null;
+            case "start": return turn.Begin(AgOpenWeb.Services.AutoSteer.TractorRollTurnPlace.RollCard);
+            case "second": return turn.Second();
+            case "cancel": turn.Cancel(); return null;
+            default: return null;
+        }
+    }
+
+    /// <summary>Whether Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i> do nothing now, and
+    /// what the operator is told then (<paramref name="say"/>, a toast; null when nothing more is said) (fork only): a zero by turning round found by its last fix and not yet told is told first (as the operator's last
+    /// word), and one under way is not put over, as its end would put its own zero over this one (the steer wizard's
+    /// Zero Roll waits the same). On the host loop.</summary>
+    internal static bool ZeroRollWaitsForTurnRound(AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn,
+        out string? say)
+    {
+        say = null;
+        if (turn == null) return false;
+        if (turn.Deliver()) return true;   // told by its own words (the card's toast, the wizard's step)
+        if (!turn.UnderWay) return false;
+        say = "Zero by turning round is under way: Cancel it first.";
+        return true;
+    }
+
+    /// <summary>The calibration record of Tools › Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
+    /// (fork only: every value a calibration measures is kept), as the steer wizard's Zero Roll records it.</summary>
+    internal static AgOpenWeb.Models.Calibration.CalibrationRecord ZeroNowRecord(double rollRead, double before,
+        double after, bool invert)
+        => new AgOpenWeb.Models.Calibration.CalibrationRecord(AgOpenWeb.Models.Calibration.CalibrationKinds.RollZero,
+                AgOpenWeb.Models.Calibration.CalibrationOutcomes.Set,
+                string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                    $"Level set by Zero Now: the roll read {rollRead:F2}°, Roll zero {before:F2} -> {after:F2}."))
+            .Value("rollReadDeg", rollRead)
+            .Value("rollZeroBefore", before)
+            .Value("rollZero", after)
+            .Value("invertRoll", invert);
+
+    /// <summary>The Status frame's tail for the Tractor Roll Zero card (fork only), from the service's view.</summary>
+    internal static AgOpenWeb.RemoteServer.TractorRollTurnDto TractorRollTurnDtoOf(
+        AgOpenWeb.Services.AutoSteer.TractorRollTurnView v)
+        => new((byte)v.Place, (byte)v.Step, v.FirstDeg, v.SecondsLeft, (byte)v.Checks, v.OffRoundDeg, v.AcrossM, v.AlongM);
+
     // A browser without control is an observer: it sees everything and changes nothing
     // (#397). Only these ids run for it; the hub handles control.*, diag.ping and diag.client itself.
     // Fail-closed: a new id needs control unless it is added here, and only a request

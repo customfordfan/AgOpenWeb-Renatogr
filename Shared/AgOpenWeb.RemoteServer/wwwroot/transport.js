@@ -428,6 +428,16 @@ window.RemoteTransport = {
             const sessionSqM = f64(), sessionWorkS = f64();
             if (fieldData) { fieldData.sessionSqM = sessionSqM; fieldData.sessionWorkS = sessionWorkS; }
           }
+          // The tractor's roll zero by turning round, for the Tractor Roll Zero card: where the run under way was started
+          // (0 none, 1 the steer wizard, 2 the card), its step (0 not started, 1 first way, 2 turn round, 3 second way), the
+          // first way's roll as sent, the seconds to go, the checks (as the implement's card's, 64 its roll read), the
+          // heading from turned round (+ right) and the rear axle from the first spot, across and along (NaN before the
+          // first way); null from a host from before it.
+          let tractorTurn = null;
+          if (o + 23 <= dv.byteLength) {
+            const place = u8(), step = u8(), first = f32(), left = f32(), checks = u8(), off = f32(), across = f32(), along = f32();
+            tractorTurn = { place, step, first, left, checks, off, across, along };
+          }
           handlers.onStatusBar && handlers.onStatusBar({
             fixQuality, fixText, age, sats, isMetric,
             gpsOk, imuOk, autoSteerOk, machineOk, imuIp, autoSteerIp, machineIp,
@@ -435,7 +445,7 @@ window.RemoteTransport = {
             lat, lon, altitude, hdop,
             simEnabled, simSpeedKph, simSteerAngle, sim10x,
             actualSteerAngle, sensorPercent, setSteerAngle, freeDriveAngle, steerFreeDrive,
-            swCollecting, swSamples, swMean, swMedian, swStdDev, swOffsetDeg, swConfidence, swValid, swSectionOn, swNotStraight, swNoFix, steerTrim,
+            swCollecting, swSamples, swMean, swMedian, swStdDev, swOffsetDeg, swConfidence, swValid, swSectionOn, swNotStraight, swNoFix, steerTrim, tractorTurn,
             gpsIp, moduleSubnet, hostIps, ntripConnected, ntripStatus, ntripBytes, ntripDestination, ntripUnicast, rtcmBroadcast, ntripEnabled, ntripTestStatus,
             simPanelVisible, driftEasting, driftNorthing, unsavedCoveragePrompt,
             devOverlay, gpsToPgnLatencyMs, gpsSentence, dualHeadingMissing, ntripRtcm, systemData,

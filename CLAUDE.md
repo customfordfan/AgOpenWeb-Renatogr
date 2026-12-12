@@ -326,7 +326,8 @@ with a section on (f64 each), then the implement's roll zero by turning round (u
 and spot (u8, f32, f32, f32), then where a trailed implement's sections are placed (u8, f32), then Smart WAS's share with a
 section on and its samples left out, not straight and for the GPS fix (f32, i32, i32), then the implement's own steer angle in
 work (u8, i32, f32, f32, i32, u8, f32: *Each implement's own steer angle in work*, below), then the ground painted and the
-work time since the app was opened (f64, f64: *The field card's Session row*, below). **The Config frame has a tail too**
+work time since the app was opened (f64, f64: *The field card's Session row*, below), then the tractor's roll zero card
+(u8, u8, f32, f32, u8, f32, f32, f32: *The tractor's roll zero by turning round*, its card, below). **The Config frame has a tail too**
 (5 Dec 2026, after the buttons hidden; so far the field card's background, i32, then the tool's steer angle in work, f64): a setting added from then on goes there, last, whatever part of the frame it belongs to. Fork #568
 first wrote those inside the field data block and the Display part, and a page from before it (a tab left open over an
 update of the host) read every field after them from the wrong place (Sourcery on fork #568; `FieldCardFrameTests`).
@@ -557,6 +558,28 @@ roll of 0), and the tools' parser (`NmeaParserServiceFast.ParseSpan`) gives the 
 `ImplementRollTurnZeroTests` (Models: the tractor's spot), `TractorRollTurnZeroTests` (Services: through the step),
 `ImuRollTests` (the roll a fix carries, read or not), `TractorRollTurnFrameTests` (RemoteServer: the frame, `transport.js`,
 the box and the page's `renderWizard` in node).
+**The tractor's own card** (12 Dec 2026; the same tester: the button belongs beside the other zeros too, not only in the
+wizard): Tools › Utilities › Roll Correction's *Zero by turning round…* (`#rc-turn`, beside *Zero Roll*) and Vehicle › Roll's
+(`#vc-rollturn`, beside *Zero Now*) open the Tractor Roll Zero card (`#tractorturn`, `renderTractorTurn` in
+`js/hud-tools.js`, drawn every frame from `js/frame.js`; a sub-panel with no scrim, so the map shows while the tractor is
+turned round; Back goes to the panel it was opened from), which runs the same service with its own place
+(`TractorRollTurnPlace`: `SteerWizard`, `RollCard`; `roll.turnRound|watch|close|start|second|cancel`,
+`RemoteServerWiring.ApplyTractorRollTurnCommand`). The card open on the screen in control says so every second
+(`watch`, `TractorRollTurnZeroService.WatchCard`), and the service looks at the fixes while the Roll step or the card is
+shown; a run stops when the place it was started in goes (the step left, the card closed with `close`, or not heard from
+for `CardWatchMs`, 5 s: a screen gone without closing it), not when the other one does, and a start in one place while a
+run of the other is under way is refused. A zero kept by a run started on the card is saved with the vehicle profile at
+once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves; one that can't be saved is said so) and told as
+a toast (`Ended` with its `Place`); one started in the wizard is saved when the wizard ends, and the wizard's step takes a
+zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
+Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`) wait for a run under way, as the wizard's does
+(`ZeroRollWaitsForTurnRound`: a zero found by the last fix is told first, one under way is not put over), and now keep a
+calibration record (`ZeroNowRecord`: the roll read, the zero before and after, *Invert roll*). The card's view ends the
+Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
+the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in
+`js/wizards.js`, `drawRollTurnBox`). Tests: `TractorRollTurnZeroTests` (Services: the card's run, saved at once, closed,
+each place its own), `TractorRollZeroCardWiringTests` (ViewModels: the commands, *Zero Now* waiting, its record),
+`TractorRollTurnCardTests` (RemoteServer: the tail, `transport.js`, the card drawn and its buttons in node).
 
 **The implement board's WORK input** (30 Nov 2026): a trailed drill moves differently in work (wheels off the ground)
 and lifted (on its wheels), so a sensor on the drill is wired to the WORK input of its own board, which sends it with

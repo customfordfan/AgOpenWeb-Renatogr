@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Lower-right cluster (roll gauge, camera pad), the clock, charts, the tool panels (roll correction, offset fix, import tracks, recorded path, boundary recording), card dragging.
+// Lower-right cluster (roll gauge, camera pad), the clock, charts, the tool panels (roll correction and the tractor's roll zero card, offset fix, import tracks, recorded path, boundary recording), card dragging.
 
 // ---- Lower-right cluster: roll gauge + camera/mode pad + clock ----
 const rollBar = document.getElementById('roll-bar');
@@ -287,6 +287,71 @@ function renderRollCorr() {
   if (off) off.textContent = (typeof roll.rollZero === 'number' ? roll.rollZero : 0).toFixed(2) + '°';
   const inv = document.getElementById('rc-invert');
   if (inv) { const on = !!roll.isRollInvert; inv.classList.toggle('on', on); inv.textContent = on ? tr('On') : tr('Off'); }
+}
+
+// ---- The tractor's roll zero by turning round: its own card (fork only; a tester asked for the steer wizard's button in
+// Tools › Roll Correction too, and in Vehicle › Roll, 12 Dec 2026). Both open #tractorturn, with no scrim so the map shows
+// while the tractor is turned round: the checks, the turn and the rear axle's spot as the wizard's Roll step draws them,
+// from the Status frame's tail (tractorTurn), one button for both ways and Cancel. The host runs it
+// (TractorRollTurnZeroService) and looks at the tractor's fixes only while the card is open on the screen in control,
+// which says so about every second (roll.turnRound|watch); closed, it says so at once (close), and a run started here
+// stops then, as leaving the wizard's step stops one started there. A zero kept here is saved at once, as Zero Roll's. ----
+const TT_WATCH_MS = 1000;   // how often the open card tells the host (it takes it as closed 5 s after the last)
+const ttPanel = document.getElementById('tractorturn');
+let ttParent = 'rollcorr', ttWasOpen = false, ttWatchSent = -Infinity;
+function openTractorTurn(parent) {
+  ttParent = parent;
+  ttWatchSent = -Infinity;   // told at the first frame
+  lnOpen('tractorturn', parent === 'vehiclecfg' ? 'ln-vehicle' : 'ln-tools', renderTractorTurn);
+}
+document.getElementById('rc-turn').addEventListener('pointerdown', e => { e.stopPropagation(); openTractorTurn('rollcorr'); });
+document.getElementById('vc-rollturn').addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation(); openTractorTurn('vehiclecfg');
+});
+document.getElementById('tt-back').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (ttParent === 'vehiclecfg') lnOpen('vehiclecfg', 'ln-vehicle', () => populateVehicleCfg(true));
+  else lnOpen('rollcorr', 'ln-tools', renderRollCorr);
+});
+document.getElementById('tt-x').addEventListener('pointerdown', e => { e.stopPropagation(); lnCloseAll(); });
+document.getElementById('tt-go').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const t = statusBar && statusBar.tractorTurn;
+  if (!iHoldControl || !t) return;
+  if (t.step === 0) transport.send('roll.turnRound|start');
+  else if (t.step === 2) transport.send('roll.turnRound|second');
+});
+document.getElementById('tt-cancel').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (iHoldControl) transport.send('roll.turnRound|cancel');
+});
+// Every frame (frame.js): tells the host the card is open or has closed, then draws it while it is open.
+function renderTractorTurn() {
+  const open = ttPanel.classList.contains('open');
+  if (!open) {
+    if (ttWasOpen && iHoldControl) transport.send('roll.turnRound|close');
+    ttWasOpen = false;
+    return;
+  }
+  ttWasOpen = true;
+  const now = performance.now();
+  if (iHoldControl && now - ttWatchSent >= TT_WATCH_MS) { ttWatchSent = now; transport.send('roll.turnRound|watch'); }
+  const t = statusBar && statusBar.tractorTurn, step = t ? t.step || 0 : 0;
+  const texts = t ? tractorTurnTexts(t) : null;
+  const set = (id, text) => { document.getElementById(id).textContent = text; };
+  set('tt-step', !statusBar ? '' : !t ? tr('This AgOpenWeb does not send the roll zero by turning round: update it.')
+    : t.place === 1 ? tr('Under way in the steer wizard: {s}', { s: texts.step }) : texts.step);
+  drawRollTurnBox('tt-', t && tractorTurnBox(t));
+  const go = document.getElementById('tt-go');
+  go.textContent = texts ? texts.button : tr('Zero by turning round');
+  go.classList.toggle('disabled', !iHoldControl || !t || step === 1 || step === 3);
+  const cancel = document.getElementById('tt-cancel');
+  cancel.hidden = !step;
+  cancel.classList.toggle('disabled', !iHoldControl);
+  set('tt-hint', !texts ? '' : texts.hint + (step ? ' ' + tr('Keep this card open until both ways are measured: closing it stops.') : ''));
+  const roll = (config && config.roll) || {};
+  set('tt-zero', tr('Roll zero in use: {z}°', { z: (typeof roll.rollZero === 'number' ? roll.rollZero : 0).toFixed(2) })
+    + ' ' + tr('A zero found here is saved with the vehicle profile at once.'));
 }
 
 // Offset Fix: reflect the live drift offset into the manual inputs (unless the user is

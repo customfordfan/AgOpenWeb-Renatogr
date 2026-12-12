@@ -131,26 +131,41 @@ function wzRenderRollTurn(t) {
   const box = document.getElementById('wz-rt');
   box.hidden = !t;
   if (!t) return;
-  const step = t.step || 0, num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—', left = Math.ceil(t.left || 0);
-  document.getElementById('wz-rt-step').textContent =
-    [tr('Not started'), tr('Measuring the first way'), tr('First way measured: turn round'), tr('Measuring the second way')][step] || '';
+  const step = t.step || 0, texts = tractorTurnTexts(t);
+  document.getElementById('wz-rt-step').textContent = texts.step;
   const go = document.getElementById('wz-rt-go');
-  go.textContent = step === 1 ? tr('Measuring the first way… {s} s', { s: left })
-    : step === 2 ? tr('Turned round: measure the second way')
-    : step === 3 ? tr('Measuring the second way… {s} s', { s: left })
-    : tr('Zero by turning round');
+  go.textContent = texts.button;
   go.dataset.act = step === 2 ? 'TurnRoundSecond' : step === 0 ? 'TurnRoundStart' : '';
   go.classList.toggle('disabled', !iHoldControl || step === 1 || step === 3);
   document.getElementById('wz-rt-cancel').hidden = !step;
-  drawRollTurnBox('wz-rt-', {
+  drawRollTurnBox('wz-rt-', tractorTurnBox(t));
+  document.getElementById('wz-rt-hint').textContent = texts.hint;
+}
+// The words of the tractor's roll zero by turning round for its step (t.step, t.left, t.first), shared by the steer
+// wizard's Roll step and the Tractor Roll Zero card (renderTractorTurn in js/hud-tools.js): the step's line, the button
+// for both ways and the hint under it.
+function tractorTurnTexts(t) {
+  const step = t.step || 0, num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—', left = Math.ceil(t.left || 0);
+  return {
+    step: [tr('Not started'), tr('Measuring the first way'), tr('First way measured: turn round'), tr('Measuring the second way')][step] || '',
+    button: step === 1 ? tr('Measuring the first way… {s} s', { s: left })
+      : step === 2 ? tr('Turned round: measure the second way')
+      : step === 3 ? tr('Measuring the second way… {s} s', { s: left })
+      : tr('Zero by turning round'),
+    hint: step === 2
+      ? tr('First way: roll {r}° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other\'s mark), until the turn and the spot are green, stand still and press.', { r: num(t.first, 2) })
+      : step === 1 || step === 3 ? tr('Keep still. The tractor\'s GPS must stay RTK fixed.')
+      : tr('Ground that looks level may not be. Stand still with the checks above green, mark where the rear wheels stand and press. Turn round, put the rear wheels on the marks swapped, stand still and press again. The roll is averaged 10 s each way and the zero is the mean of the two ways, so the ground\'s own roll cancels.'),
+  };
+}
+// What drawRollTurnBox draws of the tractor's (the rear axle's spot, 1 m along at most), from the wizard's frame or the
+// Status frame's tail.
+function tractorTurnBox(t) {
+  return {
     checks: t.checks, off: t.off, across: t.across, along: t.along,
     notHeard: tr('The tractor\'s GPS is not heard'),
     spot: (a, l) => tr('Rear axle from the first spot: {a} cm across (50 at most), {l} m along (1 at most)', { a, l }),
-  });
-  document.getElementById('wz-rt-hint').textContent = step === 2
-    ? tr('First way: roll {r}° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other\'s mark), until the turn and the spot are green, stand still and press.', { r: num(t.first, 2) })
-    : step === 1 || step === 3 ? tr('Keep still. The tractor\'s GPS must stay RTK fixed.')
-    : tr('Ground that looks level may not be. Stand still with the checks above green, mark where the rear wheels stand and press. Turn round, put the rear wheels on the marks swapped, stand still and press again. The roll is averaged 10 s each way and the zero is the mean of the two ways, so the ground\'s own roll cancels.');
+  };
 }
 function wzLive(lbl, key) { return '<div class="wz-live"><div class="big" data-live="' + key + '">—</div><div class="lbl">' + esc(lbl) + '</div></div>'; }
 function buildWizardContent(w) {

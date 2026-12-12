@@ -377,8 +377,25 @@ public record StatusDto(
     // Smart WAS (fork, 9 Dec 2026): the samples left out for the GPS fix (SmartWasSnapshot.NoFix). The frame's tail.
     int SmartWasNoFix = 0,
     // The implement's own steer angle in work (fork, 9 Dec 2026): what Smart WAS learned of it and what is added now.
-    // The frame's tail, last; null writes "not told apart" and nothing added.
-    SteerTrimDto? SteerTrim = null);
+    // The frame's tail; null writes "not told apart" and nothing added.
+    SteerTrimDto? SteerTrim = null,
+    // The tractor's roll zero by turning round for the Tractor Roll Zero card (fork, 12 Dec 2026). The frame's tail, last;
+    // null writes none looked at.
+    TractorRollTurnDto? TractorRollTurn = null);
+
+/// <summary>The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only; opened from Tools › Roll
+/// Correction and Vehicle › Roll; <c>TractorRollTurnZeroService.View</c>). The Status frame's tail.</summary>
+/// <param name="Place">Where the run under way was started: 0 none, 1 the steer wizard's Roll step, 2 the card.</param>
+/// <param name="Step">0 not started, 1 the first way measured, 2 waiting for the tractor turned round, 3 the second way.</param>
+/// <param name="FirstDeg">The first way's roll as sent; NaN before.</param>
+/// <param name="SecondsLeft">The seconds of the way being measured still to go.</param>
+/// <param name="Checks">Bits: 1 heard, 2 RTK fixed, 4 the antennas' heading, 8 standing still, 16 turned round, 32 on the
+/// first way's spot, 64 its roll read (<c>RollTurnChecks</c>); 0 while neither the card nor the Roll step is shown.</param>
+/// <param name="OffRoundDeg">The heading from the first way's turned round (+ right); NaN before the first way.</param>
+/// <param name="AcrossM">The rear axle's middle from the first way's, across (+ right); NaN before.</param>
+/// <param name="AlongM">The same, along (+ ahead); NaN before.</param>
+public sealed record TractorRollTurnDto(byte Place, byte Step, double FirstDeg, double SecondsLeft, byte Checks,
+    double OffRoundDeg, double AcrossM, double AlongM);
 
 /// <summary>The implement's own steer angle in work (fork only; <c>SteerTrimService</c>, Smart WAS's readings told apart
 /// by the work switch), for the Smart WAS panel.</summary>
