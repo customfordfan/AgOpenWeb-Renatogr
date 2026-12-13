@@ -714,17 +714,20 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <paramref name="reach"/> ahead while the planner has no turn before it (<see cref="PlannerSaysNoTurn"/>). The
     /// planner goes round an obstacle on a pass with a turn of its own; with none (no turn fits, too late) it tells
     /// the operator to take over and the pass is steered on into the obstacle, a soft one too, which no other guard
-    /// watches. On a stretch that ends at an obstacle: that end within the reach (the planner ends a stretch at an
-    /// obstacle's turn line, as this method's look measured to it), named by the obstacle nearest it. Before or past
-    /// the end of a stretch (engaged inside an obstacle's turn line, or the end driven past with no turn), or on a pass
-    /// with no stretch: an obstacle the pass, walked ahead from the tractor, comes within the rig's reach of
-    /// (<see cref="ObstacleNearSegment"/>). Any obstacle but one driven through: the planner turns at each
+    /// watches. On a stretch, before one or past the last (engaged inside an obstacle's turn line, or the end driven
+    /// past with no turn): an obstacle the planner's pass, walked ahead from the tractor, comes within the rig's reach
+    /// of (<see cref="ObstacleOnPassAhead"/>, <see cref="ObstacleNearSegment"/>); on a pass with no stretch, the line
+    /// steered walked so. Any obstacle but one driven through: the planner turns at each
     /// (<c>PlannerInputsFromApp</c>). Not on a closed track, whose laps have no U-turns, nor in a turn.
     /// Returns the obstacle's index in the inner boundaries, or -1.
     /// After Sourcery's review of fork #678 (13 Dec 2026): the pass's pieces between the points walked are looked at,
     /// not the points alone (an obstacle narrower than the step across the pass was missed), the rig's reach beside
     /// the line counts (an obstacle beside the pass the implement or the wheels run into was missed), and a pass with
     /// no stretch is walked too, along the line steered (the planner gives no line on it), or straight ahead.
+    /// After its fifth review (13 Dec 2026): a stretch that ends at an obstacle is walked too, not taken as an obstacle
+    /// met at its end: the planner ends a stretch where the tractor comes within the U-turn distance of an obstacle or
+    /// the implement over it as over a hard one, so a low obstacle the implement passes over, or one beside the pass
+    /// the rig keeps clear of, took AutoSteer off with the wheels' way clear.
     /// </summary>
     private int PlannerObstacleWithoutTurn(Boundary boundary, Models.Track.Track? track, double reach,
         double easting, double northing, double headingRad, double speedMps, ConfigurationStore config)
@@ -737,20 +740,18 @@ public sealed class GpsPipelineService : IGpsPipelineService
         }
         int pass = _guidance.Working.HowManyPathsAway;
         var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
-        int dir = (int)way;
-        if (!PlannerSaysNoTurn)
-            return PlannerObstacleStillAsked(track, here, planner, pass, way, reach, easting, northing, speedMps, boundary);
-        _plannerObstacleWaiting = false;
-        if (here is { Kind: PlaceKind.OnStretch, EndAhead: EndCause.Obstacle })
-        {
-            if (here.ToEnd > reach) return -1;
-            var end = planner.PointOn(pass, here.S + dir * here.ToEnd, way);
-            return NearestObstacle(boundary, end.Easting, end.Northing);
-        }
         bool passesOverLow = config.Tool.MayPassOverLowObstacles;
         double hardKeepOut = AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(config.ActualToolWidth, config.Tool.Offset, config.Vehicle.TrackWidth, 0);
         double softKeepOut = Math.Max(0, config.Vehicle.TrackWidth) / 2 + PlannerObstacleWheelRoom;
-        if (here.Kind is PlaceKind.BeforeStretch or PlaceKind.PastLastStretch)
+        if (!PlannerSaysNoTurn)
+            return PlannerObstacleStillAsked(track, here, planner, pass, way, reach, easting, northing, speedMps, boundary,
+                hardKeepOut, softKeepOut, passesOverLow);
+        _plannerObstacleWaiting = false;
+        // On a stretch, before one or past the last: the pass walked ahead, the rig's reach from it (the planner ends a
+        // stretch where the tractor comes within the U-turn distance of an obstacle, or the implement over it as over a
+        // hard one: a low obstacle the implement passes over, or one beside the pass the rig keeps clear of, ended the
+        // stretch with the wheels' way clear; Sourcery's fifth review of fork #678).
+        if (here.Kind is PlaceKind.OnStretch or PlaceKind.BeforeStretch or PlaceKind.PastLastStretch)
             return ObstacleOnPassAhead(boundary, planner, pass, here.S, way, easting, northing, reach,
                 hardKeepOut, softKeepOut, passesOverLow);
         if (here.Kind is not PlaceKind.NoStretch) return -1;
@@ -765,12 +766,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <summary>
     /// The stretch ahead ends at an obstacle within the guard's reach and the search planner has not yet answered for
     /// that end (no turn found and none laid out; fork only): its answer is waited for (<see cref="PlannerAnswerWait"/>,
-    /// twice its answer time driven), then the obstacle is named, as with no turn. Waited for with no end, AutoSteer
-    /// stayed on to the obstacle with a planner that never answered (Sourcery's third review of fork #678). Returns the
-    /// obstacle's index once the wait is over, else -1.
+    /// twice its answer time driven), then the pass is walked ahead as with no turn (<see cref="ObstacleOnPassAhead"/>:
+    /// the obstacle the rig comes within reach of, not the one the stretch ends at, Sourcery's fifth review). Waited for
+    /// with no end, AutoSteer stayed on to the obstacle with a planner that never answered (Sourcery's third review of
+    /// fork #678). Returns the obstacle's index once the wait is over and the rig's way meets one, else -1.
     /// </summary>
     private int PlannerObstacleStillAsked(Models.Track.Track track, Place here, ITurnPlanner planner, int pass, Along way,
-        double reach, double easting, double northing, double speedMps, Boundary boundary)
+        double reach, double easting, double northing, double speedMps, Boundary boundary,
+        double hardKeepOut, double softKeepOut, bool passesOverLow)
     {
         bool asking = _uTurnStep.TurnPath == null && _uTurnStep.Drive?.End is not EndOutcome.Turn
             && here is { Kind: PlaceKind.OnStretch, EndAhead: EndCause.Obstacle } && here.ToEnd <= reach;
@@ -804,9 +807,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
         }
         else over = _plannerObstacleWait.Step(at, speedMps);
         if (!over) return -1;
-        _plannerObstacleWaiting = false;
-        var end = planner.PointOn(pass, endS, way);
-        return NearestObstacle(boundary, end.Easting, end.Northing);
+        // Its answer waited for: the obstacle the pass walked ahead comes within the rig's reach of, as with no turn
+        // (still waited over until then: the next fix looks again).
+        int hit = ObstacleOnPassAhead(boundary, planner, pass, here.S, way, easting, northing, reach,
+            hardKeepOut, softKeepOut, passesOverLow);
+        if (hit >= 0) _plannerObstacleWaiting = false;
+        return hit;
     }
 
     /// <summary>
@@ -991,27 +997,6 @@ public sealed class GpsPipelineService : IGpsPipelineService
             }
         }
         return -1;
-    }
-
-    /// <summary>The obstacle not driven through whose outline is nearest the point, or -1.</summary>
-    private static int NearestObstacle(Boundary boundary, double easting, double northing)
-    {
-        int nearest = -1;
-        double nearestM = double.MaxValue;
-        for (int i = 0; i < boundary.InnerBoundaries.Count; i++)
-        {
-            var inner = boundary.InnerBoundaries[i];
-            if (inner.IsDriveThrough || !inner.IsValid) continue;
-            var pts = inner.Points;
-            for (int k = 0; k < pts.Count; k++)
-            {
-                var a = pts[k];
-                var b = pts[(k + 1) % pts.Count];
-                double d = GeometryMath.PointToSegmentDistance(easting, northing, a.Easting, a.Northing, b.Easting, b.Northing);
-                if (d < nearestM) { nearestM = d; nearest = i; }
-            }
-        }
-        return nearest;
     }
 
     /// <summary>The U-turn's working state, for tests that set a turn up (UTurnStep).</summary>
@@ -1469,8 +1454,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // goes round.
         // With the search planner making the turns and going round the obstacles (GoAroundPasses.ByThePlanner: the
         // planner can make the turn, automatic U-turns on) the look is the planner's answer
-        // (PlannerObstacleWithoutTurn): the stretch ahead ends at an obstacle within that reach and the
-        // planner has no turn there (it told the operator to take over) or nothing left to turn onto.
+        // (PlannerObstacleWithoutTurn): the planner has no turn there (it told the operator to take over) or nothing
+        // left to turn onto, and the pass ahead comes within the rig's reach of an obstacle within that reach.
         // This method's own look took the planner's turns for none and stopped its tests on Tapada da
         // Casa (7 Dec 2026); without it the tractor drove on into a soft obstacle the planner had
         // said no turn fitted before (Renato's choice, 13 Dec 2026). Otherwise (U-turns off, no planner made yet,

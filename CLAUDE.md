@@ -1707,9 +1707,9 @@ and the line joined in the headland that runs out of the field. They judge the o
 tests, `PlannedTurnTests`, G08 and Tapada da Casa), and the tractor came within 1 m of a soft obstacle with no way round
 with AutoSteer still on, and one engaged facing a hard fence was stopped only by the fence guard 3 m before it. With the planner and automatic U-turns on they now stop
 only where the planner says there is no turn (`GpsPipelineService.PlannerSaysNoTurn`: its end `NoTurn` or `FieldDone`, or the
-tractor past the end of its stretch or on no stretch): the obstacle ahead is the one the planner's stretch ends at, within the
-old guard's reach (`PlannerObstacleWithoutTurn`: `UTurnPlannerLink.Here`'s `EndAhead` `Obstacle` and `ToEnd`; before or past
-a stretch, the first obstacle not driven through on the pass ahead, 0.5 m at a time), and the line facing out of the field
+tractor past the end of its stretch or on no stretch): the obstacle ahead is the first one not driven through that the
+planner's pass ahead comes within the rig's reach of, within the old guard's reach (`PlannerObstacleWithoutTurn`, 0.5 m at a
+time; the planner's place on it, `UTurnPlannerLink.Here`), and the line facing out of the field
 stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
 planner says no turn, or after twice the way the planner's answer time takes at the speed (at least 1 m,
 `SearchOptions.DrivenInAnswerTime`) with no turn planned; a turn laid out (its path: a turn the planner finds is laid out on
@@ -1722,7 +1722,7 @@ round any obstacle on a pass itself (the stretch that ends at it is followed by 
 automatic U-turns on no open pass is bent round it (*Going around obstacles*, *With the search planner*, below). After
 Sourcery's review of fork #678 (13 Dec 2026): the obstacle ahead is looked for along the way the tractor goes as segments,
 not points (`ObstacleNearSegment`: an end inside, an edge crossed, or an edge within what the rig keeps from it: half the
-implement and its offset, or half the track if wider, from a hard one, `ObstacleDetour.KeepOutFor`; the wheels' half track
+implement and its offset, or half the track and 0.3 m if wider, from a hard one, `ObstacleDetour.KeepOutFor`; the wheels' half track
 and 0.3 m from a soft one; nothing allocated), so a strip narrower than a step and an obstacle beside the pass the wheels
 or the implement run into count; on no stretch it is looked for along the line steered (`SteeredLineNow`), else straight
 ahead. The wait for the planner's answer counts its time by the way driven over the speed (`PlannerAnswerWait`, at least
@@ -1740,12 +1740,16 @@ AutoSteer goes off (turned round on the pass, it no longer faces out). After its
 the way onto the pass is looked at too, as on a pass with no stretch (`ObstacleOnPassAhead`); and a new question, the
 planner made again after its inputs changed or the stretch ending at another place, is given its own answer time from where
 it is asked (`PlannerAnswerWait.Restart`), the waits since the first together never more than three answer times
-(`PlannerAnswerMostWaits`), so a planner made again and again is never waited for to the obstacle or the fence. Tests:
+(`PlannerAnswerMostWaits`), so a planner made again and again is never waited for to the obstacle or the fence. After
+its fifth review: on a stretch that ends at an obstacle the pass is walked ahead as before or past one, not the obstacle
+named at the stretch's end (the planner ends a stretch where the tractor comes within the U-turn distance of an obstacle,
+or the implement over it as over a hard one: a low obstacle the implement passes over, or one beside the pass the rig keeps
+clear of, took AutoSteer off with the wheels' way clear), also once the planner's answer was waited for. Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
 across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it, before or past a stretch too; a new question's own
-answer time, the waits together bounded).
+answer time, the waits together bounded; a low obstacle beside the pass the implement passes over).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

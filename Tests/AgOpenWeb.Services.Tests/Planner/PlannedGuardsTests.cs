@@ -282,6 +282,47 @@ public class PlannedGuardsTests
         });
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void A_low_obstacle_beside_the_pass_the_implement_passes_over_leaves_autosteer_on(bool passesOverLow)
+    {
+        // A ditch (a low obstacle) 1.5 m beside pass 0's line in the middle of the field, under the 6 m implement and clear of
+        // the wheels. The planner keeps the implement off every obstacle, so its stretch ends there and, engaged a few
+        // metres before it, it has no way round. The implement passes over the ditch (its tool profile says so): the
+        // wheels' way is clear and AutoSteer stays on past it; before, the stretch's end was taken for the obstacle met
+        // (Sourcery's fifth review of fork #678). An implement that does not pass over it is stopped before it.
+        double passE;
+        using (var probe = new PlannedTurnRig(Case(hardFence: true))) passE = PassEasting(probe);
+        const double ditchN = TreeN;
+        var ditch = new List<Vec2> { new(passE - 6, ditchN), new(passE - 1.5, ditchN), new(passE - 1.5, ditchN + 4), new(passE - 6, ditchN + 4) };
+        using var rig = new PlannedTurnRig(Case(hardFence: true, obstacle: ditch), configure: c => c.Tool.PassesOverLowObstacles = passesOverLow);
+        var fence = rig.Case.Field.Fence;
+        rig.Pipeline.SetBoundary(new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon { Points = fence.Select(p => new BoundaryPoint(p.Easting, p.Northing, 0)).ToList(), IsHard = true },
+            InnerBoundaries = new List<BoundaryPolygon>
+            {
+                new() { Points = ditch.Select(p => new BoundaryPoint(p.Easting, p.Northing, 0)).ToList(), AtObstacle = ObstacleAction.Turn, Level = ObstacleLevel.Low },
+            },
+        });
+        rig.PutAt(0, new Vec3(passE, ditchN - 6, 0));
+        var (why, _) = DriveToStop(rig, 200, () => rig.Position.Northing > ditchN + 6);
+        Assert.Multiple(() =>
+        {
+            Assert.That(rig.Notices.Select(n => n.Text), Has.Some.Contains("No turn fits"), "the planner has no way round");
+            if (passesOverLow)
+            {
+                Assert.That(why, Is.Null, "AutoSteer on past the ditch");
+                Assert.That(rig.Position.Northing, Is.GreaterThan(ditchN + 6), "driven on past it");
+            }
+            else
+            {
+                Assert.That(why, Is.EqualTo(ObstacleAhead));
+                Assert.That(rig.Position.Northing, Is.LessThan(ditchN), "stopped before the ditch");
+            }
+        });
+    }
+
     [Test]
     public void A_narrow_obstacle_across_the_pass_with_no_turn_takes_autosteer_off()
     {
