@@ -284,6 +284,63 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void Facing_the_fence_with_the_line_joined_again_at_every_fix_the_wait_still_ends()
+    {
+        // Sourcery's thirteenth review of fork #678: the line joined again on the same pass (a lateral move refused at
+        // the field's edge, the line's points replaced by an edit) started the wait for the planner afresh, and joined
+        // again at every fix it was never over: AutoSteer was left on to the fence guard. The watch running for that
+        // pass is kept with its wait. Here the line's points are replaced at every fix (the planner is made again each
+        // time, so each fix is a new question: its own answer time, the waits together held to three).
+        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 30);
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(0, new Vec3(PassEasting(rig), FenceN - 14, 0));
+        int fixes = 0;
+        string? why = null;
+        while (fixes < 300 && rig.AutoSteerOn)
+        {
+            var r = rig.Fix();
+            fixes++;
+            why = r.DisengageReason;
+            if (r.Guidance?.ActiveTrack is { } track) track.Points = new List<Vec3>(track.Points);
+        }
+        int fixesPerWait = (int)Math.Round(2 * SearchOptions.AnswerTime / 0.1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(GpsPipelineService.LineAheadLeavesFieldReason), "off for the line facing the fence");
+            Assert.That(fixes, Is.LessThanOrEqualTo(GpsPipelineService.PlannerAnswerMostWaits * fixesPerWait + 2),
+                "within the waits a planner made again is given");
+            Assert.That(rig.FenceDistance, Is.GreaterThan(5), "off before the fence");
+        });
+    }
+
+    [Test]
+    public void A_pass_in_the_headland_band_joined_again_at_every_fix_still_stops_before_the_fence()
+    {
+        // The same for the line along the headland (Sourcery's thirteenth review of fork #678): joined again at every fix,
+        // its watch started again, and once the fence was within FaceFieldReach the line joined again faced out of the
+        // field, whose wait started again too: AutoSteer was left on to the fence guard. The watches are kept; the line
+        // facing out of the field takes AutoSteer off within the waits a planner made again is given.
+        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 100000);
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(-16, new Vec3(PassEasting(rig) - 16 * 6, FenceN - 70, 0));
+        int fixes = 0;
+        string? why = null;
+        while (fixes < 600 && rig.AutoSteerOn)
+        {
+            var r = rig.Fix();
+            fixes++;
+            why = r.DisengageReason;
+            if (r.Guidance?.ActiveTrack is { } track) track.Points = new List<Vec3>(track.Points);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.AnyOf(GpsPipelineService.LineAheadLeavesFieldReason, GpsPipelineService.HeadlandPassEndReason),
+                "off for the line running out of the field, not by the fence guard");
+            Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 10), "room left to turn by hand before the north fence");
+        });
+    }
+
+    [Test]
     public void Facing_the_fence_while_the_planner_asks_u_turns_switched_off_take_autosteer_off_as_before_the_planner()
     {
         // The watch for the planner's answer ended with the planner gone, and nothing looked at the line facing the
@@ -622,6 +679,7 @@ public class PlannedGuardsTests
         wait.Start(new Vec2(0, 0));
         int fix = 0, good = 0;
         bool over = false;
+        double lastGoodN = 0;
         while (!over && fix < 1000)
         {
             ++fix;
@@ -629,11 +687,16 @@ public class PlannedGuardsTests
             else
             {
                 ++good;
-                over = wait.Step(new Vec2(0, fix * step), speed);
+                lastGoodN = fix * step;
+                over = wait.Step(new Vec2(0, lastGoodN), speed);
             }
         }
         Assert.That(over, Is.True, "the wait still ends with bad fixes among the good ones");
-        Assert.That(fix, Is.LessThan(3 * fixesPerWait), "over about when the good fixes give the wait");
+        // Sourcery's thirteenth review of fork #678: not before the good fixes alone give the wait, its way and its time
+        // (a bad fix taken as a place, (0, 0) for one, would add a way back and forth and end it early).
+        Assert.That(lastGoodN, Is.GreaterThanOrEqualTo(2 * SearchOptions.AnswerTime * speed - 1e-9),
+            "over only once the good fixes have driven the wait's way");
+        Assert.That(fix, Is.InRange(fixesPerWait, fixesPerWait + 1), "over when the good fixes give the wait, not before or long after");
 
         wait.Start(new Vec2(double.NaN, double.NaN));
         fix = 0;
@@ -756,6 +819,47 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void A_pass_bent_sharply_is_walked_round_its_bend_not_taken_to_end_there()
+    {
+        // Sourcery's thirteenth review of fork #678: a chord under half a step was taken for the end of the pass's line,
+        // and a pass bent sharply between two points of the walk was looked at straight on past the bend, so an obstacle
+        // on the pass after the bend was not met. Only a point that does not move, with the walk's furthest point there
+        // too, is the end now. The pass goes north to N 5.25, then turns back 170 degrees; an obstacle 8 m on after the
+        // bend, far from the way north. The walk's points at N 5.0 and 0.25 m past the bend are 4 cm apart.
+        var boundary = Squares(new[] { (8 * Math.Sin(170 * Math.PI / 180), 5.25 + 8 * Math.Cos(170 * Math.PI / 180)) });
+        var bent = Substitute.For<ITurnPlanner>();
+        bent.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>()).Returns(ci =>
+        {
+            double at = ci.ArgAt<double>(1);
+            if (at <= 5.25) return new Vec3(0, at, 0);
+            double past = Math.Min(at - 5.25, 20), back = 170 * Math.PI / 180;
+            return new Vec3(past * Math.Sin(back), 5.25 + past * Math.Cos(back), back);
+        });
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, bent, 0, 0, Along.WithTrack, 0, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "met on the pass after its bend");
+
+        // A point that comes back to where the one before was (a hairpin) and moves on: walked on, not the end.
+        var hairpin = Substitute.For<ITurnPlanner>();
+        hairpin.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>()).Returns(ci =>
+        {
+            double at = ci.ArgAt<double>(1);
+            if (at <= 5) return new Vec3(0, at, 0);
+            if (at <= 5.6) return new Vec3(0, 5, Math.PI / 2);
+            return new Vec3(at - 5.6, 5, Math.PI / 2);
+        });
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (6.0, 5.0) }), hairpin, 0, 0, Along.WithTrack, 0, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "met on the pass after the point that stayed");
+
+        // The line's end, where every point after it is the same: the rest looked at straight on along its heading.
+        var ends = Substitute.For<ITurnPlanner>();
+        ends.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>()).Returns(ci => new Vec3(0, Math.Min(ci.ArgAt<double>(1), 5), 0));
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (0.0, 12.0) }), ends, 0, 0, Along.WithTrack, 0, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "straight on past the line's end");
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (6.0, 5.0) }), ends, 0, 0, Along.WithTrack, 0, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(-1), "beside the line's end, clear of the way on");
+    }
+
+    [Test]
     public void In_the_gap_before_a_stretch_ending_at_an_obstacle_the_planners_answer_is_waited_for_from_there()
     {
         // Sourcery's sixth review of fork #678: the wait for the planner's answer started only on the stretch, so
@@ -869,6 +973,12 @@ public class PlannedGuardsTests
         // obstacle beside the line within it, not on it, is met; one further out is not.
         Assert.That(hardNone, Is.EqualTo(0.3).Within(1e-9), "every measure no number: the wheels' 0.3 m from a hard one");
         Assert.That(softNone, Is.EqualTo(0.3).Within(1e-9), "and from a soft one");
+        // Sourcery's thirteenth review of fork #678: a track width under 0 is none too; it made the hard keep-out less than
+        // the wheels' own room (a narrow implement: half of it, 0.2 m, against 0.3 m), and a hard obstacle beside the pass
+        // the wheels run into was not met.
+        var (hardNeg, softNeg) = GpsPipelineService.PlannerKeepOuts(0.4, 0, -2);
+        Assert.That(hardNeg, Is.EqualTo(0.3).Within(1e-9), "a track width under 0: the wheels' 0.3 m from a hard one");
+        Assert.That(softNeg, Is.EqualTo(0.3).Within(1e-9), "and from a soft one");
         var straight = new List<Vec3> { new(0, 0, 0), new(0, 50, 0) };
         Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.45, 5.0) }), straight, 0, 0, 0, 15, hardNone, softNone, false),
             Is.EqualTo(0), "0.25 m beside the line: within the keep-out");
@@ -913,19 +1023,23 @@ public class PlannedGuardsTests
     public void A_straight_pass_is_looked_at_in_one_run_and_the_first_obstacle_along_it_is_named()
     {
         // Sourcery's eighth review of fork #678: every 0.5 m piece of the walk ahead walked the whole outline of an
-        // obstacle near it, 200 times for a long obstacle beside a pass. A straight pass is one run now. A strip 100 m
-        // long, 2.5 m beside the pass (clear of the wheels), its sides of 400 points each.
+        // obstacle near it, 200 times for a long obstacle beside a pass. A straight pass is one run now. An obstacle in
+        // the shape of a U round the pass, its arms 2.5 m either side of it (clear of the wheels) and joined 5 m past the
+        // reach, its box taking in every piece, so its edges are walked wherever the box test lets them be (a strip on
+        // one side only was left out by its box: Sourcery's thirteenth review), each arm of 420 points a side.
         var planner = Substitute.For<ITurnPlanner>();
         planner.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>())
             .Returns(ci => new Vec3(0, ci.ArgAt<double>(1), 0));
-        var strip = Enumerable.Range(0, 400).Select(i => new BoundaryPoint(2.5, i * 0.25, 0))
-            .Concat(Enumerable.Range(0, 400).Select(i => new BoundaryPoint(3.0, 100 - i * 0.25, 0))).ToList();
+        var strip = Enumerable.Range(0, 420).Select(i => new BoundaryPoint(-2.5, i * 0.25, 0))
+            .Concat(Enumerable.Range(0, 420).Select(i => new BoundaryPoint(2.5, 105 - i * 0.25, 0)))
+            .Concat(Enumerable.Range(0, 424).Select(i => new BoundaryPoint(3.0, i * 0.25, 0)))
+            .Concat(Enumerable.Range(0, 424).Select(i => new BoundaryPoint(-3.0, 106 - i * 0.25, 0))).ToList();
         var before = WorkCounters.Take();
         int hit = GpsPipelineService.ObstacleOnPassAhead(Squares(Array.Empty<(double, double)>(), strip), planner, 0, 0,
             Along.WithTrack, 0, 0, 100, 3.95, 1.25, false);
         long edges = (WorkCounters.Take() - before).PolygonEdges;
         Assert.That(hit, Is.EqualTo(-1), "clear of the wheels");
-        Assert.That(edges, Is.LessThanOrEqualTo(2 * strip.Count), "the outline walked once, not for every piece");
+        Assert.That(edges, Is.LessThanOrEqualTo(3 * strip.Count), "the outline walked once (and its index built once), not for every piece");
 
         // Two obstacles on the pass, the second in the list nearer: the first met along the pass is the one named.
         Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (0.0, 12.0), (0.0, 5.0) }), planner, 0, 0,

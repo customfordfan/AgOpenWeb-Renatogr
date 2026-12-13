@@ -1776,7 +1776,13 @@ kept the time waited for the last). After its twelfth review: on a lap (a closed
 makes the turns) the obstacle ahead is looked for by this method's own guard, as laps always had (the planner's look walks
 open passes only: with no room either side of a lap and no turn before it, the tractor drove on into the obstacle with
 AutoSteer on); and a point of the planner's pass, or its heading where the look goes on past the line's end, that is no
-number takes AutoSteer off, the first obstacle that counts named (`IsFinitePoint`: every box test with it was false). Tests:
+number takes AutoSteer off, the first obstacle that counts named (`IsFinitePoint`: every box test with it was false). After
+its thirteenth review: a line joined again on the same pass of the same track (a lateral move refused at the field's edge,
+the line's points replaced by an edit) keeps the watch running for it and its wait (joined again at every fix, the wait
+started afresh each time and was never over); the end of the planner's pass is where its point no longer moves
+(`PlannerPointStillM`), and only if the furthest point of the walk is there too: a step that came out short at a sharp
+bend or a hairpin was taken for the end, and the bend was looked past straight on; and a track width under 0 is none in the
+keep-outs (a profile file is not held to the screen's 0.2 to 20 m). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1786,7 +1792,9 @@ dropped again and again, a tractor creeping, a speed read wrong, the walk held t
 the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
 one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number; backing up with an
 obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
-apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over),
+apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over;
+facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
+track width under 0),
 `ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 

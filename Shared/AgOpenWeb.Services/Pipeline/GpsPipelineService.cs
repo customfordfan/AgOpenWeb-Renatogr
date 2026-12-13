@@ -993,14 +993,22 @@ public sealed class GpsPipelineService : IGpsPipelineService
         {
             var to = planner.PointOn(pass, s + dir * step * k, way);
             if (!IsFinitePoint(to)) return FirstObstacleThatCounts(boundary);
-            if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) < step * 0.5)
+            if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) <= PlannerPointStillM)
             {
-                // The pass's line ends at the point before: the run so far, then straight on along its last heading.
+                // The point did not move. Where the pass's line ends it stays at its end, as far as the walk goes: the
+                // run so far, then straight on along its last heading, one step more than walked, as the end lies within
+                // the last step. Anywhere else (a hairpin whose chord is next to nothing) the walk goes on. A chord under
+                // half a step was taken for the end, and a pass bent sharply was looked at straight on past the bend
+                // (Sourcery's thirteenth review of fork #678); a sharp bend's short pieces are walked as any others.
+                var furthest = planner.PointOn(pass, s + dir * reach, way);
+                if (!IsFinitePoint(furthest)) return FirstObstacleThatCounts(boundary);
+                if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(furthest.Easting, furthest.Northing)) > PlannerPointStillM)
+                    continue;
                 int hitRun = RunAhead(boundary, planner, pass, s, way, step, runK, k - 1, run, from,
                     hardKeepOut, softKeepOut, runHard, runSoft, passesOverLow);
                 if (hitRun >= 0) return hitRun;
                 if (!double.IsFinite(from.Heading)) return FirstObstacleThatCounts(boundary);
-                double left = reach - step * (k - 1);
+                double left = Math.Max(0, reach - step * (k - 2));
                 return ObstacleNearSegment(boundary, from.Easting, from.Northing,
                     from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
                     hardKeepOut, softKeepOut, passesOverLow);
@@ -1085,6 +1093,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
     internal const double PlannerObstacleMostReachM = 100.0;
 
     /// <summary>
+    /// How little a point of the planner's pass may move from one step of <see cref="ObstacleOnPassAhead"/>'s walk to
+    /// the next and still be standing, metres: past the end of an open pass's line the planner gives its end again,
+    /// to the last digit, so only a point that does not move at all is at the end (with the walk's furthest point there
+    /// too, as a hairpin can bring a point back next to where it was).
+    /// </summary>
+    private const double PlannerPointStillM = 1e-6;
+
+    /// <summary>
     /// How far <see cref="PlannerObstacleWithoutTurn"/> keeps the rig from an obstacle beside the pass, metres: from one
     /// hard for the implement half the implement and its offset, or half the track and 0.3 m if wider (the bend's
     /// keep-out with no margin); from one it may go over the wheels', half the track and 0.3 m. A measure that is no
@@ -1093,9 +1109,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// </summary>
     internal static (double Hard, double Soft) PlannerKeepOuts(double toolWidth, double toolOffset, double trackWidth)
     {
-        double track = FiniteOrZero(trackWidth);
-        return (AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(FiniteOrZero(toolWidth), FiniteOrZero(toolOffset), track, 0),
-            Math.Max(0, track) / 2 + PlannerObstacleWheelRoom);
+        // A width under 0 is none too: a track width under 0 made the hard keep-out less than the wheels' own room, and a
+        // hard obstacle beside the pass the wheels run into was not met (Sourcery's thirteenth review of fork #678).
+        double track = Math.Max(0, FiniteOrZero(trackWidth));
+        return (AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(Math.Max(0, FiniteOrZero(toolWidth)), FiniteOrZero(toolOffset), track, 0),
+            track / 2 + PlannerObstacleWheelRoom);
     }
 
     /// <summary>A measure from the settings, or none (0) when it is no number.</summary>
@@ -2010,6 +2028,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
             && InHeadland(boundary, headlandLine!, driftedEasting, driftedNorthing))
         {
             var steeredNow = _guidance.SteeredLineNow(track, config);
+            // A watch already running for this pass of this track is kept, with its wait: the line joined again on the
+            // same pass (a lateral move refused at the field's edge, the line's points replaced by an edit) started the
+            // wait afresh, and joined again at every fix it was never over (Sourcery's thirteenth review of fork #678).
+            bool keepFaceOut = _plannerFaceOutWatch && ReferenceEquals(track, _plannerFaceOutTrack) && passNumber == _plannerFaceOutPass;
+            bool keepHeadland = _headlandPassWatch && ReferenceEquals(track, _headlandPassWatchTrack) && passNumber == _headlandPassWatchPass;
             _headlandPassWatch = false;
             _plannerFaceOutWatch = false;
             if (_youTurnStateMachine.LineAheadLeavesField(in tickCtx, _guidance.Working, steeredNow,
@@ -2024,6 +2047,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     _lineEntryNotice = null; // "joining it at the nearest point" is not what happens
                     _audioService.Play(SoundEffect.UTurnTooClose);
                 }
+                else if (keepFaceOut) _plannerFaceOutWatch = true;
                 else
                 {
                     _plannerFaceOutWatch = true;
@@ -2034,7 +2058,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 }
             }
             else if (_youTurnStateMachine.LineAheadLeavesField(in tickCtx, _guidance.Working, steeredNow))
-                WatchHeadlandPass(track, passNumber);
+            {
+                if (keepHeadland) _headlandPassWatch = true;
+                else WatchHeadlandPass(track, passNumber);
+            }
         }
         else if (joinedNewLine)
         {
