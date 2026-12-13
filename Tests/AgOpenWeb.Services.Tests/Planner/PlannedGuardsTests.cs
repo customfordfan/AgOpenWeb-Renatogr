@@ -587,9 +587,10 @@ public class PlannedGuardsTests
         // fourth alone (0.1 s a half metre) the wait went on to 5 m.
         Assert.That(DriveUntilOver(i => i % 4 == 0 ? 5.0 : 0.25), Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(1e-9),
             "slow, then fast at the end of each half metre: over after the least way");
-        // Three at 5 m/s and the fourth at 2 m/s: 0.1375 s each half metre, twice the answer time after 8 of them (4 m);
-        // timed by the fourth alone (0.25 s) it was over at 2 m, with half the planner's answer time gone.
-        Assert.That(DriveUntilOver(i => i % 4 == 0 ? 2.0 : 5.0), Is.EqualTo(4.0).Within(1e-9),
+        // Three at 5 m/s and the fourth at 2 m/s: 0.1375 s each half metre, twice the answer time 1.0125 s in, with the
+        // way not yet counted looked at too (3.75 m: Sourcery's eighteenth review); timed by the fourth alone (0.25 s)
+        // it was over at 2 m, with half the planner's answer time gone.
+        Assert.That(DriveUntilOver(i => i % 4 == 0 ? 2.0 : 5.0), Is.EqualTo(3.75).Within(1e-9),
             "fast, then slower at the end of each half metre: over after twice the answer time");
 
         static double DriveUntilOver(Func<int, double> speedAt)
@@ -598,6 +599,32 @@ public class PlannedGuardsTests
             wait.Start(new Vec2(0, 0));
             for (int i = 1; i <= 400; i++)
                 if (wait.Step(new Vec2(0, i * 0.125), speedAt(i))) return i * 0.125;
+            return double.NaN;
+        }
+    }
+
+    [Test]
+    public void A_question_asked_or_a_turn_laid_out_part_way_through_a_half_metre_gets_its_whole_answer_time()
+    {
+        // Sourcery's eighteenth review of fork #678: the way is counted half a metre at a time, and a question asked
+        // anew (Restart) or a turn laid out (Hold) part way through one kept the part driven before it in its own wait:
+        // the new question was waited for up to half a metre less than its answer time. Fixes 0.125 m apart at 1 m/s,
+        // so the least way (1 m) and twice the answer time (1 s) come together: over 1 m after the question.
+        var wait = new GpsPipelineService.PlannerAnswerWait();
+        wait.Start(new Vec2(0, 0));
+        Assert.That(wait.Step(new Vec2(0, 0.125), 1.0), Is.False);
+        Assert.That(wait.Restart(new Vec2(0, 0.25), 1.0), Is.False, "asked anew a quarter of a metre in");
+        Assert.That(OverAfter(ref wait, 3), Is.EqualTo(1.25).Within(1e-9), "asked anew: its whole answer time from there (it was 1 m)");
+
+        wait.Start(new Vec2(0, 0));
+        Assert.That(wait.Step(new Vec2(0, 0.125), 1.0), Is.False);
+        wait.Hold(new Vec2(0, 0.25));
+        Assert.That(OverAfter(ref wait, 3), Is.EqualTo(1.25).Within(1e-9), "a turn laid out and dropped: its whole answer time from there (it was 1.125 m)");
+
+        static double OverAfter(ref GpsPipelineService.PlannerAnswerWait wait, int fromFix)
+        {
+            for (int i = fromFix; i <= 100; i++)
+                if (wait.Step(new Vec2(0, i * 0.125), 1.0)) return i * 0.125;
             return double.NaN;
         }
     }
@@ -1112,6 +1139,23 @@ public class PlannedGuardsTests
             Is.EqualTo(0), "the line's end repeated, the tractor at it: 8 m on past it, within the reach");
         Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 30.0) }), repeatedEnd, 0, 10, 0, 15, 3.95, 1.25, false),
             Is.EqualTo(-1), "20 m on past it, beyond the reach: clear");
+    }
+
+    [Test]
+    public void Where_the_line_crosses_itself_the_branch_the_tractor_follows_is_walked()
+    {
+        // Sourcery's eighteenth review of fork #678: a line steered that crosses itself (a curve driven in a loop) has
+        // two pieces at the crossing, and the nearest one, on the other branch, was walked. Here the tractor heads south
+        // on the branch along E = 0, 0.2 m off it, 0.1 m off the branch along N = 0 it crosses: the obstacle on its own
+        // branch 8 m ahead is named, not the one 8 m along the other branch.
+        var loop = new List<Vec3> { new(-50, 0, 0), new(50, 0, 0), new(50, 30, 0), new(0, 30, 0), new(0, -50, 0) };
+        var boundary = Squares(new[] { (0.0, -8.0), (8.0, 0.0) });
+        Assert.That(GpsPipelineService.ObstacleAlongLine(boundary, loop, 0.2, 0.1, Math.PI, 15, 3.95, 1.25, false), Is.EqualTo(0),
+            "heading south at the crossing: the south branch");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(boundary, loop, 0.1, 0.2, Math.PI / 2, 15, 3.95, 1.25, false), Is.EqualTo(1),
+            "heading east at the crossing: the east branch");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (8.0, 0.0) }), loop, 0.2, 0.1, Math.PI, 15, 3.95, 1.25, false),
+            Is.EqualTo(-1), "heading south with an obstacle only on the other branch: clear");
     }
 
     [Test]

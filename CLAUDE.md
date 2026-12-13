@@ -1803,7 +1803,13 @@ speed (`PlannerAnswerWait`: what the fix gains on the furthest the tractor has b
 the half metre is counted; timed at the speed of the fix that completed it, a tractor slowing down or speeding up within it
 was waited for too long or not long enough); and a line steered whose points are all at one place names the first obstacle
 that counts, the way at a point of the line being to its next point at another place (`WayAlong`: a point repeated at the
-line's end gave no way, and nothing was looked at past it). Tests:
+line's end gave no way, and nothing was looked at past it). After its eighteenth review: a question asked anew or a turn
+laid out part way through a half metre keeps the part of it driven before out of its own wait (it counts towards the
+waits together only), and the way not yet counted is looked at too, so a wait is over where it is (`PlannerAnswerWait`:
+the new question was waited for up to half a metre less than its answer time); and where the line steered crosses itself
+near the tractor, the branch walked is a piece clearly more along the tractor's heading, hardly further than the nearest
+(`ObstacleAlongLine`: the nearest piece, on the other branch, was walked, and an obstacle on the tractor's way missed).
+Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1818,7 +1824,8 @@ facing the fence and in the headland band with the line joined again at every fi
 track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch;
 a point that is no number behind the tractor or past the reach, a receiver's noise with a speed read over 0.1 m/s, a turn
 laid out at every other fix; a pass that ends on a point of the walk or between two, looked at no further than the reach;
-speeds that change within each half metre, a line with its points at one place or its end repeated),
+speeds that change within each half metre, a line with its points at one place or its end repeated; a question asked or
+a turn laid out part way through a half metre, a line that crosses itself at the tractor),
 `PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
 `ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.

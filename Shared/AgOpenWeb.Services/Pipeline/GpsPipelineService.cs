@@ -309,6 +309,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// has been from the last place counted, so a receiver's noise standing still adds next to nothing), the time kept
     /// until the half metre is counted. The whole half metre was timed at the speed of the fix that completed it, and a
     /// tractor that slowed down or sped up within it was waited for too long or not long enough.
+    /// After its eighteenth: a question asked anew (<see cref="Restart"/>) or a turn laid out (<see cref="Hold"/>) part way
+    /// through a half metre keeps the way and time of that half metre driven before it out of its own wait (they count
+    /// towards <see cref="PlannerAnswerMostWaits"/> only), and the way not yet counted is in the look at whether a wait
+    /// is over, so a wait is over where it is, never at the next half metre. The new question was given the part
+    /// driven before it was asked, up to half a metre less than its answer time.
     /// </summary>
     internal struct PlannerAnswerWait
     {
@@ -316,6 +321,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
         private Vec2 _prev; // the last fix's place
         private double _reachM;       // the furthest the tractor has been from the last place counted since it was counted
         private double _reachSeconds; // the time that took: each fix's gain on it over that fix's own speed
+        private double _questionFromM;       // of that reach, what was driven before this question (Restart, Hold)
+        private double _questionFromSeconds; // and its time: both left out of this question's own wait
         private double _drivenM;
         private double _seconds;
         private double _totalDrivenM;
@@ -328,6 +335,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
             _prev = at;
             _reachM = 0;
             _reachSeconds = 0;
+            _questionFromM = 0;
+            _questionFromSeconds = 0;
             _drivenM = 0;
             _seconds = 0;
             _totalDrivenM = 0;
@@ -340,8 +349,13 @@ public sealed class GpsPipelineService : IGpsPipelineService
             var (m, sec) = Advance(at, speedMps);
             _drivenM += m;
             _seconds += sec;
-            return Over(_drivenM, _seconds, 1) || Over(_totalDrivenM, _totalSeconds, PlannerAnswerMostWaits);
+            // The way not yet counted is looked at too (the furthest from the last place counted, so a receiver's noise
+            // standing still adds no more than its own size): the wait is over where it is, not at the next half metre.
+            return Over(_drivenM + Math.Max(0, _reachM - _questionFromM), _seconds + Math.Max(0, _reachSeconds - _questionFromSeconds), 1)
+                || TotalOver();
         }
+
+        private bool TotalOver() => Over(_totalDrivenM + _reachM, _totalSeconds + _reachSeconds, PlannerAnswerMostWaits);
 
         /// <summary>
         /// A turn laid out at this fix: the wait held at its start, the way since the last fix not counted (the planner
@@ -362,6 +376,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 _reachSeconds = 0;
             }
             if (IsFinite(at)) _prev = at;
+            // The wait held at its start: the part of the half metre driven before it is not its own (it counts towards
+            // PlannerAnswerMostWaits only), so a turn laid out and dropped gives the next wait its whole answer time
+            // (Sourcery's eighteenth review of fork #678).
+            _questionFromM = _reachM;
+            _questionFromSeconds = _reachSeconds;
             _drivenM = 0;
             _seconds = 0;
         }
@@ -375,9 +394,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
         public bool Restart(Vec2 at, double speedMps)
         {
             Advance(at, speedMps);
+            // The part of the half metre driven before the question is not its own: given to it, a question asked part
+            // way through one was waited for up to half a metre less than its answer time (Sourcery's eighteenth review
+            // of fork #678).
+            _questionFromM = _reachM;
+            _questionFromSeconds = _reachSeconds;
             _drivenM = 0;
             _seconds = 0;
-            return Over(_totalDrivenM, _totalSeconds, PlannerAnswerMostWaits);
+            return TotalOver();
         }
 
         private (double M, double Seconds) Advance(Vec2 at, double speedMps)
@@ -392,6 +416,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 _last = at;
                 _reachM = 0;
                 _reachSeconds = 0;
+                _questionFromM = 0;
+                _questionFromSeconds = 0;
                 return (0, 0);
             }
             double step = GeometryMath.Distance(_last, at);
@@ -411,11 +437,15 @@ public sealed class GpsPipelineService : IGpsPipelineService
             if (!(step >= PlannerCreepCountM)) return (0, 0);
             _last = at;
             double sec = _reachSeconds;
-            _reachM = 0;
-            _reachSeconds = 0;
             _totalDrivenM += step;
             _totalSeconds += sec;
-            return (step, sec);
+            // This question's own share: what was driven before it was asked (Restart, Hold) left out.
+            double ownM = Math.Max(0, step - _questionFromM), ownSeconds = Math.Max(0, sec - _questionFromSeconds);
+            _reachM = 0;
+            _reachSeconds = 0;
+            _questionFromM = 0;
+            _questionFromSeconds = 0;
+            return (ownM, ownSeconds);
         }
 
         private static bool Over(double drivenM, double seconds, int waits) =>
@@ -1195,7 +1225,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// with no piece, names the first obstacle that counts, never a clear way (looked at only ahead within the reach,
     /// a gap behind the tractor let the nearest piece be one past it). After its seventeenth: so does a line whose
     /// points are all at one place, and the way at a point of the line is to its next point at another place (a point
-    /// repeated beside it gave no way, and nothing was looked at past the line's end).
+    /// repeated beside it gave no way, and nothing was looked at past the line's end). After its eighteenth: where the
+    /// line crosses itself near the tractor, the branch it follows is the piece clearly more along its heading, hardly
+    /// further than the nearest (the nearest piece, on the other branch, was walked, and an obstacle on the way the
+    /// tractor goes was missed).
     /// </summary>
     internal static int ObstacleAlongLine(Boundary boundary, List<Vec3> line, double easting, double northing,
         double headingRad, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
@@ -1224,6 +1257,26 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (nearest < 0 || !anyPiece) return FirstObstacleThatCounts(boundary);
         reach = HeldReach(reach);
         double hE = Math.Sin(headingRad), hN = Math.Cos(headingRad);
+        // A line that crosses itself near the tractor (a curve driven in a loop): at the crossing the nearest piece can
+        // be on the other branch, and the walk went along it. Of the pieces hardly further than the nearest
+        // (PlannerBranchTolM), one clearly more along the tractor's heading (PlannerBranchAlignGain) is the branch it
+        // follows (Sourcery's eighteenth review of fork #678). Two branches as much along it (a hairpin) keep the nearest.
+        double branchWithin = Math.Sqrt(nearestD) + PlannerBranchTolM;
+        double alignToBeat = PieceAlong(line, nearest, hE, hN) + PlannerBranchAlignGain;
+        int branch = -1;
+        double branchD = double.MaxValue, branchE = 0, branchN = 0, branchT = 0;
+        for (int i = 0; i + 1 < line.Count; i++)
+        {
+            if (i == nearest || PieceAlong(line, i, hE, hN) <= alignToBeat) continue;
+            double ax = line[i].Easting, ay = line[i].Northing, dx = line[i + 1].Easting - ax, dy = line[i + 1].Northing - ay;
+            double len2 = dx * dx + dy * dy;
+            double t = Math.Clamp(((easting - ax) * dx + (northing - ay) * dy) / len2, 0, 1);
+            double pe = ax + t * dx, pn = ay + t * dy;
+            double d = (easting - pe) * (easting - pe) + (northing - pn) * (northing - pn);
+            if (Math.Sqrt(d) > branchWithin || d >= branchD) continue;
+            branch = i; branchD = d; branchE = pe; branchN = pn; branchT = t;
+        }
+        if (branch >= 0) { nearest = branch; nearestD = branchD; nearestE = branchE; nearestN = branchN; nearestT = branchT; }
         int step, next;
         double dirE, dirN;
         int vertex = nearestT >= 1 ? nearest + 1 : nearestT <= 0 ? nearest : -1;
@@ -1341,6 +1394,22 @@ public sealed class GpsPipelineService : IGpsPipelineService
     }
 
     private static (double E, double N) Opposite((double E, double N) u) => (-u.E, -u.N);
+
+    /// <summary>How much a piece of the line lies along the heading (<paramref name="hE"/>, <paramref name="hN"/>), either
+    /// way: 1 along it, 0 square to it or with no length (fork only).</summary>
+    private static double PieceAlong(List<Vec3> line, int i, double hE, double hN)
+    {
+        var (uE, uN) = UnitFrom(line[i], line[i + 1]);
+        return Math.Abs(uE * hE + uN * hN);
+    }
+
+    /// <summary>How much further than the nearest piece of the line another piece may be and still be the branch the
+    /// tractor follows, when it lies clearly more along its heading (<see cref="ObstacleAlongLine"/>; fork only).</summary>
+    private const double PlannerBranchTolM = 0.5;
+
+    /// <summary>How much more along the tractor's heading such a piece must lie (a cosine: about 37 degrees from along
+    /// it), so a bend of one branch never takes another piece of it for another branch (fork only).</summary>
+    private const double PlannerBranchAlignGain = 0.2;
 
     /// <summary>How far off the line steered the tractor's way onto it is looked at by <see cref="ObstacleAlongLine"/>,
     /// metres: nearer, the way onto it is the line.</summary>
