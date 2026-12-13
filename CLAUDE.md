@@ -1787,7 +1787,14 @@ point that is a number, or one that is not ahead within the reach, and an obstac
 take AutoSteer off rather than pass as clear (`BoundaryPolygon.IsFinite`: such an outline overlaps every box, the guard
 counts it as met, and no grid or inside index is built for it, as an infinite corner made the grid's loop run without
 end; the app's own inputs never give one); and on a pass with no stretch no turn is laid out (the planner asks an end only
-for a stretch, and refuses a manual turn there, the rig not fitting), so the line steered is still looked at. Tests:
+for a stretch, and refuses a manual turn there, the rig not fitting), so the line steered is still looked at. After its
+fifteenth review: a point of the line steered that is no number anywhere on it takes AutoSteer off (looked at only ahead
+within the reach, a gap behind the tractor let the nearest piece be one past it); the wait counts the way only once the
+tractor is half a metre from the last place counted, whatever the speed reads (over 0.1 m/s every step was counted, and a
+receiver's noise standing still with a speed read a little over it ended the wait), a turn laid out keeping what was
+driven since that place; and the planner makes the turns only once its place for the fix is found (`UTurnStep`: the
+planner, made on its worker between the place and the check, had no place to look from, and neither guard looked that
+fix). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1799,7 +1806,9 @@ one run; a stretch with no end, the nearer of two obstacles on one piece, a plac
 obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
 apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over;
 facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
-track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch),
+track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch;
+a point that is no number behind the tractor or past the reach, a receiver's noise with a speed read over 0.1 m/s, a turn
+laid out at every other fix),
 `PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
 `ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.

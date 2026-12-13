@@ -171,7 +171,8 @@ public class BoundaryPolygon
     /// <summary>
     /// Whether every corner of the outline is a number (fork only): one that is not (NaN, infinity) can't be judged
     /// against a place, so the planner's obstacle guard (<c>GpsPipelineService.ObstacleNearSegment</c>) counts such an
-    /// outline as met rather than as clear. Read from the polygon's index, so it costs nothing.
+    /// outline as met rather than as clear. Read from the polygon's index: nothing more once it is built, and the first
+    /// read after <see cref="Points"/> is replaced or changes length builds it, as any read of the index does.
     /// </summary>
     public bool IsFinite => Current().Finite;
 
@@ -396,7 +397,8 @@ public class BoundaryPolygon
 
     /// <summary>
     /// Whether the polygon's bounding box overlaps the box given. Read from the polygon's index (as
-    /// <see cref="IsPointInside"/>), so it costs nothing: a look for a piece near the outline leaves out an outline whose
+    /// <see cref="IsPointInside"/>): nothing more once it is built (the first read after <see cref="Points"/> is replaced
+    /// or changes length builds it), so a look for a piece near the outline leaves out an outline whose
     /// box is nowhere near before walking its edges (fork only: the planner's obstacle guard,
     /// <c>GpsPipelineService.ObstacleNearSegment</c>, walked every edge of every obstacle for each piece of its reach).
     /// </summary>

@@ -551,6 +551,16 @@ public class PlannedGuardsTests
         wait.Start(new Vec2(0, 0));
         for (int i = 0; i < 1000; i++)
             Assert.That(wait.Step(new Vec2(i % 2 == 0 ? 0.02 : -0.02, 0), 0.05), Is.False, $"over while standing, fix {i}");
+        // Sourcery's fifteenth review of fork #678: with the speed read a little over HardFenceGuard.MovingSpeed while
+        // the tractor stands (a noisy speed), every step of the receiver's noise was counted, and the wait ended with
+        // the tractor standing. Its noise is counted only once it is half a metre from the last place counted.
+        foreach (double noisySpeed in new[] { 0.15, 0.3, 1.0 })
+        {
+            wait.Start(new Vec2(0, 0));
+            for (int i = 0; i < 1000; i++)
+                Assert.That(wait.Step(new Vec2(i % 2 == 0 ? 0.05 : -0.05, i % 3 == 0 ? 0.04 : -0.04), noisySpeed), Is.False,
+                    $"over while standing with the speed read as {noisySpeed} m/s, fix {i}");
+        }
 
         double speed = 9 / 3.6, step = speed * 0.1, over = double.NaN;
         wait.Start(new Vec2(0, 0));
@@ -562,7 +572,9 @@ public class PlannedGuardsTests
         wait.Start(new Vec2(0, 0));
         for (int i = 1; i <= 1000 && double.IsNaN(over); i++)
             if (wait.Step(new Vec2(0, i * 0.015), 0.15)) over = i * 0.015;
-        Assert.That(over, Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(0.02), "the least way at a crawl");
+        // Counted half a metre at a time (PlannerCreepCountM: here 0.51 m, 34 steps of 0.015 m), whatever the speed reads.
+        Assert.That(over, Is.InRange(GpsPipelineService.PlannerAnswerMinWaitM - 1e-9, GpsPipelineService.PlannerAnswerMinWaitM + 0.03),
+            "the least way at a crawl");
     }
 
     [Test]
@@ -625,6 +637,23 @@ public class PlannedGuardsTests
         }
         Assert.That(asked, Is.EqualTo(GpsPipelineService.PlannerAnswerMostWaits * fixesPerWait).Within(1),
             "turns laid out and dropped: over after the most waits asked together");
+
+        // Sourcery's fifteenth review of fork #678: the way is counted half a metre at a time, so a turn laid out at
+        // every other fix (a quarter of a metre at 9 km/h) must keep what was driven since the last place counted, or
+        // the wait never ends. Only the fixes asked at count: over after twice the fixes of the most waits.
+        wait.Start(new Vec2(0, 0));
+        fix = 0;
+        asked = 0;
+        over = false;
+        while (!over && fix < 1000)
+        {
+            ++fix;
+            if (fix % 2 == 0) wait.Hold(new Vec2(0, fix * step));
+            else { asked++; over = wait.Step(new Vec2(0, fix * step), speed); }
+        }
+        Assert.That(over, Is.True, "a turn laid out at every other fix: the wait still ends");
+        Assert.That(asked, Is.EqualTo(GpsPipelineService.PlannerAnswerMostWaits * fixesPerWait).Within(2),
+            "over after the most waits asked together");
     }
 
     [Test]
@@ -657,8 +686,8 @@ public class PlannedGuardsTests
             wait.Start(new Vec2(0, 0));
             for (int i = 1; i <= 400 && double.IsNaN(over); i++)
                 if (wait.Step(new Vec2(0, i * 0.25), wrong)) over = i * 0.25;
-            Assert.That(over, Is.InRange(expected - 1e-9, expected + 0.25 + 1e-9),
-                $"a speed read as {wrong}: the wait ends after {expected} m, not before");
+            Assert.That(over, Is.InRange(expected - 1e-9, expected + GpsPipelineService.PlannerCreepCountM + 1e-9),
+                $"a speed read as {wrong}: the wait ends after {expected} m, not before (counted half a metre at a time)");
         }
 
         wait.Start(new Vec2(0, 0));
@@ -677,13 +706,15 @@ public class PlannedGuardsTests
         var bad = new[] { new Vec2(double.NaN, 0), new Vec2(0, double.PositiveInfinity), new Vec2(double.NaN, double.NaN) };
         var wait = new GpsPipelineService.PlannerAnswerWait();
         wait.Start(new Vec2(0, 0));
-        int fix = 0, good = 0;
+        int fix = 0, good = 0, badSeen = 0;
         bool over = false;
         double lastGoodN = 0;
         while (!over && fix < 1000)
         {
             ++fix;
-            if (fix % 3 == 0) over = wait.Step(bad[fix % bad.Length], speed);
+            // Each kind of bad position in turn, by a count of its own (Sourcery's fifteenth review of fork #678: by the
+            // fix's number, every third fix, only the first was ever given).
+            if (fix % 3 == 0) over = wait.Step(bad[badSeen++ % bad.Length], speed);
             else
             {
                 ++good;
@@ -1171,8 +1202,15 @@ public class PlannedGuardsTests
             0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "a point that is no number 5 m ahead");
         Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -20, 0), new(0, 5, 0), new(0, inf, 0) },
             0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "a point at infinity ahead");
+        // Its fifteenth review: a point that is no number anywhere on the line, past the reach or behind the tractor too.
+        // Looked at only ahead within the reach, a gap behind the tractor let the nearest piece be one past it, and what
+        // the gap hid was taken as clear.
         Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -20, 0), new(0, 40, 0), new(nan, nan, 0) },
-            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(-1), "past the reach: not looked at, the line clear");
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "a point that is no number past the reach");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -40, 0), new(nan, nan, 0), new(0, -2, 0), new(0, 40, 0) },
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "a point that is no number behind the tractor, the nearest piece past it");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -40, 0), new(0, -2, 0), new(0, 40, 0) },
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(-1), "the same line with every point a number: clear");
 
         var line = new List<Vec3> { new(0, -20, 0), new(0, 40, 0) };
         foreach (double bad in new[] { nan, inf })

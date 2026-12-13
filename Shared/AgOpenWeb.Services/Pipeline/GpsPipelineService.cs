@@ -275,10 +275,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
     internal const double PlannerAnswerFastestMps = 15.0;
 
     /// <summary>
-    /// With the tractor under <see cref="HardFenceGuard.MovingSpeed"/>, how far from the last place counted it must
-    /// be before <see cref="PlannerAnswerWait"/> counts the way, metres: a receiver's noise standing still never gets
-    /// that far, a tractor creeping does (Sourcery's sixth review of fork #678: every step under that speed was
-    /// left out, and a tractor creeping towards the obstacle was never waited for to the end).
+    /// How far from the last place counted the tractor must be before <see cref="PlannerAnswerWait"/> counts the way,
+    /// metres, whatever the speed reads: a receiver's noise standing still never gets that far, a tractor creeping does
+    /// (Sourcery's sixth review of fork #678: every step under <see cref="HardFenceGuard.MovingSpeed"/> was left out,
+    /// and a tractor creeping towards the obstacle was never waited for to the end). Over that speed every step was
+    /// counted until its fifteenth review: a receiver's noise standing still, with a speed that read a little over it,
+    /// added up to the wait's way and time, and AutoSteer went off with the tractor standing.
     /// </summary>
     internal const double PlannerCreepCountM = 0.5;
 
@@ -297,15 +299,17 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <see cref="PlannerAnswerMostWaits"/> answer times: a planner made again and again is never waited for to the
     /// obstacle or the fence. A turn laid out holds the wait at its start (<see cref="Hold"/>) and keeps what was
     /// waited for before it: started afresh each time a turn was laid out, a planner that kept laying out turns and
-    /// dropping them was never waited for to the end (Sourcery's sixth review of fork #678). Under
-    /// <see cref="HardFenceGuard.MovingSpeed"/> the way is counted once it is <see cref="PlannerCreepCountM"/> from the
-    /// last place counted, and a speed that is no number counts as standing: its way counted so, timed at the slowest
+    /// dropping them was never waited for to the end (Sourcery's sixth review of fork #678); the way driven since the
+    /// last place counted is kept across it, only the way of the fix it is laid out at left out. The way is counted once
+    /// the tractor is <see cref="PlannerCreepCountM"/> from the last place counted, whatever the speed reads (over
+    /// <see cref="HardFenceGuard.MovingSpeed"/> each step was until its fifteenth review), and a speed that is no number counts as standing: its way counted so, timed at the slowest
     /// speed, the wait ends after its least way rather than never (ending sooner only takes AutoSteer off sooner).
     /// After its seventh review: a position that is no number counts nothing and leaves the last place as it was.
     /// </summary>
     internal struct PlannerAnswerWait
     {
-        private Vec2 _last;
+        private Vec2 _last; // the last place the way was counted from
+        private Vec2 _prev; // the last fix's place
         private double _drivenM;
         private double _seconds;
         private double _totalDrivenM;
@@ -315,6 +319,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         public void Start(Vec2 at)
         {
             _last = at;
+            _prev = at;
             _drivenM = 0;
             _seconds = 0;
             _totalDrivenM = 0;
@@ -336,10 +341,20 @@ public sealed class GpsPipelineService : IGpsPipelineService
         /// </summary>
         public void Hold(Vec2 at)
         {
-            _last = at;
+            // The way since the last fix taken out (the place counted from moved with it), what was driven since the
+            // last place counted kept: the way is counted half a metre at a time (PlannerCreepCountM), and set to this
+            // place at every turn laid out, a planner that laid out a turn every few fixes was never waited for
+            // (Sourcery's fifteenth review of fork #678).
+            if (IsFinite(at) && IsFinite(_prev) && IsFinite(_last))
+                _last = new Vec2(_last.Easting + (at.Easting - _prev.Easting), _last.Northing + (at.Northing - _prev.Northing));
+            else if (IsFinite(at))
+                _last = at;
+            if (IsFinite(at)) _prev = at;
             _drivenM = 0;
             _seconds = 0;
         }
+
+        private static bool IsFinite(Vec2 v) => double.IsFinite(v.Easting) && double.IsFinite(v.Northing);
 
         /// <summary>
         /// A new question asked at this fix: its own answer time from here, the way to this fix counted only towards
@@ -358,16 +373,19 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // A position that is no number is no fix: nothing counted and the last place kept, so the totals never
             // become no number (Over would then never be true: Sourcery's seventh review of fork #678); a last place
             // that is no number (a wait started at one) is taken from the next fix that is one.
-            if (!double.IsFinite(at.Easting) || !double.IsFinite(at.Northing)) return (0, 0);
-            if (!double.IsFinite(_last.Easting) || !double.IsFinite(_last.Northing))
+            if (!IsFinite(at)) return (0, 0);
+            _prev = at;
+            if (!IsFinite(_last))
             {
                 _last = at;
                 return (0, 0);
             }
             double step = GeometryMath.Distance(_last, at);
             double speed = double.IsFinite(speedMps) ? Math.Abs(speedMps) : 0;
-            // Standing or creeping: counted once that far from the last place counted (a receiver's noise never is).
-            if (!(speed > HardFenceGuard.MovingSpeed) && !(step >= PlannerCreepCountM)) return (0, 0);
+            // Counted once that far from the last place counted, whatever the speed reads: a receiver's noise standing
+            // still never is, however a noisy speed reads (Sourcery's fifteenth review of fork #678: over
+            // HardFenceGuard.MovingSpeed every step was counted, the noise too).
+            if (!(step >= PlannerCreepCountM)) return (0, 0);
             _last = at;
             double sec = step / Math.Clamp(speed, PlannerAnswerSlowestMps, PlannerAnswerFastestMps);
             _totalDrivenM += step;
@@ -1139,14 +1157,21 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// piece from the tractor to the line's point <see cref="ApproachAlong"/> ahead of its nearest point (the steering
     /// brings it onto the line within about that), so an obstacle between the tractor and the line, which the line
     /// itself goes by, is met (the walk started on the line and never looked at that way).
-    /// After its fourteenth review (13 Dec 2026): a line with no piece whose ends are numbers, or a point that is no
-    /// number ahead within the reach, names the first obstacle that counts, never a clear way.
+    /// After its fourteenth and fifteenth reviews (13 Dec 2026): a line with a point that is no number anywhere, or
+    /// with no piece, names the first obstacle that counts, never a clear way (looked at only ahead within the reach,
+    /// a gap behind the tractor let the nearest piece be one past it).
     /// </summary>
     internal static int ObstacleAlongLine(Boundary boundary, List<Vec3> line, double easting, double northing,
         double headingRad, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
     {
         int nearest = -1;
         double nearestD = double.MaxValue, nearestE = 0, nearestN = 0, nearestT = 0;
+        // A point of the line that is no number, anywhere: the line can't be trusted to say where the tractor is on it
+        // or what lies ahead, so AutoSteer goes off, the first obstacle that counts named, as for a place that is no
+        // number. Looked at only ahead within the reach (Sourcery's fourteenth review of fork #678), a gap behind the
+        // tractor let the nearest piece be one past it, and what the gap hid was taken as clear (its fifteenth).
+        for (int i = 0; i < line.Count; i++)
+            if (!IsFinitePoint(line[i])) return FirstObstacleThatCounts(boundary);
         for (int i = 0; i + 1 < line.Count; i++)
         {
             double ax = line[i].Easting, ay = line[i].Northing, bx = line[i + 1].Easting, by = line[i + 1].Northing;
@@ -1156,8 +1181,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             double d = (easting - pe) * (easting - pe) + (northing - pn) * (northing - pn);
             if (d < nearestD) { nearestD = d; nearest = i; nearestE = pe; nearestN = pn; nearestT = t; }
         }
-        // A line with no piece whose ends are numbers can't be walked: AutoSteer goes off, the first obstacle that counts
-        // named, as for a place that is no number (Sourcery's fourteenth review of fork #678: it was taken as clear).
+        // A line with no piece can't be walked: the same.
         if (nearest < 0) return FirstObstacleThatCounts(boundary);
         reach = HeldReach(reach);
         double hE = Math.Sin(headingRad), hN = Math.Cos(headingRad);
@@ -1189,9 +1213,6 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double left = reach, fromE = nearestE, fromN = nearestN;
         while (left > 0 && next >= 0 && next < line.Count)
         {
-            // A point of the line ahead that is no number: the line can't be walked on from there, so the same
-            // (Sourcery's fourteenth review of fork #678: the walk went on past it as clear).
-            if (!IsFinitePoint(line[next])) return FirstObstacleThatCounts(boundary);
             double toE = line[next].Easting, toN = line[next].Northing;
             double len = Math.Sqrt((toE - fromE) * (toE - fromE) + (toN - fromN) * (toN - fromN));
             if (len > 1e-9) { dirE = (toE - fromE) / len; dirN = (toN - fromN) / len; }

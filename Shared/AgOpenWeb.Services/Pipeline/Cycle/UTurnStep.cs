@@ -321,8 +321,12 @@ internal sealed class UTurnStep
         // (PlannedDrive), every fix: the automatic turn, the button's, and what the operator is told. Never both: a
         // turn the present method started (the button with nothing to plan in) is the present method's to its end,
         // and a turn of the drive's is the drive's to its end.
-        // Whether the planner is made, read once before the drive ticks (fork only: PlannerMakesTheTurns below).
-        bool plannerMade = _planner?.Planner != null;
+        // Whether the planner is made, read once before the drive ticks (fork only: PlannerMakesTheTurns below): by the
+        // place Follow found the tractor at with it, not by the planner itself. The planner is made on its service's
+        // worker, so one made between Follow and here had no place for this fix, and the guards then took the planner's
+        // look with nothing to look from: neither guard looked for an obstacle that fix (Sourcery's fifteenth review of
+        // fork #678). Follow locates the tractor whenever it is given a track to steer on and no turn is being driven.
+        bool plannerMade = _planner?.Here != null;
         bool toTheDrive = _drive != null && (_drive.Turning || (_planner!.HasInputs && !_youTurn.IsExecuting));
         if (toTheDrive)
         {
@@ -439,8 +443,9 @@ internal sealed class UTurnStep
     /// <summary>
     /// Whether this fix's turns were the search planner's to make, as the last <see cref="Tick"/> left them: one of
     /// its turns driven, or the tick handed to it with the planner made (not still being made after an edit, nor
-    /// refused), automatic U-turns on, a turn line and a track it turns on. The planner is read once before the drive ticks, so one its
-    /// worker makes after that counts from the next tick, as the drive takes it then. What
+    /// refused), automatic U-turns on, a turn line and a track it turns on. The planner counts once the tick has found
+    /// the tractor's place with it (its link's <c>Here</c>, before the drive ticks), so one its worker makes after that
+    /// counts from the next tick, as the drive takes it then (Sourcery's fifteenth review of fork #678). What
     /// <c>GoAroundPasses.ByThePlanner</c> follows (fork only).
     /// </summary>
     public bool PlannerMakesTheTurns { get; private set; }
