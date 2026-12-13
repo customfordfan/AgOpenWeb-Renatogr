@@ -578,6 +578,31 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void The_wait_for_the_planner_times_each_fix_at_its_own_speed()
+    {
+        // Sourcery's seventeenth review of fork #678: the half metre counted was timed at the speed of the fix that
+        // completed it, so a tractor that slowed down or sped up within it was waited for too long or not long enough.
+        // Each fix's own way is timed at its own speed now. Fixes 0.125 m apart, four to a half metre.
+        // Three at 0.25 m/s and the fourth at 5 m/s: 1.525 s each half metre, over at the least way (1 m); timed by the
+        // fourth alone (0.1 s a half metre) the wait went on to 5 m.
+        Assert.That(DriveUntilOver(i => i % 4 == 0 ? 5.0 : 0.25), Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(1e-9),
+            "slow, then fast at the end of each half metre: over after the least way");
+        // Three at 5 m/s and the fourth at 2 m/s: 0.1375 s each half metre, twice the answer time after 8 of them (4 m);
+        // timed by the fourth alone (0.25 s) it was over at 2 m, with half the planner's answer time gone.
+        Assert.That(DriveUntilOver(i => i % 4 == 0 ? 2.0 : 5.0), Is.EqualTo(4.0).Within(1e-9),
+            "fast, then slower at the end of each half metre: over after twice the answer time");
+
+        static double DriveUntilOver(Func<int, double> speedAt)
+        {
+            var wait = new GpsPipelineService.PlannerAnswerWait();
+            wait.Start(new Vec2(0, 0));
+            for (int i = 1; i <= 400; i++)
+                if (wait.Step(new Vec2(0, i * 0.125), speedAt(i))) return i * 0.125;
+            return double.NaN;
+        }
+    }
+
+    [Test]
     public void A_new_question_gets_its_own_answer_time_and_the_waits_together_stay_bounded()
     {
         // Sourcery's fourth review of fork #678: a planner made again (its inputs changed) while a guard waited for its
@@ -1070,6 +1095,23 @@ public class PlannedGuardsTests
             Is.EqualTo(0), "13 m ahead of the tractor, within its reach");
         Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (1.0, 21.0) }), line, 3, 16, 0, 15, 3.95, 1.25, false),
             Is.EqualTo(0), "3 m beside the line's run-on: on its way onto it");
+    }
+
+    [Test]
+    public void A_line_with_its_points_at_one_place_is_never_taken_as_clear()
+    {
+        // Sourcery's seventeenth review of fork #678: a line steered whose points are all at one place had no way to look
+        // along, and only that place was looked at; a point repeated at the line's end gave no way past it either, and
+        // nothing was looked at straight on from there. The first takes AutoSteer off (the first obstacle that counts
+        // named), the second is looked at past its end along the line's last piece.
+        var far = Squares(new[] { (60.0, 150.0) });
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, 5, 0), new(0, 5, 0), new(0, 5, 0) },
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "every point at one place: no clear way");
+        var repeatedEnd = new List<Vec3> { new(0, 0, 0), new(0, 10, 0), new(0, 10, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 18.0) }), repeatedEnd, 0, 10, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "the line's end repeated, the tractor at it: 8 m on past it, within the reach");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 30.0) }), repeatedEnd, 0, 10, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(-1), "20 m on past it, beyond the reach: clear");
     }
 
     [Test]

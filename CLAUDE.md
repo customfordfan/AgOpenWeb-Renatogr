@@ -1798,7 +1798,12 @@ fix). After its sixteenth review: the guards walk the pass with the planner the 
 (`UTurnStep.HerePlanner`: read on either side of `Follow`, none for a fix where the service published another between, so a
 newer planner's pass is never walked from an older one's place); and past the end of the pass's line the look goes on for
 the reach less the way walked to the end, not one step more (an obstacle half a metre past the reach took AutoSteer off
-where the end lay on a point of the walk). Tests:
+where the end lay on a point of the walk). After its seventeenth review: the wait times each fix's own way at its own
+speed (`PlannerAnswerWait`: what the fix gains on the furthest the tractor has been from the last place counted, kept until
+the half metre is counted; timed at the speed of the fix that completed it, a tractor slowing down or speeding up within it
+was waited for too long or not long enough); and a line steered whose points are all at one place names the first obstacle
+that counts, the way at a point of the line being to its next point at another place (`WayAlong`: a point repeated at the
+line's end gave no way, and nothing was looked at past it). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1812,7 +1817,8 @@ apart, the wait's length held; a point of the pass that is no number, the planne
 facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
 track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch;
 a point that is no number behind the tractor or past the reach, a receiver's noise with a speed read over 0.1 m/s, a turn
-laid out at every other fix; a pass that ends on a point of the walk or between two, looked at no further than the reach),
+laid out at every other fix; a pass that ends on a point of the walk or between two, looked at no further than the reach;
+speeds that change within each half metre, a line with its points at one place or its end repeated),
 `PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
 `ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.

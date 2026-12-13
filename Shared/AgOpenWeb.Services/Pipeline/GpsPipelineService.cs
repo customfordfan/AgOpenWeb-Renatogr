@@ -305,11 +305,17 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <see cref="HardFenceGuard.MovingSpeed"/> each step was until its fifteenth review), and a speed that is no number counts as standing: its way counted so, timed at the slowest
     /// speed, the wait ends after its least way rather than never (ending sooner only takes AutoSteer off sooner).
     /// After its seventh review: a position that is no number counts nothing and leaves the last place as it was.
+    /// After its seventeenth: each fix's own way is timed at its own speed (what it gains on the furthest the tractor
+    /// has been from the last place counted, so a receiver's noise standing still adds next to nothing), the time kept
+    /// until the half metre is counted. The whole half metre was timed at the speed of the fix that completed it, and a
+    /// tractor that slowed down or sped up within it was waited for too long or not long enough.
     /// </summary>
     internal struct PlannerAnswerWait
     {
         private Vec2 _last; // the last place the way was counted from
         private Vec2 _prev; // the last fix's place
+        private double _reachM;       // the furthest the tractor has been from the last place counted since it was counted
+        private double _reachSeconds; // the time that took: each fix's gain on it over that fix's own speed
         private double _drivenM;
         private double _seconds;
         private double _totalDrivenM;
@@ -320,6 +326,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
         {
             _last = at;
             _prev = at;
+            _reachM = 0;
+            _reachSeconds = 0;
             _drivenM = 0;
             _seconds = 0;
             _totalDrivenM = 0;
@@ -348,7 +356,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
             if (IsFinite(at) && IsFinite(_prev) && IsFinite(_last))
                 _last = new Vec2(_last.Easting + (at.Easting - _prev.Easting), _last.Northing + (at.Northing - _prev.Northing));
             else if (IsFinite(at))
+            {
                 _last = at;
+                _reachM = 0;
+                _reachSeconds = 0;
+            }
             if (IsFinite(at)) _prev = at;
             _drivenM = 0;
             _seconds = 0;
@@ -378,16 +390,29 @@ public sealed class GpsPipelineService : IGpsPipelineService
             if (!IsFinite(_last))
             {
                 _last = at;
+                _reachM = 0;
+                _reachSeconds = 0;
                 return (0, 0);
             }
             double step = GeometryMath.Distance(_last, at);
             double speed = double.IsFinite(speedMps) ? Math.Abs(speedMps) : 0;
+            // This fix's own way, timed at its own speed: what it gains on the furthest the tractor has been from the
+            // last place counted. Timed when the half metre is counted at the speed of the fix that completed it, a
+            // tractor slowing down or speeding up within it was mistimed (Sourcery's seventeenth review of fork #678);
+            // by each fix's step from the one before, a receiver's noise standing still would add up to time.
+            if (step > _reachM)
+            {
+                _reachSeconds += (step - _reachM) / Math.Clamp(speed, PlannerAnswerSlowestMps, PlannerAnswerFastestMps);
+                _reachM = step;
+            }
             // Counted once that far from the last place counted, whatever the speed reads: a receiver's noise standing
             // still never is, however a noisy speed reads (Sourcery's fifteenth review of fork #678: over
             // HardFenceGuard.MovingSpeed every step was counted, the noise too).
             if (!(step >= PlannerCreepCountM)) return (0, 0);
             _last = at;
-            double sec = step / Math.Clamp(speed, PlannerAnswerSlowestMps, PlannerAnswerFastestMps);
+            double sec = _reachSeconds;
+            _reachM = 0;
+            _reachSeconds = 0;
             _totalDrivenM += step;
             _totalSeconds += sec;
             return (step, sec);
@@ -1168,7 +1193,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// itself goes by, is met (the walk started on the line and never looked at that way).
     /// After its fourteenth and fifteenth reviews (13 Dec 2026): a line with a point that is no number anywhere, or
     /// with no piece, names the first obstacle that counts, never a clear way (looked at only ahead within the reach,
-    /// a gap behind the tractor let the nearest piece be one past it).
+    /// a gap behind the tractor let the nearest piece be one past it). After its seventeenth: so does a line whose
+    /// points are all at one place, and the way at a point of the line is to its next point at another place (a point
+    /// repeated beside it gave no way, and nothing was looked at past the line's end).
     /// </summary>
     internal static int ObstacleAlongLine(Boundary boundary, List<Vec3> line, double easting, double northing,
         double headingRad, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
@@ -1181,17 +1208,20 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // tractor let the nearest piece be one past it, and what the gap hid was taken as clear (its fifteenth).
         for (int i = 0; i < line.Count; i++)
             if (!IsFinitePoint(line[i])) return FirstObstacleThatCounts(boundary);
+        bool anyPiece = false;
         for (int i = 0; i + 1 < line.Count; i++)
         {
             double ax = line[i].Easting, ay = line[i].Northing, bx = line[i + 1].Easting, by = line[i + 1].Northing;
             double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+            if (len2 > 0) anyPiece = true;
             double t = len2 > 0 ? Math.Clamp(((easting - ax) * dx + (northing - ay) * dy) / len2, 0, 1) : 0;
             double pe = ax + t * dx, pn = ay + t * dy;
             double d = (easting - pe) * (easting - pe) + (northing - pn) * (northing - pn);
             if (d < nearestD) { nearestD = d; nearest = i; nearestE = pe; nearestN = pn; nearestT = t; }
         }
-        // A line with no piece can't be walked: the same.
-        if (nearest < 0) return FirstObstacleThatCounts(boundary);
+        // A line with no piece can't be walked: the same. Nor can one whose points are all at one place: it has no way
+        // to look along, and only that place was looked at (Sourcery's seventeenth review of fork #678).
+        if (nearest < 0 || !anyPiece) return FirstObstacleThatCounts(boundary);
         reach = HeldReach(reach);
         double hE = Math.Sin(headingRad), hN = Math.Cos(headingRad);
         int step, next;
@@ -1201,9 +1231,13 @@ public sealed class GpsPipelineService : IGpsPipelineService
         {
             // The tractor's nearest point is a point of the line: the way it faces from there is the piece on either
             // side more along its heading (past an end, straight on). Its nearest piece alone, at a sharp bend the piece
-            // behind it, sent the walk back along the line (Sourcery's eighth review of fork #678).
-            var (fE, fN) = vertex + 1 < line.Count ? UnitFrom(line[vertex], line[vertex + 1]) : UnitFrom(line[vertex - 1], line[vertex]);
-            var (bE, bN) = vertex > 0 ? UnitFrom(line[vertex], line[vertex - 1]) : UnitFrom(line[vertex + 1], line[vertex]);
+            // behind it, sent the walk back along the line (Sourcery's eighth review of fork #678). Each way is to the
+            // next point at another place: a point repeated beside it gave no way, and the walk then looked nowhere past
+            // the line's end (Sourcery's seventeenth review).
+            var (fE, fN) = WayAlong(line, vertex, 1);
+            if (fE == 0 && fN == 0) (fE, fN) = Opposite(WayAlong(line, vertex, -1));
+            var (bE, bN) = WayAlong(line, vertex, -1);
+            if (bE == 0 && bN == 0) (bE, bN) = Opposite(WayAlong(line, vertex, 1));
             bool forward = fE * hE + fN * hN >= bE * hE + bN * hN;
             step = forward ? 1 : -1;
             next = vertex + step;
@@ -1291,6 +1325,22 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double e = b.Easting - a.Easting, n = b.Northing - a.Northing, len = Math.Sqrt(e * e + n * n);
         return len > 0 ? (e / len, n / len) : (0, 0);
     }
+
+    /// <summary>
+    /// The unit vector from the line's point <paramref name="vertex"/> to its next point at another place the way
+    /// <paramref name="step"/> goes (+1 on, -1 back); none (0, 0) when every point that way is at the same place.
+    /// </summary>
+    private static (double E, double N) WayAlong(List<Vec3> line, int vertex, int step)
+    {
+        for (int j = vertex + step; j >= 0 && j < line.Count; j += step)
+        {
+            var u = UnitFrom(line[vertex], line[j]);
+            if (u.E != 0 || u.N != 0) return u;
+        }
+        return (0, 0);
+    }
+
+    private static (double E, double N) Opposite((double E, double N) u) => (-u.E, -u.N);
 
     /// <summary>How far off the line steered the tractor's way onto it is looked at by <see cref="ObstacleAlongLine"/>,
     /// metres: nearer, the way onto it is the line.</summary>
