@@ -227,7 +227,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     // (PlannerAnswerWait), then AutoSteer off as with no turn.
     private bool _headlandPassWaiting;
     private PlannerAnswerWait _headlandPassWait;
-    private ITurnPlanner? _headlandPassAsked;
+    private PlannerQuestion _headlandPassAsked;
 
     // A line joined in the headland facing out of the field with the search planner and automatic U-turns on, while
     // the planner has not yet answered (fork only): AutoSteer off with the alarm as soon as it says it has no turn,
@@ -238,9 +238,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private Models.Track.Track? _plannerFaceOutTrack;
     private int _plannerFaceOutPass;
     private PlannerAnswerWait _plannerFaceOutWait;
-    // The planner the face-out and headland waits are for: one made again (its inputs changed) is asked anew and
-    // given its own answer time (PlannerAnswerWait.Restart; Sourcery's fourth review of fork #678).
-    private ITurnPlanner? _plannerFaceOutAsked;
+    // The question the face-out wait is for (PlannerQuestion: the planner and the end of the stretch ahead): another
+    // one (the planner made again after its inputs changed, the stretch ahead ending at another place) is asked anew
+    // and given its own answer time (PlannerAnswerWait.Restart; Sourcery's fourth and seventh reviews of fork #678).
+    private PlannerQuestion _plannerFaceOutAsked;
 
     // The stretch ahead ending at an obstacle within the obstacle guard's reach while the search planner has not yet
     // answered for that end (fork only): its answer waited for (PlannerAnswerWait), then AutoSteer off as with no turn.
@@ -252,8 +253,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private Along _plannerObstacleWay;
     private PlannerAnswerWait _plannerObstacleWait;
     // The planner and the end (its place along the pass) the obstacle wait is for: another of either is a new question.
-    private ITurnPlanner? _plannerObstacleAsked;
-    private double _plannerObstacleEndS;
+    private PlannerQuestion _plannerObstacleAsked;
 
     /// <summary>
     /// The least the planner is given to answer, metres driven, when a guard waits for it (fork only): at a walk,
@@ -299,7 +299,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// waited for before it: started afresh each time a turn was laid out, a planner that kept laying out turns and
     /// dropping them was never waited for to the end (Sourcery's sixth review of fork #678). Under
     /// <see cref="HardFenceGuard.MovingSpeed"/> the way is counted once it is <see cref="PlannerCreepCountM"/> from the
-    /// last place counted, and a speed that is no number counts as standing.
+    /// last place counted, and a speed that is no number counts as standing: its way counted so, timed at the slowest
+    /// speed, the wait ends after its least way rather than never (ending sooner only takes AutoSteer off sooner).
+    /// After its seventh review: a position that is no number counts nothing and leaves the last place as it was.
     /// </summary>
     internal struct PlannerAnswerWait
     {
@@ -353,6 +355,15 @@ public sealed class GpsPipelineService : IGpsPipelineService
 
         private (double M, double Seconds) Advance(Vec2 at, double speedMps)
         {
+            // A position that is no number is no fix: nothing counted and the last place kept, so the totals never
+            // become no number (Over would then never be true: Sourcery's seventh review of fork #678); a last place
+            // that is no number (a wait started at one) is taken from the next fix that is one.
+            if (!double.IsFinite(at.Easting) || !double.IsFinite(at.Northing)) return (0, 0);
+            if (!double.IsFinite(_last.Easting) || !double.IsFinite(_last.Northing))
+            {
+                _last = at;
+                return (0, 0);
+            }
             double step = GeometryMath.Distance(_last, at);
             double speed = double.IsFinite(speedMps) ? Math.Abs(speedMps) : 0;
             // Standing or creeping: counted once that far from the last place counted (a receiver's noise never is).
@@ -373,6 +384,21 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// anew (<see cref="PlannerAnswerWait.Restart"/>; fork only).
     /// </summary>
     internal const int PlannerAnswerMostWaits = 3;
+
+    /// <summary>
+    /// What a guard waits for the search planner's answer to (fork only): the planner asked and the end of the stretch
+    /// ahead it is asked for, as a place along the pass the way it is driven (NaN with no stretch ahead). Another
+    /// planner (one made again after its inputs changed) or another end (more than <see cref="PlannerObstacleStep"/>
+    /// away) is a new question, given its own answer time (<see cref="PlannerAnswerWait.Restart"/>). The obstacle wait
+    /// told them apart from Sourcery's fourth review of fork #678; the face-out and headland waits only by the planner,
+    /// so the same planner asked for another end there kept the time waited for the last one (its seventh review).
+    /// </summary>
+    internal readonly record struct PlannerQuestion(ITurnPlanner? Planner, double EndS)
+    {
+        /// <summary>Whether <paramref name="planner"/> asked for the end at <paramref name="endS"/> is this question.</summary>
+        public bool Is(ITurnPlanner? planner, double endS) => ReferenceEquals(planner, Planner)
+            && (double.IsNaN(EndS) ? double.IsNaN(endS) : Math.Abs(endS - EndS) <= PlannerObstacleStep);
+    }
 
     /// <summary>
     /// GPS cycles without a planned turn before a turn lost in the headland counts as lost: one
@@ -726,15 +752,29 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// runs on to a stretch ahead, they leave the planner to it.
     /// </summary>
     /// <summary>
-    /// The face-out watch's wait for the planner counted at this fix (fork only): a planner made again since it began
-    /// (its inputs changed) is asked anew and given its own answer time (<see cref="PlannerAnswerWait.Restart"/>).
+    /// The face-out watch's wait for the planner counted at this fix (fork only): another question since it began (a
+    /// planner made again after its inputs changed, the stretch ahead ending at another place) is asked anew and given
+    /// its own answer time (<see cref="PlannerAnswerWait.Restart"/>, <see cref="PlannerQuestion"/>).
     /// </summary>
     private bool FaceOutWaitOver(Vec2 here, double speedMps)
     {
-        var planner = _uTurnStep.Planner?.Planner;
-        if (ReferenceEquals(planner, _plannerFaceOutAsked)) return _plannerFaceOutWait.Step(here, speedMps);
-        _plannerFaceOutAsked = planner;
+        var asked = PlannerAskedNow();
+        if (_plannerFaceOutAsked.Is(asked.Planner, asked.EndS)) return _plannerFaceOutWait.Step(here, speedMps);
+        _plannerFaceOutAsked = asked;
         return _plannerFaceOutWait.Restart(here, speedMps);
+    }
+
+    /// <summary>
+    /// The question the search planner is asked now (fork only): the planner, and the end of the stretch ahead of the
+    /// tractor as a place along its pass the way it is driven, NaN with none (<see cref="PlannerQuestion"/>).
+    /// </summary>
+    private PlannerQuestion PlannerAskedNow()
+    {
+        var link = _uTurnStep.Planner;
+        var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
+        double endS = link?.Here is { Kind: PlaceKind.OnStretch or PlaceKind.BeforeStretch } here
+            ? here.S + (int)way * here.ToEnd : double.NaN;
+        return new PlannerQuestion(link?.Planner, endS);
     }
 
     private bool PlannerSaysNoTurn => _uTurnStep.Drive is { } drive
@@ -832,8 +872,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // review of fork #678).
             if (sameWait)
             {
-                _plannerObstacleAsked = planner;
-                _plannerObstacleEndS = endS;
+                _plannerObstacleAsked = new PlannerQuestion(planner, endS);
                 _plannerObstacleWait.Hold(at);
             }
             return -1;
@@ -844,18 +883,16 @@ public sealed class GpsPipelineService : IGpsPipelineService
             _plannerObstacleTrack = track;
             _plannerObstaclePass = pass;
             _plannerObstacleWay = way;
-            _plannerObstacleAsked = planner;
-            _plannerObstacleEndS = endS;
+            _plannerObstacleAsked = new PlannerQuestion(planner, endS);
             _plannerObstacleWait.Start(at);
             return -1;
         }
         bool over;
-        if (!ReferenceEquals(planner, _plannerObstacleAsked) || Math.Abs(endS - _plannerObstacleEndS) > PlannerObstacleStep)
+        if (!_plannerObstacleAsked.Is(planner, endS))
         {
             // Another question (the planner made again after an edit, the stretch ending at another place): its own
             // answer time from here (Sourcery's fourth review of fork #678).
-            _plannerObstacleAsked = planner;
-            _plannerObstacleEndS = endS;
+            _plannerObstacleAsked = new PlannerQuestion(planner, endS);
             over = _plannerObstacleWait.Restart(at, speedMps);
         }
         else over = _plannerObstacleWait.Step(at, speedMps);
@@ -1715,7 +1752,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     _plannerFaceOutWatch = true;
                     _plannerFaceOutTrack = track;
                     _plannerFaceOutPass = passNumber;
-                    _plannerFaceOutAsked = _uTurnStep.Planner?.Planner;
+                    _plannerFaceOutAsked = PlannerAskedNow();
                     _plannerFaceOutWait.Start(new Vec2(driftedEasting, driftedNorthing));
                 }
             }
@@ -1756,7 +1793,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             else if (plannerAsked && _uTurnStep.TurnPath != null)
             {
                 // Held, what was waited for before kept (PlannerAnswerWait.Hold; Sourcery's sixth review of fork #678).
-                _plannerFaceOutAsked = _uTurnStep.Planner?.Planner;
+                _plannerFaceOutAsked = PlannerAskedNow();
                 _plannerFaceOutWait.Hold(here);
             }
             else if (!plannerAsked || PlannerSaysNoTurn || FaceOutWaitOver(here, pos.Speed))
@@ -1829,7 +1866,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 {
                     if (_headlandPassWaiting)
                     {
-                        _headlandPassAsked = _uTurnStep.Planner?.Planner;
+                        _headlandPassAsked = PlannerAskedNow();
                         _headlandPassWait.Hold(hereNow);
                     }
                 }
@@ -1837,13 +1874,15 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 else if (!_headlandPassWaiting)
                 {
                     _headlandPassWaiting = true;
-                    _headlandPassAsked = _uTurnStep.Planner?.Planner;
+                    _headlandPassAsked = PlannerAskedNow();
                     _headlandPassWait.Start(hereNow);
                 }
-                else if (!ReferenceEquals(_uTurnStep.Planner?.Planner, _headlandPassAsked))
+                else if (PlannerAskedNow() is var askedNow && !_headlandPassAsked.Is(askedNow.Planner, askedNow.EndS))
                 {
-                    // The planner made again (its inputs changed): asked anew, its own answer time from here.
-                    _headlandPassAsked = _uTurnStep.Planner?.Planner;
+                    // Another question (the planner made again after its inputs changed, the stretch ahead ending at
+                    // another place): asked anew, its own answer time from here (PlannerQuestion; Sourcery's seventh
+                    // review of fork #678: only another planner was).
+                    _headlandPassAsked = askedNow;
                     headlandStop = _headlandPassWait.Restart(hereNow, pos.Speed);
                 }
                 else headlandStop = _headlandPassWait.Step(hereNow, pos.Speed);

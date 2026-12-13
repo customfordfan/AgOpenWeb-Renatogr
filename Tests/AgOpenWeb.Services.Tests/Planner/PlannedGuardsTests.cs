@@ -554,6 +554,58 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void A_position_that_is_no_number_counts_nothing_and_the_wait_still_ends()
+    {
+        // Sourcery's seventh review of fork #678: a fix whose position is no number made the way and the time waited
+        // no number, and the wait was then never over: AutoSteer stayed on to the obstacle or the fence. Such a fix
+        // counts nothing and leaves the last place as it was; a wait started at one starts from the next good fix.
+        double speed = 9 / 3.6, step = speed * 0.1;
+        int fixesPerWait = (int)Math.Round(2 * SearchOptions.AnswerTime / 0.1);
+        var bad = new[] { new Vec2(double.NaN, 0), new Vec2(0, double.PositiveInfinity), new Vec2(double.NaN, double.NaN) };
+        var wait = new GpsPipelineService.PlannerAnswerWait();
+        wait.Start(new Vec2(0, 0));
+        int fix = 0, good = 0;
+        bool over = false;
+        while (!over && fix < 1000)
+        {
+            ++fix;
+            if (fix % 3 == 0) over = wait.Step(bad[fix % bad.Length], speed);
+            else
+            {
+                ++good;
+                over = wait.Step(new Vec2(0, fix * step), speed);
+            }
+        }
+        Assert.That(over, Is.True, "the wait still ends with bad fixes among the good ones");
+        Assert.That(fix, Is.LessThan(3 * fixesPerWait), "over about when the good fixes give the wait");
+
+        wait.Start(new Vec2(double.NaN, double.NaN));
+        fix = 0;
+        over = false;
+        while (!over && fix < 1000) over = wait.Step(new Vec2(0, ++fix * step), speed);
+        Assert.That(fix, Is.EqualTo(fixesPerWait + 1).Within(1), "a wait started at no number: its whole answer time from the next good fix");
+    }
+
+    [Test]
+    public void The_same_planner_asked_for_another_end_is_a_new_question()
+    {
+        // Sourcery's seventh review of fork #678: the face-out and headland waits told a new question only by the
+        // planner, so the same planner asked for another stretch end kept the time waited for the last one. A question
+        // is the planner and the end it is asked for (PlannerQuestion), as the obstacle wait had it.
+        var planner = Substitute.For<ITurnPlanner>();
+        var other = Substitute.For<ITurnPlanner>();
+        var asked = new GpsPipelineService.PlannerQuestion(planner, 120);
+        Assert.That(asked.Is(planner, 120.3), Is.True, "the same end, the place along the pass read again");
+        Assert.That(asked.Is(planner, 160), Is.False, "the same planner, another end");
+        Assert.That(asked.Is(other, 120), Is.False, "the planner made again");
+        Assert.That(asked.Is(planner, double.NaN), Is.False, "no stretch ahead any more");
+        var none = new GpsPipelineService.PlannerQuestion(planner, double.NaN);
+        Assert.That(none.Is(planner, double.NaN), Is.True, "no stretch ahead, still none");
+        Assert.That(none.Is(planner, 120), Is.False, "a stretch ahead now");
+        Assert.That(default(GpsPipelineService.PlannerQuestion).Is(planner, 120), Is.False, "nothing asked before");
+    }
+
+    [Test]
     public void The_walk_ahead_is_held_to_its_most_whatever_the_reach()
     {
         // Sourcery's sixth review of fork #678: the walk's pieces were counted from the reach (10 m and 2 s of travel),
