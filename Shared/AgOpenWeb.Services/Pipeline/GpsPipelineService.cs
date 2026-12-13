@@ -388,10 +388,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <summary>
     /// What a guard waits for the search planner's answer to (fork only): the planner asked and the end of the stretch
     /// ahead it is asked for, as a place along the pass the way it is driven (NaN with no stretch ahead). Another
-    /// planner (one made again after its inputs changed) or another end (more than <see cref="PlannerObstacleStep"/>
-    /// away) is a new question, given its own answer time (<see cref="PlannerAnswerWait.Restart"/>). The obstacle wait
-    /// told them apart from Sourcery's fourth review of fork #678; the face-out and headland waits only by the planner,
-    /// so the same planner asked for another end there kept the time waited for the last one (its seventh review).
+    /// planner (one made again after its inputs changed) or another end (more than <see cref="PlannerSameEndM"/> away)
+    /// is a new question, given its own answer time (<see cref="PlannerAnswerWait.Restart"/>). The obstacle wait told
+    /// them apart from Sourcery's fourth review of fork #678; the face-out and headland waits only by the planner, so the
+    /// same planner asked for another end there kept the time waited for the last one (its seventh review). Two ends
+    /// within the obstacle walk's step (0.5 m) were one question until its tenth review: another stretch's end that near
+    /// kept the time waited for the last one.
     /// </summary>
     internal readonly record struct PlannerQuestion(ITurnPlanner? Planner, double EndS)
     {
@@ -402,8 +404,16 @@ public sealed class GpsPipelineService : IGpsPipelineService
         /// asked anew at every fix).
         /// </summary>
         public bool Is(ITurnPlanner? planner, double endS) => ReferenceEquals(planner, Planner)
-            && (endS.Equals(EndS) || Math.Abs(endS - EndS) <= PlannerObstacleStep);
+            && (endS.Equals(EndS) || Math.Abs(endS - EndS) <= PlannerSameEndM);
     }
+
+    /// <summary>
+    /// How far apart two ends asked for can be and still be the same end, metres (<see cref="PlannerQuestion"/>): only
+    /// the rounding of the tractor's place along the pass added to its distance to the end (the planner's
+    /// <c>Place</c>: the end is the place plus the distance to it, the same end to well under a millimetre wherever the
+    /// tractor is). Two stretches' ends are never that close.
+    /// </summary>
+    private const double PlannerSameEndM = 0.001;
 
     /// <summary>
     /// GPS cycles without a planned turn before a turn lost in the headland counts as lost: one
@@ -810,7 +820,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double easting, double northing, double headingRad, double speedMps, ConfigurationStore config)
     {
         reach = HeldReach(reach);
-        if (track is not { IsClosed: false } || _uTurnStep.IsExecuting
+        // Backing up, the tractor goes away from what is ahead of it, and what it backs towards is not this look's
+        // (the heading is the way it faces): nothing looked at, as the fence guard and the hard obstacle guard look only
+        // going forward (Sourcery's tenth review of fork #678: a tractor backing up was stopped for an obstacle in front).
+        if (track is not { IsClosed: false } || _uTurnStep.IsExecuting || _poseStep.IsReverse
             || _uTurnStep.Planner is not { Here: { } here, Planner: { } planner })
         {
             _plannerObstacleWaiting = false;
@@ -824,6 +837,22 @@ public sealed class GpsPipelineService : IGpsPipelineService
         var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
         bool passesOverLow = config.Tool.MayPassOverLowObstacles;
         var (hardKeepOut, softKeepOut) = PlannerKeepOuts(config.ActualToolWidth, config.Tool.Offset, config.Vehicle.TrackWidth);
+        // A pass with no stretch has no end for the planner to turn at (its drive tells the operator to take over, and
+        // says so: OnNoStretch): the line steered is walked whatever the planner is asking. Behind PlannerSaysNoTurn,
+        // a manual turn asked there and not yet answered (the drive then says ManualAsked) took the look to the wait for
+        // an end, which a pass with no stretch never has, and AutoSteer stayed on into an obstacle on the line until the
+        // planner answered (Sourcery's tenth review of fork #678). A turn it answers with is driven at once: no look then.
+        if (here.Kind is PlaceKind.NoStretch)
+        {
+            _plannerObstacleWaiting = false;
+            if (!double.IsFinite(headingRad)) return FirstObstacleThatCounts(boundary);
+            var line = _guidance.SteeredLineNow(track, config);
+            if (line is { Count: >= 2 })
+                return ObstacleAlongLine(boundary, line, easting, northing, headingRad, reach, hardKeepOut, softKeepOut, passesOverLow);
+            return ObstacleNearSegment(boundary, easting, northing,
+                easting + reach * Math.Sin(headingRad), northing + reach * Math.Cos(headingRad),
+                hardKeepOut, softKeepOut, passesOverLow);
+        }
         if (!PlannerSaysNoTurn)
             return PlannerObstacleStillAsked(track, here, planner, pass, way, reach, easting, northing, speedMps, boundary,
                 hardKeepOut, softKeepOut, passesOverLow);
@@ -835,14 +864,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (here.Kind is PlaceKind.OnStretch or PlaceKind.BeforeStretch or PlaceKind.PastLastStretch)
             return ObstacleOnPassAhead(boundary, planner, pass, here.S, way, easting, northing, reach,
                 hardKeepOut, softKeepOut, passesOverLow);
-        if (here.Kind is not PlaceKind.NoStretch) return -1;
-        if (!double.IsFinite(headingRad)) return FirstObstacleThatCounts(boundary);
-        var line = _guidance.SteeredLineNow(track, config);
-        if (line is { Count: >= 2 })
-            return ObstacleAlongLine(boundary, line, easting, northing, headingRad, reach, hardKeepOut, softKeepOut, passesOverLow);
-        return ObstacleNearSegment(boundary, easting, northing,
-            easting + reach * Math.Sin(headingRad), northing + reach * Math.Cos(headingRad),
-            hardKeepOut, softKeepOut, passesOverLow);
+        return -1;
     }
 
     /// <summary>
@@ -1215,7 +1237,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
 
     /// <summary>
     /// The obstacle not driven through (by its place in the inner boundaries) that a piece of the pass, from A to B,
-    /// crosses, lies in, or comes within the rig's reach of, the one nearest A of several: <paramref name="hardKeepOut"/>
+    /// crosses, lies in, or comes within the rig's reach of, the one met first along it of several: <paramref name="hardKeepOut"/>
     /// for one hard for the implement (half the implement and its offset, or half the track if wider: the bend's
     /// keep-out with no margin), <paramref name="softKeepOut"/> for one it may go over (the tractor's wheels). -1 for
     /// none. Two pieces that do not cross are nearest at an end of one of them. An obstacle whose bounding box is
@@ -1225,11 +1247,13 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private static int ObstacleNearSegment(Boundary boundary, double ax, double ay, double bx, double by,
         double hardKeepOut, double softKeepOut, bool passesOverLow)
     {
-        // Of two or more the piece meets, the one nearest its start A (the way it is walked) is named: the first in
-        // the inner boundaries was, and the piece of a line steered can be metres long, so the disengage reason could
-        // name an obstacle further along than the one the tractor meets first (Sourcery's ninth review of fork #678).
+        // Of two or more the piece meets, the one it comes within its keep-out of first, from A (the way it is walked),
+        // is named: the first in the inner boundaries was, and the piece of a line steered can be metres long, so the
+        // disengage reason could name an obstacle further along than the one the tractor meets first (Sourcery's ninth
+        // review of fork #678). Ranked by their distance from A until its tenth: an obstacle beside A, met further on,
+        // came before one across the piece just ahead.
         int best = -1;
-        double bestD = double.PositiveInfinity;
+        double bestT = double.PositiveInfinity;
         for (int i = 0; i < boundary.InnerBoundaries.Count; i++)
         {
             var inner = boundary.InnerBoundaries[i];
@@ -1238,10 +1262,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
             if (!(keep >= 0)) keep = 0; // no number: the piece itself (Sourcery's eighth review of fork #678)
             if (!SegmentMeets(inner, ax, ay, bx, by, keep)) continue;
             if (best < 0 && i == boundary.InnerBoundaries.Count - 1) return i;
-            double d = inner.IsPointInside(ax, ay) ? 0 : DistanceToOutline(inner, ax, ay);
-            if (d < bestD)
+            double t = FirstContact(inner, ax, ay, bx, by, keep);
+            if (best < 0 || t < bestT)
             {
-                bestD = d;
+                bestT = t;
                 best = i;
             }
         }
@@ -1276,20 +1300,69 @@ public sealed class GpsPipelineService : IGpsPipelineService
         return false;
     }
 
-    /// <summary>How far a point is from the outline of <paramref name="inner"/> (looked at only for an obstacle a piece
-    /// meets, to name the nearest of several).</summary>
-    private static double DistanceToOutline(BoundaryPolygon inner, double e, double n)
+    /// <summary>
+    /// Where along the piece A to B (0 at A, 1 at B) it first comes within <paramref name="keep"/> of the outline of
+    /// <paramref name="inner"/>, or into it: 0 with A inside; looked at only for an obstacle the piece meets, to name
+    /// the one met first of several (<see cref="ObstacleNearSegment"/>). A piece that goes into the obstacle crosses an
+    /// edge on the way, and is within any keep-out of that edge there.
+    /// </summary>
+    private static double FirstContact(BoundaryPolygon inner, double ax, double ay, double bx, double by, double keep)
     {
+        if (inner.IsPointInside(ax, ay)) return 0;
         var pts = inner.Points;
         WorkCounters.PolygonEdges += pts.Count;
-        double best = double.PositiveInfinity;
+        double dx = bx - ax, dy = by - ay, best = double.PositiveInfinity;
         for (int k = 0; k < pts.Count; k++)
         {
             var p = pts[k];
             var q = pts[(k + 1) % pts.Count];
-            best = Math.Min(best, GeometryMath.PointToSegmentDistance(e, n, p.Easting, p.Northing, q.Easting, q.Northing));
+            best = Math.Min(best, CapsuleEntry(ax, ay, dx, dy, p.Easting, p.Northing, q.Easting, q.Northing, keep));
         }
         return best;
+    }
+
+    /// <summary>
+    /// The least t from 0 to 1 at which the point A + t·d is within <paramref name="keep"/> of the edge P to Q, or
+    /// infinity for none. The ground within that of an edge is a disc at each end and the band between them, so the
+    /// first time in it is the first time in any of the three.
+    /// </summary>
+    internal static double CapsuleEntry(double ax, double ay, double dx, double dy,
+        double px, double py, double qx, double qy, double keep)
+    {
+        double t = Math.Min(DiscEntry(ax, ay, dx, dy, px, py, keep), DiscEntry(ax, ay, dx, dy, qx, qy, keep));
+        double ex = qx - px, ey = qy - py, len = Math.Sqrt(ex * ex + ey * ey);
+        if (!(len > 0)) return t;
+        double ux = ex / len, uy = ey / len;
+        // A and d in the edge's own frame: along it from P, and across it.
+        double aAlong = (ax - px) * ux + (ay - py) * uy, aAcross = (ax - px) * uy - (ay - py) * ux;
+        double dAlong = dx * ux + dy * uy, dAcross = dx * uy - dy * ux;
+        var (acrossFrom, acrossTo) = Within(aAcross, dAcross, -keep, keep);
+        var (alongFrom, alongTo) = Within(aAlong, dAlong, 0, len);
+        double from = Math.Max(0, Math.Max(acrossFrom, alongFrom)), to = Math.Min(1, Math.Min(acrossTo, alongTo));
+        return from <= to ? Math.Min(t, from) : t;
+    }
+
+    /// <summary>The times at which <paramref name="a"/> + t·<paramref name="d"/> lies from <paramref name="lo"/> to
+    /// <paramref name="hi"/>: all of them, none (an empty span) or one span.</summary>
+    private static (double From, double To) Within(double a, double d, double lo, double hi)
+    {
+        if (d == 0) return a >= lo && a <= hi ? (double.NegativeInfinity, double.PositiveInfinity) : (1, 0);
+        double t1 = (lo - a) / d, t2 = (hi - a) / d;
+        return t1 <= t2 ? (t1, t2) : (t2, t1);
+    }
+
+    /// <summary>The least t from 0 to 1 at which A + t·d is within <paramref name="r"/> of the point C, or infinity.</summary>
+    private static double DiscEntry(double ax, double ay, double dx, double dy, double cx, double cy, double r)
+    {
+        double fx = ax - cx, fy = ay - cy;
+        double c = fx * fx + fy * fy - r * r;
+        if (c <= 0) return 0;
+        double a = dx * dx + dy * dy, b = 2 * (fx * dx + fy * dy);
+        if (!(a > 0)) return double.PositiveInfinity;
+        double disc = b * b - 4 * a * c;
+        if (disc < 0) return double.PositiveInfinity;
+        double t = (-b - Math.Sqrt(disc)) / (2 * a);
+        return t >= 0 && t <= 1 ? t : double.PositiveInfinity;
     }
 
     /// <summary>The U-turn's working state, for tests that set a turn up (UTurnStep).</summary>

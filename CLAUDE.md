@@ -1765,7 +1765,14 @@ the first along the pass is named); and leaving the headland lets the fence's wa
 with no end is the same question at every fix (its end at infinity, and infinity less infinity is no number); of two
 obstacles a piece of the way meets, the one nearest where it starts is named (the first in the list was); and a place or a
 heading that is no number takes AutoSteer off, the first obstacle not driven through named (`FirstObstacleThatCounts`:
-every box test was false, so no obstacle was ever near). Tests:
+every box test was false, so no obstacle was ever near). After its tenth review: backing up nothing is looked at, as the
+fence and hard obstacle guards look only going forward (a soft obstacle in front of a tractor backing away from it took
+AutoSteer off); on a pass with no stretch the line steered is looked at whatever the planner is doing (a manual turn asked
+and not answered, `ManualAsked`, took the look to the wait for an end such a pass never has, and AutoSteer stayed on into
+the obstacle); of several obstacles a piece of the way meets, the one it meets first is named (`FirstContact`,
+`CapsuleEntry`: where the piece first comes within the keep-out of an edge, not the nearest edge to its start); and two
+ends are one question only within a millimetre (`PlannerSameEndM`: within 0.5 m, a stretch ending 0.3 m further on
+kept the time waited for the last). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1773,7 +1780,9 @@ across it; a soft obstacle ahead with a planner that never answers; the line loo
 answer time, the waits together bounded; a low obstacle beside the pass the implement passes over; a turn laid out and
 dropped again and again, a tractor creeping, a speed read wrong, the walk held to its most; a position that is no number,
 the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
-one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number).
+one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number; backing up with an
+obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
+apart, the wait's length held).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

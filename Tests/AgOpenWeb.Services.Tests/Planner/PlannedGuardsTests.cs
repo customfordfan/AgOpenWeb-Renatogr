@@ -72,6 +72,31 @@ public class PlannedGuardsTests
         return (null, nearest);
     }
 
+    // Drives until AutoSteer goes off; the reason, and how far the tractor went from the fix where the stretch ahead of
+    // it on pass 0, ending at an obstacle, first came within the guard's reach (where the guard starts to wait for the
+    // planner's answer) to the fix where AutoSteer went off: NaN if it never came within it.
+    private static (string? Why, double Waited) DriveToStopWaited(PlannedTurnRig rig, int fixes, Func<bool> until)
+    {
+        double speed = PlannedTurnRig.Ahead / SearchOptions.AnswerTime;
+        double reach = GpsPipelineService.ObstacleStopDistance + GpsPipelineService.ObstacleStopSeconds * speed;
+        Vec2? waitFrom = null;
+        for (int i = 0; i < fixes && !until(); i++)
+        {
+            var at = rig.Position;
+            if (waitFrom == null && rig.Planner!.Locate(at, 0, Along.WithTrack) is
+                { Kind: PlaceKind.OnStretch or PlaceKind.BeforeStretch, EndAhead: EndCause.Obstacle } here && here.ToEnd <= reach)
+                waitFrom = at;
+            var r = rig.Fix();
+            if (!rig.AutoSteerOn)
+                return (r.DisengageReason, waitFrom is { } w ? GeometryMath.Distance(w, at) : double.NaN);
+        }
+        return (null, double.NaN);
+    }
+
+    // What the guard drives while it waits for the planner's answer: twice the answer time at the rig's speed, at least
+    // PlannerAnswerMinWaitM (PlannerAnswerWait).
+    private static double AnswerWaitM => Math.Max(GpsPipelineService.PlannerAnswerMinWaitM, 2 * PlannedTurnRig.Ahead);
+
     [TestCase(ObstacleAction.Turn, 7.0)]
     [TestCase(ObstacleAction.GoRound, 7.0)]
     [TestCase(ObstacleAction.Turn, 3.0)]
@@ -118,15 +143,19 @@ public class PlannedGuardsTests
         // The planner never answers for the end of pass 0, which ends at the tree: with that end within the guard's
         // reach (10 m and 2 s) AutoSteer is left on for twice the planner's answer time, then goes off with the planner
         // still asking. Waited for with no end, it drove on into the tree (Sourcery's third review of fork #678).
+        // The wait is held to its length too: a guard that stopped as soon as the end came within reach passed the
+        // distances to the tree as well (Sourcery's tenth review of fork #678).
         using var rig = new PlannedTurnRig(Case(), fixesToAnswer: 100000);
         Choose(rig, ObstacleAction.Turn);
         rig.PutAt(0, new Vec3(PassEasting(rig), TreeN - 2 - 30, 0));
-        var (why, nearest) = DriveToStop(rig, 400, () => rig.Position.Northing > TreeN + 10);
+        var (why, waited) = DriveToStopWaited(rig, 400, () => rig.Position.Northing > TreeN + 10);
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.EqualTo(ObstacleAhead));
             Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
-            Assert.That(nearest, Is.GreaterThan(5), "off well before the tree");
+            Assert.That(rig.ObstacleDistance, Is.GreaterThan(5), "off well before the tree");
+            Assert.That(waited, Is.GreaterThanOrEqualTo(AnswerWaitM - 0.01), "its answer time driven first");
+            Assert.That(waited, Is.LessThan(AnswerWaitM + 0.5), "and no longer");
         });
     }
 
@@ -595,7 +624,7 @@ public class PlannedGuardsTests
         var planner = Substitute.For<ITurnPlanner>();
         var other = Substitute.For<ITurnPlanner>();
         var asked = new GpsPipelineService.PlannerQuestion(planner, 120);
-        Assert.That(asked.Is(planner, 120.3), Is.True, "the same end, the place along the pass read again");
+        Assert.That(asked.Is(planner, 120 + 1e-9), Is.True, "the same end, the place along the pass read again (rounded)");
         Assert.That(asked.Is(planner, 160), Is.False, "the same planner, another end");
         Assert.That(asked.Is(other, 120), Is.False, "the planner made again");
         Assert.That(asked.Is(planner, double.NaN), Is.False, "no stretch ahead any more");
@@ -653,12 +682,15 @@ public class PlannedGuardsTests
         var inGap = rig.Planner.PointOn(0, (gapFrom + gapTo) / 2, Along.WithTrack);
         var entry = rig.Planner.PointOn(0, gapTo, Along.WithTrack);
         rig.PutAt(0, new Vec3(inGap.Easting, inGap.Northing, 0));
-        var (why, _) = DriveToStop(rig, 300, () => rig.Position.Northing > 120);
+        var (why, waited) = DriveToStopWaited(rig, 300, () => rig.Position.Northing > 120);
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.EqualTo("AutoSteer off: Inner 2 ahead and no U-turn before it. Steer by hand."));
             Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
             Assert.That(rig.Position.Northing, Is.LessThan(entry.Northing + 1), "its answer time counted from the gap");
+            // Its answer time driven before it, from the gap: stopped at once, the distance above passed too (Sourcery's
+            // tenth review of fork #678).
+            Assert.That(waited, Is.GreaterThanOrEqualTo(AnswerWaitM - 0.01), "its answer time driven first");
         });
     }
 
@@ -835,5 +867,78 @@ public class PlannedGuardsTests
         Assert.That(GpsPipelineService.FirstObstacleThatCounts(boundary), Is.EqualTo(1));
         boundary.InnerBoundaries[1].AtObstacle = ObstacleAction.DriveThrough;
         Assert.That(GpsPipelineService.FirstObstacleThatCounts(boundary), Is.EqualTo(-1), "none that counts");
+    }
+
+    [Test]
+    public void Two_ends_half_a_metre_apart_are_two_questions()
+    {
+        // Sourcery's tenth review of fork #678: any end within the obstacle walk's step (0.5 m) was the same question,
+        // so another stretch's end that near kept the time waited for the last one. The same end, rounded, still is.
+        var planner = Substitute.For<ITurnPlanner>();
+        var asked = new GpsPipelineService.PlannerQuestion(planner, 150.0);
+        Assert.That(asked.Is(planner, 150.0 + 1e-9), Is.True, "the same end, rounded");
+        Assert.That(asked.Is(planner, 150.3), Is.False, "an end 0.3 m on");
+        Assert.That(asked.Is(planner, 149.7), Is.False, "an end 0.3 m back");
+    }
+
+    [Test]
+    public void Of_two_obstacles_on_one_piece_the_one_met_first_is_named()
+    {
+        // Sourcery's tenth review of fork #678: ranked by their distance from the piece's start, an obstacle beside the
+        // start that the piece comes within its keep-out of only 5 m on was named before a square across it 2.3 m on.
+        var wedge = new List<BoundaryPoint> { new(-0.8, -1, 0), new(-0.75, -1, 0), new(-0.25, 9, 0), new(-0.3, 9, 0) };
+        var line = new List<Vec3> { new(0, -20, 0), new(0, 20, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 3.0) }, wedge), line, 0, 0, 0, 15, 0.5, 0.5, false),
+            Is.EqualTo(0), "the square, met first");
+        Assert.That(GpsPipelineService.CapsuleEntry(0, 0, 0, 10, -1, 5, 1, 5, 0.5), Is.EqualTo(0.45).Within(1e-9), "across an edge");
+        Assert.That(GpsPipelineService.CapsuleEntry(0, 0, 0, 10, 0.3, 5, 3, 5, 0.5), Is.EqualTo(0.46).Within(1e-9), "round its end");
+        Assert.That(GpsPipelineService.CapsuleEntry(0, 0, 0, 10, 2, 5, 3, 5, 0.5), Is.EqualTo(double.PositiveInfinity), "never near");
+        Assert.That(GpsPipelineService.CapsuleEntry(0, 0, 0, 10, -1, 0.2, 1, 0.2, 0.5), Is.EqualTo(0), "near it at the start");
+    }
+
+    [Test]
+    public void Backing_up_with_an_obstacle_in_front_leaves_autosteer_on()
+    {
+        // Sourcery's tenth review of fork #678: the look ahead along the way the tractor faces stopped a tractor backing
+        // away from a soft tree the planner had no way round. Going forward again it stops as before.
+        using var rig = new PlannedTurnRig(Case());
+        Choose(rig, ObstacleAction.Turn);
+        // Backed up 2 m first with AutoSteer off, so the app knows it is backing up (from the way the fixes go against
+        // the heading), then engaged backing up, the tree 7 m in front, within the guard's reach.
+        rig.PutAt(0, new Vec3(PassEasting(rig), TreeN - 2 - 5, 0));
+        rig.Pipeline.SetAutoSteerEngaged(false);
+        rig.Reverse(2);
+        rig.Pipeline.SetAutoSteerEngaged(true);
+        rig.Reverse(4);
+        Assert.Multiple(() =>
+        {
+            Assert.That(rig.AutoSteerOn, Is.True, "AutoSteer on backing up");
+            Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.NoTurn), "with the planner's no turn before the tree");
+        });
+        var (why, _) = DriveToStop(rig, 200, () => rig.Position.Northing > TreeN + 10);
+        Assert.That(why, Is.EqualTo(ObstacleAhead), "forward again, off before the tree");
+    }
+
+    [Test]
+    public void On_a_pass_with_no_stretch_a_manual_turn_not_answered_leaves_the_line_looked_at()
+    {
+        // Sourcery's tenth review of fork #678: on a pass with no stretch (here the one beyond the last pass the planner
+        // has, 1 m from the fence) a manual turn asked and not yet answered took the look to the wait for an end, which
+        // such a pass never has, and AutoSteer stayed on into a soft obstacle on the line.
+        const double e = 199, size = 0.4;
+        var post = new List<Vec2> { new(e - size, TreeN - size), new(e + size, TreeN - size), new(e + size, TreeN + size), new(e - size, TreeN + size) };
+        using var rig = new PlannedTurnRig(Case(obstacle: post), fixesToAnswer: 100000);
+        Choose(rig, ObstacleAction.Turn);
+        int pass = rig.Planner!.PassRange!.Value.Highest + 1;
+        rig.PutAt(pass, new Vec3(e, TreeN - 25, 0));
+        rig.Fix();
+        Assume.That(rig.Pipeline.PlannerDrive?.State, Is.EqualTo(PlannedDriveState.OnNoStretch), "a pass with no stretch");
+        rig.Manual(left: true);
+        var (why, nearest) = DriveToStop(rig, 400, () => rig.Position.Northing > TreeN + 10);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(ObstacleAhead));
+            Assert.That(nearest, Is.GreaterThan(5), "off well before the obstacle");
+        });
     }
 }
