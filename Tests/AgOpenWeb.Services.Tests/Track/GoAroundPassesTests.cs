@@ -519,6 +519,36 @@ public class GoAroundPassesTests
     }
 
     [Test]
+    public void A_pin_of_an_obstacle_no_longer_in_the_field_does_not_keep_the_tractor_steered_round_it()
+    {
+        // The pipeline keeps the bend, U-turns switched on with the search planner, while the tractor is steered round
+        // an obstacle beside it (SteeringRoundAnObstacle). A pin of an obstacle deleted or drawn again holds nothing:
+        // it is let go there, not only at the next bend asked for (Sourcery's second review of fork #677).
+        var (passes, field, track) = SpikeField();
+        var (d6, p6) = PassOf(track, 6);
+        var b6 = passes.For(track, d6, p6, field)!;
+        passes.Steered(track, d6, b6, EastingAt(b6.Points, 0), 0, travelHeading: 0);
+        Assert.That(passes.SteeringRoundAnObstacle(field), Is.True, "beside the obstacle, steered round it");
+
+        var redrawn = new BoundaryPolygon { AtObstacle = ObstacleAction.GoRound };
+        redrawn.SetCircle(new ObstacleCircle(39, 0, 2));
+        var without = field.InnerBoundaries[0];
+        field.InnerBoundaries[0] = redrawn;
+        Assert.Multiple(() =>
+        {
+            Assert.That(passes.SteeringRoundAnObstacle(field), Is.False, "drawn again: another obstacle");
+            Assert.That(passes.PinnedSide(0), Is.EqualTo(0), "its pin let go");
+        });
+
+        field.InnerBoundaries[0] = without;
+        passes.Steered(track, d6, passes.For(track, d6, p6, field), EastingAt(b6.Points, 0), 0, travelHeading: 0);
+        Assert.That(passes.SteeringRoundAnObstacle(field), Is.True, "pinned again");
+        field.InnerBoundaries.RemoveAt(0);
+        Assert.That(passes.SteeringRoundAnObstacle(field), Is.False, "deleted");
+        Assert.That(passes.SteeringRoundAnObstacle(null), Is.False, "no field");
+    }
+
+    [Test]
     public void An_obstacle_already_behind_the_tractor_is_not_pinned()
     {
         // Engaged, or moved onto the pass, in the bend's way back to the pass: nothing to hold.

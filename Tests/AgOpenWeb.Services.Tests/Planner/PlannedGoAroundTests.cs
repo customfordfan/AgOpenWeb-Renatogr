@@ -310,13 +310,20 @@ public class PlannedGoAroundTests
         try
         {
             Choose(rig, ObstacleAction.GoRound, hard: true);
-            for (int i = 0; i < 3; i++) rig.Fix();
-            Assert.Multiple(() =>
+            // The fix after the edit: its U-turn tick starts the planner again, and its guidance already bends the pass
+            // (the flag was set before the tick only, and the pass was left straight for that fix: Sourcery's second
+            // review of fork #677), and so do the fixes after it.
+            for (int i = 0; i < 3; i++)
             {
-                Assert.That(rig.Planner, Is.Null, "the planner is being made again");
-                Assert.That(rig.Pipeline.GoAround.ByThePlanner, Is.False, "no planner to go round it");
-                Assert.That(rig.Pipeline.GoAround.Current?.GoneRound, Does.Contain(0), "the pass bent round the tree");
-            });
+                rig.Fix();
+                Assert.Multiple(() =>
+                {
+                    Assert.That(rig.Planner, Is.Null, $"fix {i + 1}: the planner is being made again");
+                    Assert.That(rig.Pipeline.GoAround.ByThePlanner, Is.False, $"fix {i + 1}: no planner to go round it");
+                    Assert.That(rig.Pipeline.GoAround.Current?.GoneRound, Does.Contain(0),
+                        $"fix {i + 1}: the pass bent round the tree");
+                });
+            }
         }
         finally { rig.Service.ReleaseWorker(); }
         rig.Service.WaitIdle();

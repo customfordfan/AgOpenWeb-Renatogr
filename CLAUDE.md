@@ -2698,7 +2698,11 @@ until that obstacle is passed (`GoAroundPasses.SteeringRoundAnObstacle`: a pin n
 never jumps back onto the pass beside the tree. After Sourcery's review of fork #677 (13 Dec 2026): only while the planner
 can make the turn, as `UTurnStep` hands it the cycle's turns (it has its inputs and is made, not still being made after an
 edit or refused, and there is a turn line), or while a turn of the planner is driven; with no planner made the pass is bent
-as with U-turns off (with neither a bend nor a planner's turn, the tractor was steered straight on into a soft obstacle). A
+as with U-turns off (with neither a bend nor a planner's turn, the tractor was steered straight on into a soft obstacle).
+After its second review: set again from what the U-turn step did once it has ticked (`UTurnStep.PlannerMakesTheTurns`, the
+planner read once before its drive ticks), as the tick starts the planner again after an edit and the fix's guidance left
+the pass straight; and a pin of an obstacle no longer in the field as it was holds nothing
+(`SteeringRoundAnObstacle(boundary)` lets it go first). A
 hard Go around obstacle on an open pass is then one the pass turns at for
 the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
 fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is. **A turn of the

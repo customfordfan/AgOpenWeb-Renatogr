@@ -321,7 +321,10 @@ internal sealed class UTurnStep
         // (PlannedDrive), every fix: the automatic turn, the button's, and what the operator is told. Never both: a
         // turn the present method started (the button with nothing to plan in) is the present method's to its end,
         // and a turn of the drive's is the drive's to its end.
-        if (_drive != null && (_drive.Turning || (_planner!.HasInputs && !_youTurn.IsExecuting)))
+        // Whether the planner is made, read once before the drive ticks (fork only: PlannerMakesTheTurns below).
+        bool plannerMade = _planner?.Planner != null;
+        bool toTheDrive = _drive != null && (_drive.Turning || (_planner!.HasInputs && !_youTurn.IsExecuting));
+        if (toTheDrive)
         {
             youTurnTickEffects = _drive.Tick(in tickCtx, manualYouTurn, autoSteerEngaged, hasTickableTrack,
                 youTurnEnabled && hasValidHeadlandLine, guidance, _youTurn, _planner);
@@ -385,6 +388,9 @@ internal sealed class UTurnStep
             }
         }
 
+        PlannerMakesTheTurns = _drive is { Turning: true }
+            || (toTheDrive && plannerMade && youTurnEnabled && hasValidHeadlandLine);
+
         // U-turn sounds (#110); the audio service gates them on the U-turn sound setting.
         if (youTurnTickEffects?.TurnCreationFailedSound == true) _audioService.Play(SoundEffect.UTurnTooClose);
         if (youTurnTickEffects?.ApproachAlarmSound == true) _audioService.Play(SoundEffect.YouTurnApproach);
@@ -428,6 +434,15 @@ internal sealed class UTurnStep
 
     /// <summary>The turn being driven is the planner's.</summary>
     public bool PlannerTurning => _drive is { Turning: true };
+
+    /// <summary>
+    /// Whether this fix's turns were the search planner's to make, as the last <see cref="Tick"/> left them: one of
+    /// its turns driven, or the tick handed to it with the planner made (not still being made after an edit, nor
+    /// refused), automatic U-turns on and a turn line. The planner is read once before the drive ticks, so one its
+    /// worker makes after that counts from the next tick, as the drive takes it then. What
+    /// <c>GoAroundPasses.ByThePlanner</c> follows (fork only).
+    /// </summary>
+    public bool PlannerMakesTheTurns { get; private set; }
 
     /// <summary>The guidance ran off the end of the turn before the state machine's checks completed it.</summary>
     public YouTurnEffects CompleteFromGuidance(in YouTurnStateMachine.TickContext tickCtx, GuidanceWorkingState guidance) =>

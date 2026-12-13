@@ -105,15 +105,16 @@ public sealed class GoAroundPasses
     /// <summary>
     /// Whether the tractor is beside a Go around obstacle it is being steered round: a pin held and not yet passed.
     /// The pipeline keeps the bend then, U-turns switched on with the search planner, until the obstacle is passed.
+    /// A pin of an obstacle no longer in <paramref name="boundary"/> as it was (deleted, added before it, drawn again,
+    /// another choice, the field closed) is let go first, as the next bend would let it go: it holds nothing, and kept
+    /// it put the planner off for an obstacle that is not there (Sourcery on fork #677).
     /// </summary>
-    public bool SteeringRoundAnObstacle
+    public bool SteeringRoundAnObstacle(Boundary? boundary)
     {
-        get
-        {
-            foreach (var pin in _pins.Values)
-                if (!pin.Passed) return true;
-            return false;
-        }
+        if (_pins.Count > 0) DropPinsOfOtherObstacles(boundary);
+        foreach (var pin in _pins.Values)
+            if (!pin.Passed) return true;
+        return false;
     }
 
     /// <summary>
@@ -422,7 +423,7 @@ public sealed class GoAroundPasses
     // whatever obstacle is at that place. With an obstacle deleted, added before it, drawn again or
     // given another choice, that is another obstacle, or the same one with another outline: the
     // pin is let go (the tractor beside it still is pinned again from the bend steered).
-    private void DropPinsOfOtherObstacles(Boundary boundary)
+    private void DropPinsOfOtherObstacles(Boundary? boundary)
     {
         List<int>? gone = null;
         foreach (var (inner, pin) in _pins)

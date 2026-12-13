@@ -557,6 +557,16 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <summary>The drive with the search planner (UTurnStep), for tests that read its state; null with the planner off.</summary>
     internal YouTurn.PlannedDrive? PlannerDrive => _uTurnStep.Drive;
 
+    // GoAroundPasses.ByThePlanner, on the cycle's thread: off at once, on only once the tractor is not being steered
+    // round an obstacle beside it (a pin not yet passed, of an obstacle still in the field as it was), so the line
+    // under it never jumps back across the obstacle. Fork only.
+    private void SetGoAroundByThePlanner(bool byThePlanner, Boundary? boundary)
+    {
+        if (byThePlanner == _goAround.ByThePlanner) return;
+        if (byThePlanner && _goAround.SteeringRoundAnObstacle(boundary)) return;
+        _goAround.ByThePlanner = byThePlanner;
+    }
+
     /// <summary>The U-turn's working state, for tests that set a turn up (UTurnStep).</summary>
     internal YouTurnWorkingState YouTurnWorking => _uTurnStep.Working;
     /// <summary>The guidance step, for tests that read its working state or steering memory.</summary>
@@ -866,11 +876,13 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // around bend steers round the obstacle as with the method before it: with neither, the tractor was steered
         // straight on into a soft obstacle (Sourcery on fork #677). A turn of the planner being driven keeps it to its
         // end. Switched on while the tractor is steered round an obstacle beside it, the bend is kept until the
-        // obstacle is passed, so the line under the tractor never jumps back across it (fork only).
-        bool byThePlanner = _uTurnStep.Drive is { Turning: true }
-            || (youTurnEnabled && turnLine is { Count: >= 3 } && _uTurnStep.Planner is { HasInputs: true, Planner: not null });
-        if (byThePlanner != _goAround.ByThePlanner && (!byThePlanner || !_goAround.SteeringRoundAnObstacle))
-            _goAround.ByThePlanner = byThePlanner;
+        // obstacle is passed, so the line under the tractor never jumps back across it (fork only). Set here for what
+        // asks before the U-turn step (the way onto a line), and again from what the step did once it has ticked
+        // (UTurnStep.PlannerMakesTheTurns): its tick may start the planner again after an edit, or drop its turn, and
+        // the guidance below must bend the pass when the planner made no turn this fix (Sourcery on fork #677).
+        SetGoAroundByThePlanner(_uTurnStep.Drive is { Turning: true }
+            || (youTurnEnabled && turnLine is { Count: >= 3 } && _uTurnStep.Planner is { HasInputs: true, Planner: not null }),
+            boundary);
         bool isYouTurnTriggered = _uTurnStep.IsTriggered;
         bool isInYouTurn = _uTurnStep.IsExecuting;
         List<Vec3>? youTurnPath = _uTurnStep.TurnPath;
@@ -928,6 +940,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             headlandLine, _planningBudget, _simulatorTimeLapse ? SimulatorTimeLapse.Scale : 1.0,
             _lineEntryPath != null || _sideStepPath != null,
             out bool hasValidHeadlandLine, out bool hasTickableTrack, out var tickCtx);
+        SetGoAroundByThePlanner(_uTurnStep.PlannerMakesTheTurns, boundary); // fork only: as the step left it
 
         // Refresh the locals the downstream guidance branch reads — the tick
         // (or a drained intent above) may have updated them. CompleteTurn
