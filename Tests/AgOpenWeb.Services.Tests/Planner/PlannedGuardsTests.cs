@@ -319,7 +319,10 @@ public class PlannedGuardsTests
         // The same for the line along the headland (Sourcery's thirteenth review of fork #678): joined again at every fix,
         // its watch started again, and once the fence was within FaceFieldReach the line joined again faced out of the
         // field, whose wait started again too: AutoSteer was left on to the fence guard. The watches are kept; the line
-        // facing out of the field takes AutoSteer off within the waits a planner made again is given.
+        // facing out of the field takes AutoSteer off within the waits a planner made again is given. Joined again with the
+        // fence within FaceFieldReach the line always faces out of the field, so it is that watch, not the one along the
+        // headland, that stops it here (Sourcery's twentieth review: the test took either). The stop of the watch along the
+        // headland is held by the tests of a pass in the headland band below.
         using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 100000);
         Choose(rig, ObstacleAction.Turn);
         rig.PutAt(-16, new Vec3(PassEasting(rig) - 16 * 6, FenceN - 70, 0));
@@ -334,7 +337,7 @@ public class PlannedGuardsTests
         }
         Assert.Multiple(() =>
         {
-            Assert.That(why, Is.AnyOf(GpsPipelineService.LineAheadLeavesFieldReason, GpsPipelineService.HeadlandPassEndReason),
+            Assert.That(why, Is.EqualTo(GpsPipelineService.LineAheadLeavesFieldReason),
                 "off for the line running out of the field, not by the fence guard");
             Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 10), "room left to turn by hand before the north fence");
         });
@@ -1178,6 +1181,7 @@ public class PlannedGuardsTests
             Along.WithTrack, 0, 0, 100, 3.95, 1.25, false);
         long edges = (WorkCounters.Take() - before).PolygonEdges;
         Assert.That(hit, Is.EqualTo(-1), "clear of the wheels");
+        Assert.That(edges, Is.GreaterThan(0), "its outline walked: the U's box takes in every piece (Sourcery's twentieth review)");
         Assert.That(edges, Is.LessThanOrEqualTo(3 * strip.Count), "the outline walked once (and its index built once), not for every piece");
 
         // Two obstacles on the pass, the second in the list nearer: the first met along the pass is the one named.
