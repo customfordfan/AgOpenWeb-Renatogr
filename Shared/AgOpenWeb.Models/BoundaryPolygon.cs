@@ -46,6 +46,7 @@ public class BoundaryPolygon
         public required int GridOffsetE { get; init; } // makes grid indices non-negative
         public required int GridOffsetN { get; init; }
         public required long Outline { get; init; } // every corner, to the centimetre (OutlineStamp)
+        public required bool Finite { get; init; } // every corner a number (IsFinite); fork only
     }
 
     private Index? _index;
@@ -70,6 +71,7 @@ public class BoundaryPolygon
     {
         double minE = 0, maxE = 0, minN = 0, maxN = 0;
         long outline = points.Count;
+        bool finite = true;
         if (points.Count > 0)
         {
             minE = minN = double.MaxValue;
@@ -81,8 +83,22 @@ public class BoundaryPolygon
                 if (pt.Northing < minN) minN = pt.Northing;
                 if (pt.Northing > maxN) maxN = pt.Northing;
                 outline = Mix(Mix(outline ^ Cm(pt.Easting)) ^ Cm(pt.Northing));
+                if (!double.IsFinite(pt.Easting) || !double.IsFinite(pt.Northing)) finite = false;
             }
         }
+
+        // A corner that is no number (fork only): no grid or inside index is built (an infinite corner made the grid's
+        // loop run without end), so nothing is inside and no edge is found near a point; the fork's planner guard counts
+        // such an outline as met (IsFinite, BoxOverlaps). The app's own inputs never give one (a drawn corner is read
+        // only as a finite number, field.geojson holds no NaN): an outline made in code, or a file written elsewhere.
+        if (!finite)
+            return new Index
+            {
+                Source = points, Count = points.Count, Slabs = null, Clear = null,
+                MinEasting = minE, MaxEasting = maxE, MinNorthing = minN, MaxNorthing = maxN,
+                Grid = new Dictionary<(int, int), List<int>>(), GridOffsetE = 0, GridOffsetN = 0,
+                Outline = outline, Finite = false,
+            };
 
         // Grid-based spatial index for fast segment lookup
         var grid = new Dictionary<(int, int), List<int>>();
@@ -124,6 +140,7 @@ public class BoundaryPolygon
             MinEasting = minE, MaxEasting = maxE, MinNorthing = minN, MaxNorthing = maxN,
             Grid = grid, GridOffsetE = offsetE, GridOffsetN = offsetN,
             Outline = outline,
+            Finite = true,
         };
     }
 
@@ -150,6 +167,13 @@ public class BoundaryPolygon
     /// obstacle on every cycle a turn is planned (YouTurnCreationService.ObstacleStamp).
     /// </summary>
     public long OutlineStamp => Current().Outline;
+
+    /// <summary>
+    /// Whether every corner of the outline is a number (fork only): one that is not (NaN, infinity) can't be judged
+    /// against a place, so the planner's obstacle guard (<c>GpsPipelineService.ObstacleNearSegment</c>) counts such an
+    /// outline as met rather than as clear. Read from the polygon's index, so it costs nothing.
+    /// </summary>
+    public bool IsFinite => Current().Finite;
 
     /// <summary>
     /// Get segment indices near a point (from spatial index)
@@ -380,6 +404,10 @@ public class BoundaryPolygon
     {
         if (Points.Count == 0) return false;
         var index = Current();
+        // An outline with a corner that is no number has no box to judge by: it overlaps every box, so a look for an
+        // obstacle near a piece never passes it over as clear (Sourcery's fourteenth review of fork #678: its box, made
+        // of the corners that are numbers, left it out).
+        if (!index.Finite) return true;
         return index.MaxEasting >= minEasting && index.MinEasting <= maxEasting
             && index.MaxNorthing >= minNorthing && index.MinNorthing <= maxNorthing;
     }

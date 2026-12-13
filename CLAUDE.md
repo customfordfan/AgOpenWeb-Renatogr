@@ -1782,7 +1782,12 @@ the line's points replaced by an edit) keeps the watch running for it and its wa
 started afresh each time and was never over); the end of the planner's pass is where its point no longer moves
 (`PlannerPointStillM`), and only if the furthest point of the walk is there too: a step that came out short at a sharp
 bend or a hairpin was taken for the end, and the bend was looked past straight on; and a track width under 0 is none in the
-keep-outs (a profile file is not held to the screen's 0.2 to 20 m). Tests:
+keep-outs (a profile file is not held to the screen's 0.2 to 20 m). After its fourteenth review: a line steered with no
+point that is a number, or one that is not ahead within the reach, and an obstacle with a corner that is not a number,
+take AutoSteer off rather than pass as clear (`BoundaryPolygon.IsFinite`: such an outline overlaps every box, the guard
+counts it as met, and no grid or inside index is built for it, as an infinite corner made the grid's loop run without
+end; the app's own inputs never give one); and on a pass with no stretch no turn is laid out (the planner asks an end only
+for a stretch, and refuses a manual turn there, the rig not fitting), so the line steered is still looked at. Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1794,7 +1799,8 @@ one run; a stretch with no end, the nearer of two obstacles on one piece, a plac
 obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
 apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over;
 facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
-track width under 0),
+track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch),
+`PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
 `ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 

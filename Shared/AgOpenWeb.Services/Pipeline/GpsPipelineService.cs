@@ -1139,6 +1139,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// piece from the tractor to the line's point <see cref="ApproachAlong"/> ahead of its nearest point (the steering
     /// brings it onto the line within about that), so an obstacle between the tractor and the line, which the line
     /// itself goes by, is met (the walk started on the line and never looked at that way).
+    /// After its fourteenth review (13 Dec 2026): a line with no piece whose ends are numbers, or a point that is no
+    /// number ahead within the reach, names the first obstacle that counts, never a clear way.
     /// </summary>
     internal static int ObstacleAlongLine(Boundary boundary, List<Vec3> line, double easting, double northing,
         double headingRad, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
@@ -1154,7 +1156,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
             double d = (easting - pe) * (easting - pe) + (northing - pn) * (northing - pn);
             if (d < nearestD) { nearestD = d; nearest = i; nearestE = pe; nearestN = pn; nearestT = t; }
         }
-        if (nearest < 0) return -1;
+        // A line with no piece whose ends are numbers can't be walked: AutoSteer goes off, the first obstacle that counts
+        // named, as for a place that is no number (Sourcery's fourteenth review of fork #678: it was taken as clear).
+        if (nearest < 0) return FirstObstacleThatCounts(boundary);
         reach = HeldReach(reach);
         double hE = Math.Sin(headingRad), hN = Math.Cos(headingRad);
         int step, next;
@@ -1185,6 +1189,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double left = reach, fromE = nearestE, fromN = nearestN;
         while (left > 0 && next >= 0 && next < line.Count)
         {
+            // A point of the line ahead that is no number: the line can't be walked on from there, so the same
+            // (Sourcery's fourteenth review of fork #678: the walk went on past it as clear).
+            if (!IsFinitePoint(line[next])) return FirstObstacleThatCounts(boundary);
             double toE = line[next].Easting, toN = line[next].Northing;
             double len = Math.Sqrt((toE - fromE) * (toE - fromE) + (toN - fromN) * (toN - fromN));
             if (len > 1e-9) { dirE = (toE - fromE) / len; dirN = (toN - fromN) / len; }
@@ -1273,7 +1280,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// keep-out with no margin), <paramref name="softKeepOut"/> for one it may go over (the tractor's wheels). -1 for
     /// none. Two pieces that do not cross are nearest at an end of one of them. An obstacle whose bounding box is
     /// nowhere near the piece is left out before its edges are looked at (<see cref="BoundaryPolygon.BoxOverlaps"/>;
-    /// Sourcery's sixth review of fork #678). Nothing allocated. Fork only.
+    /// Sourcery's sixth review of fork #678). An outline with a corner that is no number is met by every piece
+    /// (<see cref="BoundaryPolygon.IsFinite"/>; its fourteenth review). Nothing allocated. Fork only.
     /// </summary>
     private static int ObstacleNearSegment(Boundary boundary, double ax, double ay, double bx, double by,
         double hardKeepOut, double softKeepOut, bool passesOverLow)
@@ -1311,6 +1319,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double minN = Math.Min(ay, by) - keep, maxN = Math.Max(ay, by) + keep;
         // An outline whose box is nowhere near: none of its edges looked at (Sourcery's sixth review of fork #678).
         if (!inner.BoxOverlaps(minE, maxE, minN, maxN)) return false;
+        // An outline with a corner that is no number can't be judged against the piece: met, never passed over as
+        // clear (Sourcery's fourteenth review of fork #678: its edges with no number were skipped).
+        if (!inner.IsFinite) return true;
         if (inner.IsPointInside(ax, ay) || inner.IsPointInside(bx, by)) return true;
         var pts = inner.Points;
         WorkCounters.PolygonEdges += pts.Count;
@@ -1339,7 +1350,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// </summary>
     private static double FirstContact(BoundaryPolygon inner, double ax, double ay, double bx, double by, double keep)
     {
-        if (inner.IsPointInside(ax, ay)) return 0;
+        if (!inner.IsFinite || inner.IsPointInside(ax, ay)) return 0;
         var pts = inner.Points;
         WorkCounters.PolygonEdges += pts.Count;
         double dx = bx - ax, dy = by - ay, best = double.PositiveInfinity;

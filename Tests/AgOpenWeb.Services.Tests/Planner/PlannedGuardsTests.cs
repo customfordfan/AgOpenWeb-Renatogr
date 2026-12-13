@@ -1156,4 +1156,67 @@ public class PlannedGuardsTests
             Assert.That(nearest, Is.GreaterThan(5), "off well before the obstacle");
         });
     }
+
+    [Test]
+    public void Geometry_that_is_no_number_is_never_taken_as_clear()
+    {
+        // Sourcery's fourteenth review of fork #678: a line steered with no point that is a number, or one that is not a
+        // number ahead within the reach, and an obstacle with a corner that is not a number, were all passed over as
+        // clear. Each now takes AutoSteer off (the first obstacle that counts, or the outline that can't be judged named).
+        var far = Squares(new[] { (60.0, 150.0) });
+        double nan = double.NaN, inf = double.PositiveInfinity;
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(nan, nan, 0), new(nan, nan, 0) }, 0, 0, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "no point of the line a number");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -20, 0), new(0, 5, 0), new(nan, nan, 0), new(0, 40, 0) },
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "a point that is no number 5 m ahead");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -20, 0), new(0, 5, 0), new(0, inf, 0) },
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(0), "a point at infinity ahead");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(far, new List<Vec3> { new(0, -20, 0), new(0, 40, 0), new(nan, nan, 0) },
+            0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(-1), "past the reach: not looked at, the line clear");
+
+        var line = new List<Vec3> { new(0, -20, 0), new(0, 40, 0) };
+        foreach (double bad in new[] { nan, inf })
+        {
+            var outline = new List<BoundaryPoint> { new(50, 50, 0), new(51, 50, 0), new(51, bad, 0), new(50, 51, 0) };
+            Assert.That(GpsPipelineService.ObstacleAlongLine(far, line, 0, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(-1), "clear");
+            Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (60.0, 150.0) }, outline), line, 0, 0, 0, 15, 3.95, 1.25, false),
+                Is.EqualTo(1), $"an obstacle 50 m away with a corner at {bad}: met");
+            Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 5.0) }, outline), line, 0, 0, 0, 15, 3.95, 1.25, false),
+                Is.EqualTo(1), $"of it and one 5 m ahead, the one with a corner at {bad}, met at once, is named");
+        }
+    }
+
+    [Test]
+    public void On_a_pass_with_no_stretch_no_turn_is_laid_out_and_the_line_is_still_looked_at()
+    {
+        // Sourcery's fourteenth review of fork #678 asked whether a turn laid out on a pass with no stretch is stopped by
+        // the line it leaves. None is laid out there: the planner asks an end only for a stretch (a turn planned before a
+        // lateral move, a nudge or another track is dropped), and a pass with no stretch is one the rig does not fit, so
+        // the manual turn asked there is refused ("no room") and the line is still looked at: the tenth review's pass and
+        // post, the planner answering. A manual turn the planner does answer is driven at once (PlannedDrive.StartManual),
+        // published as being driven in the same cycle, before the look, which leaves a turn being driven alone.
+        const double e = 199, size = 0.4;
+        var post = new List<Vec2> { new(e - size, TreeN - size), new(e + size, TreeN - size), new(e + size, TreeN + size), new(e - size, TreeN + size) };
+        using var rig = new PlannedTurnRig(Case(obstacle: post));
+        Choose(rig, ObstacleAction.Turn);
+        int pass = rig.Planner!.PassRange!.Value.Highest + 1;
+        rig.PutAt(pass, new Vec3(e, TreeN - 25, 0));
+        rig.Fix();
+        Assume.That(rig.Pipeline.PlannerDrive?.State, Is.EqualTo(PlannedDriveState.OnNoStretch), "a pass with no stretch");
+        rig.Manual(left: true);
+        string? why = null;
+        bool laidOut = false;
+        for (int i = 0; i < 400 && why == null && rig.Position.Northing < TreeN + 10; i++)
+        {
+            var r = rig.Fix();
+            laidOut |= rig.Pipeline.YouTurnWorking.TurnPath != null;
+            if (!rig.AutoSteerOn) why = r.DisengageReason;
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(rig.Notices.Select(n => n.Text), Has.Some.Contains("no room to turn here"), "the manual turn refused");
+            Assert.That(laidOut, Is.False, "no turn laid out on the pass with no stretch");
+            Assert.That(why, Is.EqualTo(ObstacleAhead), "the line looked at, off before the post");
+        });
+    }
 }

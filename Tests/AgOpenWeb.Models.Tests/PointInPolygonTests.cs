@@ -210,4 +210,31 @@ public class PointInPolygonTests
         square.Points = new List<BoundaryPoint> { new(20, 20, 0), new(30, 20, 0), new(30, 30, 0) };
         Assert.That(square.BoxOverlaps(2, 3, 2, 3), Is.False, "follows its points");
     }
+
+    [TestCase(double.NaN)]
+    [TestCase(double.PositiveInfinity)]
+    [TestCase(double.NegativeInfinity)]
+    public void An_outline_with_a_corner_that_is_no_number_is_not_finite_and_overlaps_every_box(double bad)
+    {
+        // Fork only, Sourcery's fourteenth review of fork #678: its box, made of the corners that are numbers, left it out
+        // of the planner's obstacle guard as clear; an infinite corner made the index's grid run without end. Such an
+        // outline is not finite, overlaps every box (the guard counts it as met) and has nothing inside it.
+        var square = new BoundaryPolygon
+        {
+            Points = new List<BoundaryPoint> { new(0, 0, 0), new(10, 0, 0), new(10, bad, 0), new(0, 10, 0) },
+        };
+        Assert.Multiple(() =>
+        {
+            Assert.That(square.IsFinite, Is.False);
+            Assert.That(square.BoxOverlaps(500, 600, 500, 600), Is.True, "a box far away");
+            Assert.That(square.IsPointInside(5, 5), Is.False, "nothing inside");
+        });
+        square.Points = new List<BoundaryPoint> { new(0, 0, 0), new(10, 0, 0), new(10, 10, 0), new(0, 10, 0) };
+        Assert.Multiple(() =>
+        {
+            Assert.That(square.IsFinite, Is.True, "every corner a number again");
+            Assert.That(square.BoxOverlaps(500, 600, 500, 600), Is.False);
+            Assert.That(square.IsPointInside(5, 5), Is.True);
+        });
+    }
 }
