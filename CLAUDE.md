@@ -2836,10 +2836,18 @@ cycle its path is first seen): the fork's check for an obstacle changed under a 
 compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer
 went off with "Inner 1 changed under the turn" as the planner's first way round began; stamped as it started (the first
 fix), an obstacle edited after the turn was planned and before it started was taken as one it was made with (Sourcery on
-fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. Tests:
+fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. **The fix a turn of the
+planner ends on is the planner's** (13 Dec 2026, the farm jobs after fork #678): its link finds no place for that fix (a
+turn was being driven as it began), so it counted as a fix with no planner, the pass was bent round the Go around obstacles
+for it, and the pin of the bend round the next one kept it bent until that one was passed (`SetGoAroundByThePlanner`): the
+tractor was steered along the bend while the planner turned at the end of its stretch, the planner's next turn was passed
+by ("past the end of this pass, at an obstacle"), and the net under a bend (a Go around obstacle straight ahead with the
+tractor 1.5 m off the line) took AutoSteer off just after a way round (Couto da Ribeira's drill job ended at 39.8 %).
+`UTurnStep.PlannerMakesTheTurns` counts that fix for the planner that made the turn (`turnEndedHere`), and the net is not
+used with the planner's look (`plannersLook`: no bend to be off). Tests:
 `PlannedGoAroundTests` (the same drive with the tree chosen Go around or U-turn, U-turns off, switched on beside the tree,
 too near for a way round, a hard tree driven round, an obstacle changed under the planner's turn or added before it starts,
-the planner being made again), `GoAroundPassesTests` (`With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is`),
+the planner being made again, six trees driven through several turns), `GoAroundPassesTests` (`With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is`),
 `FenceCornersTests` (`With_the_search_planner_a_corner_of_the_fence_is_not_gone_round`).
 
 **Round obstacles in the boundary menu** (*+ Circles*, *Move*, *Round*, the diameter box; `js/hud-tools.js`,

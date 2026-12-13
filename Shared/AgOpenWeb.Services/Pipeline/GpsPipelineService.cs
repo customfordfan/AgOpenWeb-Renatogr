@@ -2047,7 +2047,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // (Sourcery's nineteenth review of fork #678: on a lap a tractor backing away from an obstacle in front of it
             // was stopped).
             bool plannersLook = _goAround.ByThePlanner && track is { IsClosed: false };
-            int inner = !plannersLook
+            // On the fix one of the planner's turns ends on, the planner has no place to look from (HerePlanner is none:
+            // a turn was being driven as the fix began), so this method's look is made for that fix, as it was before
+            // that fix counted for the planner (Sourcery's third review of fork #679); the passes stay unbent.
+            bool plannerLooks = plannersLook && _uTurnStep.HerePlanner != null;
+            int inner = !plannerLooks
                 ? (_poseStep.IsReverse ? -1
                     : _youTurnStateMachine.ObstacleAheadWithoutTurn(in tickCtx, _uTurnStep.Working, reach, _goAround.CurrentBlocked))
                 : PlannerObstacleWithoutTurn(boundary, track, reach, driftedEasting, driftedNorthing, headingRad, pos.Speed, config);
@@ -2080,7 +2084,16 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // reach is off that line. Off it by more than the safety margin (the room the bend
             // gave the implement is spent) AutoSteer goes off with the alarm; a tractor on the
             // line, or lagging it a little on the way into the bend, drives on.
-            else if (!_uTurnStep.IsExecuting && Math.Abs(_guidance.LastLineXte) > GoAroundOffLine)
+            // Not with the planner's look (fork only): the planner goes round the obstacle with a turn of its own and no
+            // open pass is bent, so there is no bend for the tractor to be off. Just after one of its ways round, the
+            // tractor comes back onto the pass at an angle, more than the margin off it with a Go around obstacle
+            // straight ahead of where it points, and AutoSteer went off ("Inner N ahead and the tractor off the line
+            // round it": the farm jobs on 13 Dec 2026, R33 R34 R43 R44, each engaged again dropped at once). An obstacle
+            // the planner has no turn before is the planner's look's (PlannerObstacleWithoutTurn, above); a hard one the
+            // implement heads into, the hard obstacle guard's. On the fix one of the planner's turns ends on its look has
+            // no place to look from (plannerLooks, above), so the net still runs then, the off-line measured from the
+            // unbent pass the turn has just handed back to (Sourcery on fork #679).
+            else if (!plannerLooks && !_uTurnStep.IsExecuting && Math.Abs(_guidance.LastLineXte) > GoAroundOffLine)
             {
                 int round = _goAround.ObstacleAhead(boundary, driftedEasting, driftedNorthing, headingRad, reach);
                 if (round >= 0)
