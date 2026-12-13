@@ -31,7 +31,9 @@ public static class VehicleProfileJsonService
     public static bool Exists(string vehiclesDirectory, string profileName)
         => File.Exists(GetJsonPath(vehiclesDirectory, profileName));
 
-    public static void Save(string vehiclesDirectory, string profileName, ConfigurationStore store)
+    /// <summary>Writes the profile; false when its file was left as it is (a newer build's format, which this build would
+    /// cut down to what it reads; fork: told so the caller does not say "saved", Sourcery on fork #674).</summary>
+    public static bool Save(string vehiclesDirectory, string profileName, ConfigurationStore store)
     {
         if (!Directory.Exists(vehiclesDirectory))
             Directory.CreateDirectory(vehiclesDirectory);
@@ -40,8 +42,9 @@ public static class VehicleProfileJsonService
         // mid-write can never leave a truncated profile that loads as defaults.
         var path = GetJsonPath(vehiclesDirectory, profileName);
         // A profile from a newer build is left as it is: this build would drop what it doesn't read.
-        if (HitchMigration.IsNewerFormat(path)) return;
+        if (HitchMigration.IsNewerFormat(path)) return false;
         AtomicJsonFile.WriteJson(path, ToDto(store), Options);
+        return true;
     }
 
     public static bool Load(string vehiclesDirectory, string profileName, ConfigurationStore store)

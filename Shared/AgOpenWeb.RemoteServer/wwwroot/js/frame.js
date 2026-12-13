@@ -202,6 +202,7 @@ function skFrame(ts) {
     renderCampad();
     renderCharts();
     renderRollCorr();
+    renderTractorTurn();
     renderOffsetFix();
   } catch (e) {
     const msg = String(e && e.message || e);

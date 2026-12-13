@@ -23,7 +23,8 @@ public static class CalibrationKinds
     /// <summary>A trailed implement's roll zero, measured standing one way and turned round (fork only).</summary>
     public const string ImplementRollZero = "implementRollZero";
     /// <summary>The tractor's roll zero, measured standing one way and turned round with the rear wheels on the same marks
-    /// (the steer wizard's Roll step; fork only).</summary>
+    /// (the steer wizard's Roll step, or the Tractor Roll Zero card opened from Roll Correction or Vehicle › Roll; its
+    /// value <c>onTheCard</c> says which: true the card, false the wizard; fork only).</summary>
     public const string RollZeroTurned = "rollZeroTurned";
 
     /// <summary>The calibration's name as the operator knows it (the step's or the panel's title).</summary>

@@ -112,9 +112,19 @@ public static partial class RemoteServerWiring
                     // A GPS on a trailed implement, UDP 9990 (fork only): Network IO's numbers, the Tick's implement and
                     // its roll zero by turning round (implGps.rollZeroTurn, told by its own toast).
                     var implementGps = services.GetRequiredService<AgOpenWeb.Services.Implement.ImplementGpsService>();
-                    // the steer wizard's Roll step zeroes the roll by turning round with it (fork only; a rig may have none)
+                    // the steer wizard's Roll step zeroes the roll by turning round with it, and so does the Tractor Roll
+                    // Zero card (Tools › Roll Correction, Vehicle › Roll), whose words are toasts (fork only; a rig may
+                    // have none)
                     var tractorRollTurn = services.GetService<AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService>();
                     implementGps.Notice += msg => server.ShowToast(msg);
+                    if (tractorRollTurn != null)
+                    {
+                        tractorRollTurn.Ended += e =>
+                        {
+                            if (e.Place == AgOpenWeb.Services.AutoSteer.TractorRollTurnPlace.RollCard) server.ShowToast(e.Say);
+                        };
+                        server.TractorRollTurnProvider = () => TractorRollTurnDtoOf(tractorRollTurn.View);
+                    }
                     server.CommandHandler = (cmd, arg) =>
                         dispatcher.Post(() =>
                         {
@@ -337,14 +347,10 @@ public static partial class RemoteServerWiring
                                     // Mirrors RollCalibrationStepViewModel.ZeroRollCommand
                                     // (RollZero += LiveRoll; LiveRoll is already post-calibration
                                     // so the running offset accumulates correctly on repeat presses).
-                                {
-                                    var rollStore = services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>();
-                                    var rollState = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>();
-                                    rollStore.Ahrs.RollZero += rollState.Vehicle.Roll;
-                                    var cfg = services.GetRequiredService<AgOpenWeb.Services.Interfaces.IConfigurationService>();
-                                    cfg.SaveProfiles(rollStore.ActiveVehicleProfileName, rollStore.ActiveToolProfileName);
+                                    // Vehicle › Roll's Zero Now sends it too (fork: TractorRollTurnZeroService.ZeroNow).
+                                case "roll.turnRound": // the Tractor Roll Zero card (fork only): watch, close, start, second, cancel
+                                    if (ApplyRollCommand(services, tractorRollTurn, cmd, arg) is { } rollSay) server.ShowToast(rollSay);
                                     return;
-                                }
                                 case "heading.resetDirection": // tap on the vehicle (AgOpenGPS "Reset Direction");
                                     // Tier-2: it changes the heading the steering uses.
                                     services.GetRequiredService<AgOpenWeb.Services.Interfaces.IGpsHeadingFusionService>().ResetDirection();

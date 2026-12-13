@@ -332,6 +332,15 @@ public sealed class RemoteServerHost
     }
     private Func<(int Work, double AppliedDeg)>? _steerTrimProvider;
 
+    /// <summary>The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only), in every Status
+    /// frame.</summary>
+    public Func<TractorRollTurnDto?>? TractorRollTurnProvider
+    {
+        get => _broadcaster?.Projector.TractorRollTurnProvider;
+        set { _tractorRollTurnProvider = value; if (_broadcaster is not null) _broadcaster.Projector.TractorRollTurnProvider = value; }
+    }
+    private Func<TractorRollTurnDto?>? _tractorRollTurnProvider;
+
     /// <summary>... and its roll for the roll gauge, in every Tick (NaN while it is not heard).</summary>
     public Func<double>? ImplementRollProvider
     {
@@ -449,6 +458,7 @@ public sealed class RemoteServerHost
         _broadcaster.Projector.ImplementPoseProvider = _implementPoseProvider;
         _broadcaster.Projector.ImplementRollProvider = _implementRollProvider;
         _broadcaster.Projector.SteerTrimProvider = _steerTrimProvider;
+        _broadcaster.Projector.TractorRollTurnProvider = _tractorRollTurnProvider;
         _broadcaster.Projector.TramLinesProvider = _tramLinesProvider;
 
         // Control authority → broadcast state to clients + drive the native banner;

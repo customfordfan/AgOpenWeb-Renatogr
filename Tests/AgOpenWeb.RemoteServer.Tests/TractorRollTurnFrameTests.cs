@@ -220,6 +220,8 @@ public class TractorRollTurnFrameTests
         script.AppendLine(Function(network, "function drawRollTurnBox(", "\n}\n"));
         script.AppendLine(Function(wizards, "function wzRollTurn(", "\n}\n"));
         script.AppendLine(Function(wizards, "function wzRenderRollTurn(", "\n}\n"));
+        script.AppendLine(Function(wizards, "function tractorTurnTexts(", "\n}\n"));
+        script.AppendLine(Function(wizards, "function tractorTurnBox(", "\n}\n"));
         script.AppendLine("""
             const els = {};
             for (const m of wzRollTurn().matchAll(/id="([^"]+)"[^>]*?(hidden)?>/g))

@@ -48,6 +48,7 @@ public class ConfigurationService(
     /// <inheritdoc/>
     public bool LastToolSettingsFromVehicle { get; private set; }
 
+
     #region Profile Management
 
     public IReadOnlyList<string> GetAvailableProfiles()
@@ -228,12 +229,26 @@ public class ConfigurationService(
         return true;
     }
 
-    public void SaveProfiles(string vehicleName, string toolName)
+    public void SaveProfiles(string vehicleName, string toolName) =>
+        SaveProfiles(vehicleName, toolName, new ProfilesSaveOutcome());
+
+    /// <inheritdoc/>
+    public void SaveProfiles(string vehicleName, string toolName, ProfilesSaveOutcome outcome)
     {
-        profileService.Save(vehicleName, Store);
+        // fork: whether the vehicle profile was written is told to this save's caller: not until its save says so (a
+        // save that throws before it, or leaves a newer build's file as it is, is no save), and so after it whatever the
+        // tool profile's and the AutoSteer settings' saves do; in the caller's own object, never in one every save
+        // shares (Sourcery on fork #674)
+        outcome.VehicleProfileNotSaved = true;
+        outcome.ProfilesWritten = false;
+        bool vehicleWritten = profileService.Save(vehicleName, Store);
+        outcome.VehicleProfileNotSaved = !vehicleWritten;
         toolProfileService.Save(toolName, Store);
         SaveAutoSteerConfig(vehicleName);
-        Store.HasUnsavedChanges = false;
+        // past the saves: a throw from here on is a subscriber's of the notices below, not a file (Sourcery on fork #674)
+        outcome.ProfilesWritten = true;
+        // a vehicle profile not written leaves what was changed unsaved (Sourcery on fork #674)
+        if (vehicleWritten) Store.HasUnsavedChanges = false;
         Store.OnProfileSaved();
         ProfileSaved?.Invoke(this, vehicleName);
     }

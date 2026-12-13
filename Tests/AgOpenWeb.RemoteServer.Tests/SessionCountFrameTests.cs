@@ -25,8 +25,10 @@ namespace AgOpenWeb.RemoteServer.Tests;
 [TestFixture]
 public class SessionCountFrameTests
 {
-    /// <summary>The Status frame's tail bytes this adds, last.</summary>
+    /// <summary>The Status frame's tail bytes this adds.</summary>
     public const int TailBytes = 8 + 8;
+    /// <summary>From where they start to the frame's end: they and every field written after them.</summary>
+    public const int ToEnd = TailBytes + TractorRollTurnCardTests.TailBytes;
 
     private static readonly StatusDto Base = Projector().BuildStatus();
 
@@ -54,16 +56,18 @@ public class SessionCountFrameTests
     private static byte[] Status(FieldDataDto? card) => WireCodec.EncodeStatus(Base with { FieldData = card });
 
     [Test]
-    public void The_ground_and_the_work_since_the_app_opened_are_the_Status_frame_s_last_sixteen_bytes()
+    public void The_ground_and_the_work_since_the_app_opened_are_sixteen_bytes_of_the_Status_frame_s_tail()
     {
         byte[] early = Status(Card(0, 0)), late = Status(Card(2_900, 720));
+        int at = late.Length - ToEnd;
         Assert.Multiple(() =>
         {
-            Assert.That(BitConverter.ToDouble(late, late.Length - 16), Is.EqualTo(2_900), "the ground painted, m²");
-            Assert.That(BitConverter.ToDouble(late, late.Length - 8), Is.EqualTo(720), "the work, seconds");
+            Assert.That(BitConverter.ToDouble(late, at), Is.EqualTo(2_900), "the ground painted, m²");
+            Assert.That(BitConverter.ToDouble(late, at + 8), Is.EqualTo(720), "the work, seconds");
             Assert.That(early.Length, Is.EqualTo(late.Length), "always written");
-            Assert.That(late[..^TailBytes], Is.EqualTo(early[..^TailBytes]),
+            Assert.That(late[..^ToEnd], Is.EqualTo(early[..^ToEnd]),
                 "every byte before them as before: a page from before them reads the frame as it did");
+            Assert.That(late[^(ToEnd - TailBytes)..], Is.EqualTo(early[^(ToEnd - TailBytes)..]), "and every byte after them");
         });
     }
 
@@ -73,8 +77,8 @@ public class SessionCountFrameTests
         byte[] frame = Status(null);
         Assert.Multiple(() =>
         {
-            Assert.That(BitConverter.ToDouble(frame, frame.Length - 16), Is.NaN);
-            Assert.That(BitConverter.ToDouble(frame, frame.Length - 8), Is.NaN);
+            Assert.That(BitConverter.ToDouble(frame, frame.Length - ToEnd), Is.NaN);
+            Assert.That(BitConverter.ToDouble(frame, frame.Length - ToEnd + 8), Is.NaN);
         });
     }
 
@@ -85,7 +89,7 @@ public class SessionCountFrameTests
         Assert.Multiple(() =>
         {
             Assert.That(RunTransport(frame), Is.EqualTo("session=2900 in 720 work=5400|"));
-            Assert.That(RunTransport(frame[..^TailBytes]), Is.EqualTo("session=undefined in undefined work=5400|"),
+            Assert.That(RunTransport(frame[..^ToEnd]), Is.EqualTo("session=undefined in undefined work=5400|"),
                 "a host from before them: not known, and the rest read as before");
         });
     }

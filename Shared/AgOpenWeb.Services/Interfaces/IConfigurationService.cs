@@ -97,6 +97,16 @@ public interface IConfigurationService
     void SaveProfiles(string vehicleName, string toolName);
 
     /// <summary>
+    /// <see cref="SaveProfiles(string, string)"/>, telling <paramref name="outcome"/> what it wrote as it goes: whether
+    /// the vehicle profile was written, and whether it got through its saves, so a throw still says which (one of a newer
+    /// build's format is never written by this one, which would drop what it does not read). Fork only: a caller that
+    /// tells the operator a value was saved with the vehicle profile saves with this (Sourcery on fork #674: the tractor's
+    /// roll zero card said "saved" over such a file, and the zero was gone at the next start; read from properties every
+    /// save shared, a save made while another ran could change the answer).
+    /// </summary>
+    void SaveProfiles(string vehicleName, string toolName, ProfilesSaveOutcome outcome);
+
+    /// <summary>
     /// Saves the live settings under these names and makes them the active pair, so the
     /// next changes and saves go to them ("New" in the picker: save as). The profiles in
     /// use before keep what they last saved.
@@ -206,7 +216,11 @@ public interface IConfigurationService
     event EventHandler<string>? ProfileLoaded;
 
     /// <summary>
-    /// Raised when a profile is saved
+    /// Raised when a profile save has run. The settings in use are as before it, so its subscribers (the section
+    /// dimensions sent to the module, the profile's name on the screen, the machine kept in the job) read them, never
+    /// whether a file was written: a vehicle profile of a newer build's format is left as it is and the tool profile
+    /// and the AutoSteer settings are still saved, and a caller that tells the operator "saved" saves with a
+    /// <see cref="ProfilesSaveOutcome"/> (fork; Sourcery on fork #674).
     /// </summary>
     event EventHandler<string>? ProfileSaved;
 

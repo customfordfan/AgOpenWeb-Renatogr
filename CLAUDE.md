@@ -326,7 +326,8 @@ with a section on (f64 each), then the implement's roll zero by turning round (u
 and spot (u8, f32, f32, f32), then where a trailed implement's sections are placed (u8, f32), then Smart WAS's share with a
 section on and its samples left out, not straight and for the GPS fix (f32, i32, i32), then the implement's own steer angle in
 work (u8, i32, f32, f32, i32, u8, f32: *Each implement's own steer angle in work*, below), then the ground painted and the
-work time since the app was opened (f64, f64: *The field card's Session row*, below). **The Config frame has a tail too**
+work time since the app was opened (f64, f64: *The field card's Session row*, below), then the tractor's roll zero card
+(u8, u8, f32, f32, u8, f32, f32, f32: *The tractor's roll zero by turning round*, its card, below). **The Config frame has a tail too**
 (5 Dec 2026, after the buttons hidden; so far the field card's background, i32, then the tool's steer angle in work, f64): a setting added from then on goes there, last, whatever part of the frame it belongs to. Fork #568
 first wrote those inside the field data block and the Display part, and a page from before it (a tab left open over an
 update of the host) read every field after them from the wrong place (Sourcery on fork #568; `FieldCardFrameTests`).
@@ -557,6 +558,72 @@ roll of 0), and the tools' parser (`NmeaParserServiceFast.ParseSpan`) gives the 
 `ImplementRollTurnZeroTests` (Models: the tractor's spot), `TractorRollTurnZeroTests` (Services: through the step),
 `ImuRollTests` (the roll a fix carries, read or not), `TractorRollTurnFrameTests` (RemoteServer: the frame, `transport.js`,
 the box and the page's `renderWizard` in node).
+**The tractor's own card** (12 Dec 2026; the same tester: the button belongs beside the other zeros too, not only in the
+wizard): Tools › Utilities › Roll Correction's *Zero by turning round…* (`#rc-turn`, beside *Zero Roll*) and Vehicle › Roll's
+(`#vc-rollturn`, beside *Zero Now*) open the Tractor Roll Zero card (`#tractorturn`, `renderTractorTurn` in
+`js/hud-tools.js`, drawn every frame from `js/frame.js`; a sub-panel with no scrim, so the map shows while the tractor is
+turned round; Back goes to the panel it was opened from), which runs the same service with its own place
+(`TractorRollTurnPlace`: `SteerWizard`, `RollCard`; `roll.turnRound|watch|close|start|second|cancel`,
+`RemoteServerWiring.ApplyTractorRollTurnCommand`). The card open on the screen in control says so every second
+(`watch`, `TractorRollTurnZeroService.WatchCard`), and the service looks at the fixes while the Roll step or the card is
+shown; a run stops when the place it was started in goes (the step left, the card closed with `close`, or not heard from
+for `CardWatchMs`, 5 s: a screen gone without closing it; a `watch`, `start` or `second` that comes after that, before the
+5 Hz look, stops it first), not when the other one does, and a start in one place while a
+run of the other is under way is refused. A zero kept by a run started on the card is saved with the vehicle profile at
+once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves, on the host loop as every profile save; one that can't be saved is said so, and so is a vehicle profile of a newer build's format, which the save leaves as it is: `ProfilesSaveOutcome.VehicleProfileNotSaved`, this save's own answer (`IConfigurationService.SaveProfiles` with an outcome, never a property every save shares: Sourcery's sixteenth review), from the vehicle profile's own save, `IVehicleProfileService.Save` false; a save that throws after the vehicle profile was written is told as saved, with what failed: Sourcery on fork #674) and told as
+a toast (`Ended` with its `Place`); one started in the wizard is saved when the wizard ends, and the wizard's step takes a
+zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
+Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`, `TractorRollTurnZeroService.ZeroNow`: commands
+stay thin; both commands go through one door, `ApplyRollCommand`, which the tests drive through the wiring's handler; a
+backend without the service, a rig's own, refuses them, `RemoteServerWiring.NoRollZeroService`, as nothing there hears the
+roll as sent) wait for a run under way, as the wizard's does (a zero found by the last fix is
+told first, one under way is not put over), and now keep a calibration record (`ZeroNowRecord`: the roll read, the zero
+before and after, *Invert roll*, the roll as sent and how many fixes gave it), and say when the zero was not saved (a toast; saved, nothing more is said, as before). A
+save that failed is told by its kind (`TractorRollTurnZeroService.WhyNotSaved`: no permission, the disk refused it, an
+error), never the exception's own text, which can name the data folder and goes to every screen, an observer too; the
+log has the whole exception. A vehicle profile not written leaves `ConfigurationStore.HasUnsavedChanges` as it was
+(`SaveProfiles`), and `ProfileSaved` is still raised: its subscribers read the settings in use, never whether a file was
+written (`IConfigurationService.ProfileSaved`). After Sourcery's fifth review of fork #674 (12 Dec 2026): a zero set (Zero
+Now, a zero kept by turning round) marks the settings changed (`ConfigurationStore.MarkChanged`), so one the save did not
+write still shows unsaved; Zero Now while the wizard's Roll step is shown is the step's zero too (`ZeroNowSet`), as a zero
+kept on the card is, so leaving the step never puts its older zero back; a fix heard before the card or the step was shown
+again (its thread held up) is let go under the gate (`_watchFromMs`; the rule takes none heard before its way's press
+either); and a host without the service sends the card's place as `TractorRollTurnDto.NoService` (255), so the card says
+so and offers no Start. After its sixth review (12 Dec 2026): Zero Now or the step's Zero Roll pressed as a run's first
+way is told says the run is under way (it said nothing). After its seventh review (12 Dec 2026): a save that threw after
+every file was written (a subscriber of its notice) is told as a save (`ProfilesSaveOutcome.ProfilesWritten`; it was
+told as the tool profile or the AutoSteer settings not saved). After its eighth review (12 Dec 2026): a card not heard from for `CardWatchMs` gives its run no more fixes, before the 5 Hz look stops it (`OnFix` reads the lease under the gate: a last fix kept a zero and saved it with the card gone), and Zero Now or the step's Zero Roll pressed as a refusal or a stop is told sets its own zero after it (`Deliver(out bool zeroKept)`: only a zero kept by turning round is not put over; the press was dropped). After its ninth review (12 Dec 2026): a run is started only by the wizard or the card (`Begin` throws for any other place: `None` was taken for the wizard's, and neither place let its run go), and the roll's commands are tested through the handler the wiring registers on the web server, on the backend the heads build (`TractorRollZeroCommandHandlerTests`: a test reading its lines did not hold). After its tenth to twelfth reviews (12 Dec 2026): Zero Now and the wizard step's Zero Roll take the zero from the roll as
+the receiver or the IMU sent it, before *Invert roll* and the zero (`GpsData.RollSent`, kept as each fix is published:
+`VehicleState.RollSent`, set by `NmeaParserServiceFast.CalibrateRoll` before `ApplyAhrsRollCalibration`, and the IMU's raw
+roll in `AutoSteerService.FixRoll`): the service keeps the last fixes' (`KeepRollSent`, on the receive thread under its own
+lock, added up by the 10 ms they were measured in, `LevelRollStretchMs`, so the whole second is there at any fix rate,
+Sourcery's seventeenth review) and the zero is the one that makes their mean over the last second read 0° (`TryLevelRoll`, `LevelRollWindowMs`,
+1 s; a roll kept by when it was measured, a steer module's or an IMU module's carried by the fixes after it going by its own age, `GpsData.RollSentAgeMs`, and each kept roll judged on its own with the clock read under the lock, Sourcery's sixteenth review; `LevelZero`: the roll as sent, or its opposite with *Invert roll*). The run by turning round
+takes each fix's roll as sent too (`FixOf`: taken back from the calibrated roll with the run's settings, a fix calibrated
+with the settings before a change was another roll), a snapshot's roll is none once the last fix is a second old
+(`AutoSteerService.FixRoll`: the state kept the last sentence's roll, and a PGN 253 switch change with the GPS silent read
+it as now), and the snapshots are numbered and read in one step (`NotifyStateUpdated`, so a higher number read the state
+later; Sourcery's seventeenth review; its eighteenth: a test holds one there while the GPS thread publishes, through
+`AutoSteerService.SnapshotNumbered` (its twentieth: only once the GPS thread has come to its own, `SnapshotWanted`, and is seen blocked there), and the rolls' ages go by `AutoSteerService.RollClock`, which the tests move on
+instead of sleeping; its nineteenth: a snapshot takes the roll the last fix was published with, put down with its time as
+the fix is published, never the state the parser is writing, and the IMU's roll with its time, under one gate,
+`AutoSteerService.PutFixRoll`, `_rollGate`; every sentence that gives a fix sets or clears its own roll). It was the roll the screen showed added to the zero,
+so a double tap, a command sent again, a roll the screen read with the zero or *Invert roll* before a change, a fix
+calibrated with the settings before it, or a GPS gone silent added a roll twice or an old one (a count of the fixes heard
+since a change, then a wait of 1.5 s, were tried first and each left a way in). Now a second press gives the same zero,
+and with no roll heard in the last second it is refused (`NoRollHeard`) and nothing changes; the wizard's Roll step follows a
+roll zero or Invert roll set in the settings by anything else while it is shown (a profile loaded), so leaving it never
+writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll read with the roll zero
+and *Invert roll* in force and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`,
+Sourcery's thirteenth review; one calibrated with the settings before, made before a change and handed over after it, is none
+either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth; one made before the state kept, handed over after it by another of the threads that make them, is left out by its number, `VehicleStateSnapshot.Number`, the fifteenth; a newer state with no roll is kept as none, and a
+roll read is taken only within a second of when it came, `RollFreshMs`, the nineteenth, when it came being when it was measured, the state's age of it taken off, `VehicleStateSnapshot.RollAgeMs`, the twenty-first); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
+saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
+Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
+the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in
+`js/wizards.js`, `drawRollTurnBox`). Tests: `TractorRollTurnZeroTests` (Services: the card's run, saved at once, closed,
+each place its own), `TractorRollZeroCardWiringTests` (ViewModels: a whole run by the commands, *Zero Now* waiting, its record, not saved), `TractorRollZeroCommandHandlerTests` (the wiring's handler),
+`TractorRollTurnCardTests` (RemoteServer: the tail, `transport.js`, the card drawn and its buttons in node).
 
 **The implement board's WORK input** (30 Nov 2026): a trailed drill moves differently in work (wheels off the ground)
 and lifted (on its wheels), so a sensor on the drill is wired to the WORK input of its own board, which sends it with

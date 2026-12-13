@@ -75,6 +75,9 @@ public sealed class SceneProjector : System.IDisposable
     // The implement's own steer angle in work now (fork only): what the work switch says for the steering
     // (SteerWork) and the angle added. Host-supplied; none is "not told apart", nothing added.
     public System.Func<(int Work, double AppliedDeg)>? SteerTrimProvider { get; set; }
+    // The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only). Host-supplied; none writes
+    // none looked at.
+    public System.Func<TractorRollTurnDto?>? TractorRollTurnProvider { get; set; }
 
     /// <summary>Host-supplied projector for the generated tram lines (ITramLineService's
     /// ParallelTramLines — pipeline state, but the service isn't injected here). Set by the
@@ -605,7 +608,8 @@ public sealed class SceneProjector : System.IDisposable
             sw.SectionOnShare,
             sw.NotStraight,
             sw.NoFix,
-            BuildSteerTrim(sw));
+            BuildSteerTrim(sw),
+            TractorRollTurnProvider?.Invoke());
     }
 
     // What Smart WAS learned of the implement's angle in work, and what is added now (fork only).
