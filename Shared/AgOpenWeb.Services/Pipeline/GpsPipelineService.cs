@@ -148,6 +148,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     // The planner itself, for the fork's checks that ask it outside the U-turn step: the way
     // onto a pass, the end-of-pass, obstacle and outside-fence stops. Fork only.
     private readonly YouTurnStateMachine _youTurnStateMachine;
+    private bool _plannerTurnWasExecuting; // cycle thread: a turn of the search planner was driven last cycle (fork only)
     // The guidance: its working state, the steering's memory and the lines shown, its own (GuidanceStep).
     private readonly GuidanceStep _guidance;
 
@@ -858,6 +859,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
             out bool noPassOffset, out List<Vec3>? turnLine, out List<Vec3>? workHeadland);
 
         _uTurnStep.Mirror(youTurnEnabled, nextUTurnDirectionOverride);
+        // With the search planner and automatic U-turns on, the planner goes round an obstacle on an open pass itself,
+        // and no open pass is bent (GoAroundPasses.ByThePlanner). With U-turns off it makes no turn, and the Go around
+        // bend steers round the obstacle as with the method before it. Switched on while the tractor is steered round
+        // an obstacle beside it, the bend is kept until the obstacle is passed, so the line under the tractor never
+        // jumps back across it (fork only).
+        bool byThePlanner = _uTurnStep.Planner != null && youTurnEnabled;
+        if (byThePlanner != _goAround.ByThePlanner && (!byThePlanner || !_goAround.SteeringRoundAnObstacle))
+            _goAround.ByThePlanner = byThePlanner;
         bool isYouTurnTriggered = _uTurnStep.IsTriggered;
         bool isInYouTurn = _uTurnStep.IsExecuting;
         List<Vec3>? youTurnPath = _uTurnStep.TurnPath;
@@ -998,6 +1007,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // the planner ends a stretch at an obstacle and its turn is not this method's, so the look
         // stopped its own tests on Tapada da Casa; which of the fork's guards stay on top of the
         // planner is decided when the planner is switched on for everyone (Renato, 7 Dec 2026).
+        // A turn of the search planner is stamped with the obstacles as it starts, so (5b''') judges only an obstacle
+        // changed while it is driven (YouTurnStateMachine.PlannerTurnStarted; fork only).
+        bool plannerTurning = _uTurnStep.Planner != null && _uTurnStep.Working.IsExecuting;
+        if (plannerTurning && !_plannerTurnWasExecuting) _youTurnStateMachine.PlannerTurnStarted(boundary);
+        _plannerTurnWasExecuting = plannerTurning;
         if (autoSteerEngaged && hasTickableTrack && boundary != null && boundary.InnerBoundaries.Count > 0 && !headlandWayDriven)
         {
             double reach = ObstacleStopDistance + ObstacleStopSeconds * Math.Abs(pos.Speed);
@@ -1315,7 +1329,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
             {
                 var inner = boundary.InnerBoundaries[i];
                 if (!inner.IsHardForImplement(implementOverLow) || inner.IsDriveThrough || !inner.IsValid) continue;
-                bool turnedAt = inner.AtObstacle == ObstacleAction.Turn || noRoom.Contains(i);
+                // With the search planner and U-turns on a Go around obstacle is turned at too: the planner goes
+                // round it with a turn of its own (GoAroundPasses.ByThePlanner), and with no such turn planned (too
+                // late for one) the tractor is steered straight on into it; the look stops where a turn planned ahead
+                // starts, as for any. Not on a closed track's lap, which is still bent round it.
+                bool turnedAt = inner.AtObstacle == ObstacleAction.Turn || noRoom.Contains(i)
+                    || (_goAround.ByThePlanner && track is { IsClosed: false } && inner.AtObstacle == ObstacleAction.GoRound);
                 bool inIt = HardFenceGuard.In(inner, toolPos, toolHeading, reach) > HardFenceGuard.ObstacleMargin;
                 if (!inIt && (turning || (!offLine && !turnedAt))) continue;
                 if (!inIt && HardFenceGuard.HeadingIn(inner, toolPos, toolHeading, reach, offLine ? lookOffLine : lookOnLine,

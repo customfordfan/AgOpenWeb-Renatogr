@@ -1,0 +1,243 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using AgOpenWeb.Models;
+using AgOpenWeb.Models.Base;
+using AgOpenWeb.Services.Pipeline;
+using AgOpenWeb.Services.YouTurn.Planner;
+
+namespace AgOpenWeb.Services.Tests.Planner;
+
+/// <summary>
+/// A tree chosen as Go around on a pass, with the search planner making the turns (fork only). The planner goes round
+/// an obstacle on a pass itself, whatever its choice: the stretch that ends at it is followed by the rest of the pass,
+/// the same way (<see cref="PassOrder"/>). The fork's own bend round a Go around obstacle was steered beside it: after
+/// the planner's way round handed back, the guidance aimed at the bend on the tree's other side, 7.8 to 19.8 m off,
+/// and the wheels went to full lock (40°); with a 12 m wide tree the bend had moved the tractor 0.41 m off the pass
+/// before the way round began. With the planner no open pass is bent (<c>GoAroundPasses.ByThePlanner</c>).
+/// </summary>
+[TestFixture]
+public class PlannedGoAroundTests
+{
+    private const double TreeE = 100, TreeN = 150;
+
+    // A 200 x 300 m field, a round tree on the AB line, across pass 0 (half a pass east of it), a soft fence.
+    private static CorpusCase Case(string rigName, double treeRadius)
+    {
+        var fence = new List<Vec2> { new(0, 0), new(200, 0), new(200, 300), new(0, 300) };
+        var tree = Enumerable.Range(0, 16)
+            .Select(i => new Vec2(TreeE + treeRadius * Math.Sin(i * Math.PI / 8), TreeN + treeRadius * Math.Cos(i * Math.PI / 8)))
+            .ToList();
+        var field = new CorpusField("One tree", fence, new List<IReadOnlyList<Vec2>> { tree },
+            new List<(string, IReadOnlyList<Vec3>)> { ("AB", new List<Vec3> { new(100, 10, 0), new(100, 290, 0) }) });
+        return new CorpusCase(field, 0, PlannerCorpus.Rigs.Single(r => r.Name == rigName), false, new TurnMode(TurnOrder.Normal), "normal");
+    }
+
+    // The field's obstacles given again with a choice: the host sends the boundary with every edit.
+    private static void Choose(PlannedTurnRig rig, ObstacleAction at, bool hard = false)
+    {
+        var fence = rig.Case.Field.Fence;
+        rig.Pipeline.SetBoundary(new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon { Points = fence.Select(p => new BoundaryPoint(p.Easting, p.Northing, 0)).ToList(), IsHard = rig.Case.Hard },
+            InnerBoundaries = rig.Case.Field.Obstacles.Select(o => new BoundaryPolygon
+            {
+                Points = o.Select(p => new BoundaryPoint(p.Easting, p.Northing, 0)).ToList(), AtObstacle = at, IsHard = hard,
+            }).ToList(),
+        });
+    }
+
+    // Pass 0's line: half a pass east of the AB line, so the tree reaches a metre over it.
+    private static double PassEasting(PlannedTurnRig rig) =>
+        rig.Planner!.PointOn(0, rig.Planner.Stretches(0)[0].Entry(Along.WithTrack), Along.WithTrack).Easting;
+
+    private sealed record Drive(List<Vec2> Track, double SteerAfterWayRound, List<(int From, int To)> Turns, List<string> Notices);
+
+    // From 5 m into pass 0 until the second turn ends: the way round the tree, then the U-turn at the north end.
+    private static Drive DriveRound(string rigName, double treeRadius, ObstacleAction at)
+    {
+        using var rig = new PlannedTurnRig(Case(rigName, treeRadius));
+        Choose(rig, at);
+        var on = rig.Planner!.Stretches(0)[0];
+        Assert.That(on.EndAhead(Along.WithTrack).Cause, Is.EqualTo(EndCause.Obstacle), "pass 0's first stretch ends at the tree");
+        rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);
+        var track = new List<Vec2>();
+        double steer = 0;
+        for (int i = 0; i < 1500; i++)
+        {
+            var r = rig.Fix();
+            track.Add(rig.Position);
+            bool turning = r.YouTurn?.IsExecuting == true;
+            // Back on pass 0 after the way round, until the U-turn at its north end.
+            if (rig.Turns.Count == 1 && !turning && rig.Position.Northing < 220)
+                steer = Math.Max(steer, Math.Abs(rig.Pipeline.SimulatorSteerAngle));
+            Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
+            if (rig.Turns.Count >= 2 && !turning) break;
+        }
+        return new Drive(track, steer, rig.Turns.Select(t => (t.From, t.To)).ToList(), rig.Notices.Select(n => n.Text).ToList());
+    }
+
+    [TestCase("6m-r6", 2.0)]
+    [TestCase("6m-r6", 6.0)]
+    [TestCase("12m-r8", 6.0)]
+    public void A_go_around_tree_is_driven_round_as_the_planner_drives_round_any_obstacle(string rigName, double treeRadius)
+    {
+        var uTurn = DriveRound(rigName, treeRadius, ObstacleAction.Turn);
+        var goRound = DriveRound(rigName, treeRadius, ObstacleAction.GoRound);
+        Assert.Multiple(() =>
+        {
+            Assert.That(uTurn.Turns, Has.Count.EqualTo(2), "the way round and the U-turn at the north end");
+            Assert.That(uTurn.Turns[0], Is.EqualTo((0, 0)), "the way round: back onto pass 0");
+            Assert.That(goRound.Turns, Is.EqualTo(uTurn.Turns), "the same turns with the tree chosen as Go around");
+            Assert.That(goRound.Track.Count, Is.EqualTo(uTurn.Track.Count), "as many fixes");
+            double apart = goRound.Track.Zip(uTurn.Track, (a, b) => Math.Sqrt(Math.Pow(a.Easting - b.Easting, 2) + Math.Pow(a.Northing - b.Northing, 2))).Max();
+            Assert.That(apart, Is.LessThan(0.01), "the tractor's track is the same, fix for fix");
+            // The bend steered after the way round took the wheels to the 40° lock.
+            Assert.That(goRound.SteerAfterWayRound, Is.LessThan(25), "back on the pass the wheels stay well off the lock");
+            Assert.That(goRound.Notices, Is.EqualTo(uTurn.Notices), "the operator is told the same");
+        });
+    }
+
+    [Test]
+    public void With_u_turns_off_the_go_around_bend_steers_round_the_tree()
+    {
+        // The planner makes no turn with automatic U-turns off, so the pass is bent round the tree as with the method
+        // before it (fork only).
+        using var rig = new PlannedTurnRig(Case("6m-r6", 2.0));
+        Choose(rig, ObstacleAction.GoRound, hard: true);
+        rig.Pipeline.SetYouTurnEnabled(false);
+        var on = rig.Planner!.Stretches(0)[0];
+        double passE = PassEasting(rig);
+        rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);
+        double off = 0, nearest = double.MaxValue;
+        for (int i = 0; i < 1500 && rig.Position.Northing < TreeN + 30; i++)
+        {
+            var r = rig.Fix();
+            Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
+            off = Math.Max(off, Math.Abs(rig.Position.Easting - passE));
+            nearest = Math.Min(nearest, rig.ObstacleDistance);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(rig.Position.Northing, Is.GreaterThan(TreeN + 30), "driven on past the tree");
+            Assert.That(off, Is.GreaterThan(2), "the pass bent out round the tree");
+            Assert.That(nearest, Is.GreaterThan(3), "the tractor kept off the tree");
+            Assert.That(Math.Abs(rig.Position.Easting - passE), Is.LessThan(0.2), "back on the pass past it");
+        });
+    }
+
+    [Test]
+    public void U_turns_switched_on_beside_the_tree_keep_the_bend_until_it_is_passed()
+    {
+        // Switched to the planner with the tractor steered round the tree beside it, the pass is not made straight
+        // under it: the line would jump back across the tree (fork only).
+        using var rig = new PlannedTurnRig(Case("6m-r6", 2.0));
+        Choose(rig, ObstacleAction.GoRound);
+        rig.Pipeline.SetYouTurnEnabled(false);
+        var on = rig.Planner!.Stretches(0)[0];
+        double passE = PassEasting(rig);
+        rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);
+        for (int i = 0; i < 1500 && rig.Position.Northing < TreeN - 2; i++) rig.Fix();
+        Assert.That(Math.Abs(rig.Position.Easting - passE), Is.GreaterThan(2), "beside the tree on the bend");
+        rig.Pipeline.SetYouTurnEnabled(true);
+        double nearest = double.MaxValue;
+        for (int i = 0; i < 1500 && rig.Position.Northing < TreeN + 30; i++)
+        {
+            var r = rig.Fix();
+            Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
+            if (rig.Position.Northing < TreeN + 4) nearest = Math.Min(nearest, rig.ObstacleDistance);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(nearest, Is.GreaterThan(3), "the tractor kept off the tree on the bend");
+            Assert.That(Math.Abs(rig.Position.Easting - passE), Is.LessThan(0.2), "back on the pass past it");
+        });
+    }
+
+    [Test]
+    public void A_hard_go_around_tree_too_near_for_a_way_round_takes_autosteer_off_before_the_tractor_gets_to_it()
+    {
+        // AutoSteer on 7 m before the tree: no way round fits, the planner says so, and the tractor is steered straight
+        // on along the pass. Bent round it before, the pass kept the implement off it; with the planner it is turned at
+        // like any obstacle, so the hard obstacle guard looks ahead along the pass (fork only). Before, it looked only
+        // with the implement already in the tree, the tractor past it.
+        using var rig = new PlannedTurnRig(Case("6m-r6", 2.0));
+        Choose(rig, ObstacleAction.GoRound, hard: true);
+        rig.PutAt(0, new Vec3(PassEasting(rig), TreeN - 2 - 7, 0));
+        string? why = null;
+        for (int i = 0; i < 200 && why == null; i++)
+        {
+            var r = rig.Fix();
+            if (!rig.AutoSteerOn) why = r.DisengageReason;
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(rig.Notices.Select(n => n.Text), Has.Some.Contains("No turn fits"), "the planner says no way round fits");
+            Assert.That(why, Is.EqualTo(GpsPipelineService.HardObstacleReason(0)));
+            Assert.That(rig.Position.Northing, Is.LessThan(TreeN - 2), "stopped before the tree");
+        });
+    }
+
+    [TestCase(ObstacleAction.Turn)]
+    [TestCase(ObstacleAction.GoRound)]
+    public void A_hard_tree_is_driven_round_by_the_planner_with_autosteer_left_on(ObstacleAction at)
+    {
+        // The planner's turns never set the stamp the fork's guard for an obstacle changed under a turn keeps, so the
+        // first way round after the field opened was judged as one an obstacle had changed under, by the rules of the
+        // method before the planner: AutoSteer off, "Inner 1 changed under the turn", as the way round a hard tree
+        // began (fork only). The planner's turn is stamped as it starts (YouTurnStateMachine.PlannerTurnStarted).
+        using var rig = new PlannedTurnRig(Case("12m-r8", 6.0));
+        Choose(rig, at, hard: true);
+        var on = rig.Planner!.Stretches(0)[0];
+        rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);
+        for (int i = 0; i < 1500 && rig.Turns.Count < 2; i++)
+        {
+            var r = rig.Fix();
+            Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
+        }
+        Assert.That(rig.Turns.Select(t => (t.From, t.To)).First(), Is.EqualTo((0, 0)), "the way round, back onto pass 0");
+    }
+
+    [Test]
+    public void An_obstacle_changed_under_a_planner_turn_is_still_judged()
+    {
+        // The stamp is taken as the planner's turn starts: a hard obstacle added under the way round, across the rest
+        // of it, still takes AutoSteer off (fork only).
+        using var rig = new PlannedTurnRig(Case("6m-r6", 6.0));
+        Choose(rig, ObstacleAction.Turn, hard: true);
+        var on = rig.Planner!.Stretches(0)[0];
+        rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);
+        string? why = null;
+        bool added = false;
+        for (int i = 0; i < 1500 && why == null && rig.Turns.Count < 1; i++)
+        {
+            var r = rig.Fix();
+            if (!rig.AutoSteerOn) { why = r.DisengageReason; break; }
+            if (!added && r.YouTurn?.IsExecuting == true && r.YouTurn.TurnPath is { Count: > 10 } path)
+            {
+                // A second hard obstacle, 4 m round, on the way round's last third.
+                var p = path[path.Count * 2 / 3];
+                var fence = rig.Case.Field.Fence;
+                rig.Pipeline.SetBoundary(new Boundary
+                {
+                    OuterBoundary = new BoundaryPolygon { Points = fence.Select(q => new BoundaryPoint(q.Easting, q.Northing, 0)).ToList() },
+                    InnerBoundaries = rig.Case.Field.Obstacles.Select(o => new BoundaryPolygon
+                    {
+                        Points = o.Select(q => new BoundaryPoint(q.Easting, q.Northing, 0)).ToList(), AtObstacle = ObstacleAction.Turn, IsHard = true,
+                    }).Append(new BoundaryPolygon
+                    {
+                        Points = Enumerable.Range(0, 12).Select(k => new BoundaryPoint(p.Easting + 2 * Math.Sin(k * Math.PI / 6), p.Northing + 2 * Math.Cos(k * Math.PI / 6), 0)).ToList(),
+                        AtObstacle = ObstacleAction.Turn, IsHard = true,
+                    }).ToList(),
+                });
+                added = true;
+            }
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.True, "the way round was driven");
+            Assert.That(why, Is.EqualTo("AutoSteer off: Inner 2 changed under the turn. Steer by hand."));
+        });
+    }
+}

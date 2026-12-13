@@ -266,6 +266,47 @@ public class GoAroundPassesTests
         });
     }
 
+    [Test]
+    public void With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is()
+    {
+        // The planner goes round an obstacle on an open pass with a turn of its own (the rest of the
+        // pass, the same way), so a bend steered beside it fought it: after its way round a Go around
+        // tree the guidance aimed at the bend on the tree's other side and turned the wheels to full
+        // lock. With it, no open pass is bent, round a tree or a corner of a hard fence; a boundary
+        // curve's laps have no U-turns, so the planner never goes round anything on them, and they are
+        // still bent (fork only).
+        var (passes, field, track) = Setup();
+        var (d12, p12) = PassOf(track, 12);
+        Assert.That(passes.For(track, d12, p12, field.Boundary)?.GoneRound, Does.Contain(Tree18), "without the planner");
+        passes.ByThePlanner = true;
+
+        var boundary = new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new[] { (-100.0, -100.0), (-100.0, 100.0), (100.0, 100.0), (100.0, -100.0) }
+                    .Select(p => new BoundaryPoint(p.Item1, p.Item2, 0)).ToList(),
+            },
+        };
+        var tree = new BoundaryPolygon { AtObstacle = ObstacleAction.GoRound };
+        tree.SetCircle(new ObstacleCircle(-50, 0, 4));
+        boundary.InnerBoundaries.Add(tree);
+        var ring = new List<Vec3> { new(-50, -50, 0), new(-50, 50, 0), new(50, 50, 0), new(50, -50, 0) };
+        var lap = new Models.Track.Track
+        {
+            Name = "Boundary Curve", Points = CurveProcessing.DensifyLoop(ring), Type = Models.Track.TrackType.Curve, IsClosed = true,
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(passes.For(track, d12, p12, field.Boundary), Is.Null, "an open pass: the planner goes round");
+            Assert.That(passes.Bent(track, d12, p12, field.Boundary), Is.SameAs(p12), "walked as it is");
+            Assert.That(passes.BentAtFenceCorners(track, d12, p12, field.Boundary), Is.SameAs(p12), "its end found on it as it is");
+            Assert.That(passes.For(lap, 0, lap.Points, boundary, GoAroundPasses.Lap.Whole)?.GoneRound,
+                Is.EqualTo(new[] { 0 }), "a boundary curve's lap");
+        });
+    }
+
     // ── A pin after its obstacle is passed (fork only) ──────────────────────────────────────────
 
     private const int East = -1, West = 1; // of a pass driven north: right and left
