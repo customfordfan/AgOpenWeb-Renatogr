@@ -2476,6 +2476,7 @@ uturn.entryStraight
 uturn.extension
   writes   GuidanceConfig.UTurnExtension
   app      PlannerInputsFromApp.Build
+  app      UTurnPlannerLink.KeyOf
   app      YouTurnCreationService.BuildCreationInput
   app      YouTurnCreationService.CreateTurnPathFor
   app      YouTurnCreationService.SimpleFallback
@@ -2602,7 +2603,6 @@ uturn.smoothing
 uturn.style
   writes   GuidanceConfig.UTurnStyle
   app      GuidanceStep.CalculateYouTurnGuidance
-  app      PlannedDrive.CompleteFromGuidance
   app      UTurnSpeed.TractorOf
   app      YouTurnCreationService (initializer)
   app      YouTurnCreationService.BuildCreationInput

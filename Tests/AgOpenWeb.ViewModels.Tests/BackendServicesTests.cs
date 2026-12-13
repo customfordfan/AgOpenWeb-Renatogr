@@ -100,11 +100,11 @@ public class BackendServicesTests
     }
 
     /// <summary>
-    /// Fork: Fork Extras › U-turns by the new planner is read from the settings when the pipeline is made, so the
-    /// pipeline (and the Fork Extras service, for the Hello frame's planner bit) get the planner only with it on then.
+    /// Fork: Fork Extras › U-turns by the search planner is read from the settings when the pipeline is made, so the
+    /// pipeline (and the Fork Extras service, for the Hello frame's old-method bit) get the planner only with it on then.
     /// </summary>
-    [TestCase(false, TestName = "The pipeline is made with no U-turn planner, as by default")]
-    [TestCase(true, TestName = "The pipeline is made with the U-turn planner, switched on in the saved settings")]
+    [TestCase(true, TestName = "The pipeline is made with the U-turn planner, as by default")]
+    [TestCase(false, TestName = "The pipeline is made with no U-turn planner, switched off in the saved settings")]
     public void The_pipeline_gets_the_U_turn_planner_only_with_its_extra_on_when_it_is_made(bool extraOn)
     {
         string? featuresBefore = Environment.GetEnvironmentVariable(AgOpenWeb.Models.FeatureSwitches.EnvironmentVariable);
@@ -116,7 +116,7 @@ public class BackendServicesTests
             sp.GetRequiredService<ISettingsService>().Load();
             sp.GetRequiredService<IConfigurationService>().LoadAppSettings();
             var store = sp.GetRequiredService<ConfigurationStore>();
-            if (extraOn) store.ForkExtras.Off &= ~AgOpenWeb.Models.ForkExtra.UTurnPlanner; // as the settings file had it
+            if (!extraOn) store.ForkExtras.Off |= AgOpenWeb.Models.ForkExtra.UTurnPlanner; // as the settings file had it
             WebBackend.WireCrossServices(sp);
 
             var pipeline = sp.GetRequiredService<IGpsPipelineService>();
@@ -125,7 +125,7 @@ public class BackendServicesTests
             store.ForkExtras.Off ^= AgOpenWeb.Models.ForkExtra.UTurnPlanner; // switched after: the next start's
 
             // The Fork Extras service the container makes, started on the host loop as the backend starts it: the
-            // Hello frame's planner bit is the pipeline's planner, not the choice switched since.
+            // Hello frame's old-method bit is the pipeline's planner, not the choice switched since.
             var extras = sp.GetRequiredService<AgOpenWeb.Services.Extras.ForkExtrasService>();
             bool helloPlanner = false;
             Assert.That(sp.GetRequiredService<IUiDispatcher>().InvokeAsync(() =>
@@ -139,7 +139,7 @@ public class BackendServicesTests
                 Assert.That(link is not null, Is.EqualTo(extraOn), "the pipeline plans with the planner");
                 Assert.That(sp.GetService<AgOpenWeb.Services.YouTurn.TurnPlannerService>() is not null, Is.EqualTo(extraOn),
                     "the one given to the Fork Extras service, for the Hello frame");
-                Assert.That(helloPlanner, Is.EqualTo(extraOn), "the Hello frame's planner bit says what the pipeline runs");
+                Assert.That(helloPlanner, Is.EqualTo(extraOn), "the Hello frame's old-method bit says what the pipeline runs");
             });
         }
         finally
