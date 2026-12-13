@@ -1761,7 +1761,11 @@ and no obstacle was ever near); at a point of the line steered the walk takes th
 tractor's heading (at a sharp bend the piece behind was taken); a tractor past the line's end is looked ahead of from where
 it is, not from the end behind it; the pass ahead is looked at a run at a time, the pieces within 1 cm of one straight line
 (`RunAhead`: a big obstacle's outline was walked for every 0.5 m piece; a run that meets one is walked piece by piece, so
-the first along the pass is named); and leaving the headland lets the fence's wait go. Tests:
+the first along the pass is named); and leaving the headland lets the fence's wait go. After its ninth review: a stretch
+with no end is the same question at every fix (its end at infinity, and infinity less infinity is no number); of two
+obstacles a piece of the way meets, the one nearest where it starts is named (the first in the list was); and a place or a
+heading that is no number takes AutoSteer off, the first obstacle not driven through named (`FirstObstacleThatCounts`:
+every box test was false, so no obstacle was ever near). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1769,7 +1773,7 @@ across it; a soft obstacle ahead with a planner that never answers; the line loo
 answer time, the waits together bounded; a low obstacle beside the pass the implement passes over; a turn laid out and
 dropped again and again, a tractor creeping, a speed read wrong, the walk held to its most; a position that is no number,
 the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
-one run).
+one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

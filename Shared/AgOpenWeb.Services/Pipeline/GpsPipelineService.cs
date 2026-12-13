@@ -395,9 +395,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// </summary>
     internal readonly record struct PlannerQuestion(ITurnPlanner? Planner, double EndS)
     {
-        /// <summary>Whether <paramref name="planner"/> asked for the end at <paramref name="endS"/> is this question.</summary>
+        /// <summary>
+        /// Whether <paramref name="planner"/> asked for the end at <paramref name="endS"/> is this question. The same
+        /// end is the same question whatever it is: no stretch ahead (NaN) and a stretch with no end (infinite) too,
+        /// whose difference is no number (Sourcery's ninth review of fork #678: a wait on a stretch with no end was
+        /// asked anew at every fix).
+        /// </summary>
         public bool Is(ITurnPlanner? planner, double endS) => ReferenceEquals(planner, Planner)
-            && (double.IsNaN(EndS) ? double.IsNaN(endS) : Math.Abs(endS - EndS) <= PlannerObstacleStep);
+            && (endS.Equals(EndS) || Math.Abs(endS - EndS) <= PlannerObstacleStep);
     }
 
     /// <summary>
@@ -811,6 +816,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
             _plannerObstacleWaiting = false;
             return -1;
         }
+        // A position that is no number can't be judged against the obstacles: AutoSteer goes off, the first obstacle
+        // that counts named, rather than every obstacle passed over as clear (each box test with no number is false:
+        // Sourcery's ninth review of fork #678). The same for a heading that is no number where it is looked along.
+        if (!double.IsFinite(easting) || !double.IsFinite(northing)) return FirstObstacleThatCounts(boundary);
         int pass = _guidance.Working.HowManyPathsAway;
         var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
         bool passesOverLow = config.Tool.MayPassOverLowObstacles;
@@ -827,6 +836,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             return ObstacleOnPassAhead(boundary, planner, pass, here.S, way, easting, northing, reach,
                 hardKeepOut, softKeepOut, passesOverLow);
         if (here.Kind is not PlaceKind.NoStretch) return -1;
+        if (!double.IsFinite(headingRad)) return FirstObstacleThatCounts(boundary);
         var line = _guidance.SteeredLineNow(track, config);
         if (line is { Count: >= 2 })
             return ObstacleAlongLine(boundary, line, easting, northing, headingRad, reach, hardKeepOut, softKeepOut, passesOverLow);
@@ -1172,6 +1182,18 @@ public sealed class GpsPipelineService : IGpsPipelineService
         return ObstacleNearSegment(boundary, fromE, fromN, endE, endN, hardKeepOut, softKeepOut, passesOverLow);
     }
 
+    /// <summary>
+    /// The first obstacle not driven through (by its place in the inner boundaries), or -1 with none (fork only): the
+    /// one named when the tractor's place or heading is no number and no obstacle can be judged
+    /// (<see cref="PlannerObstacleWithoutTurn"/>).
+    /// </summary>
+    internal static int FirstObstacleThatCounts(Boundary boundary)
+    {
+        for (int i = 0; i < boundary.InnerBoundaries.Count; i++)
+            if (!boundary.InnerBoundaries[i].IsDriveThrough && boundary.InnerBoundaries[i].IsValid) return i;
+        return -1;
+    }
+
     /// <summary>The unit vector from <paramref name="a"/> to <paramref name="b"/>; none (0, 0) for two points at one
     /// place.</summary>
     private static (double E, double N) UnitFrom(Vec3 a, Vec3 b)
@@ -1192,46 +1214,82 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private static double ApproachAlong(double off) => Math.Max(4.0, 3 * off);
 
     /// <summary>
-    /// The first obstacle not driven through (by its place in the inner boundaries) that a piece of the pass, from A to
-    /// B, crosses, lies in, or comes within the rig's reach of: <paramref name="hardKeepOut"/> for one hard for the
-    /// implement (half the implement and its offset, or half the track if wider: the bend's keep-out with no margin),
-    /// <paramref name="softKeepOut"/> for one it may go over (the tractor's wheels). -1 for none. Two pieces that do not
-    /// cross are nearest at an end of one of them. An obstacle whose bounding box is nowhere near the piece is left out
-    /// before its edges are looked at (<see cref="BoundaryPolygon.BoxOverlaps"/>; Sourcery's sixth review of fork #678).
-    /// Nothing allocated. Fork only.
+    /// The obstacle not driven through (by its place in the inner boundaries) that a piece of the pass, from A to B,
+    /// crosses, lies in, or comes within the rig's reach of, the one nearest A of several: <paramref name="hardKeepOut"/>
+    /// for one hard for the implement (half the implement and its offset, or half the track if wider: the bend's
+    /// keep-out with no margin), <paramref name="softKeepOut"/> for one it may go over (the tractor's wheels). -1 for
+    /// none. Two pieces that do not cross are nearest at an end of one of them. An obstacle whose bounding box is
+    /// nowhere near the piece is left out before its edges are looked at (<see cref="BoundaryPolygon.BoxOverlaps"/>;
+    /// Sourcery's sixth review of fork #678). Nothing allocated. Fork only.
     /// </summary>
     private static int ObstacleNearSegment(Boundary boundary, double ax, double ay, double bx, double by,
         double hardKeepOut, double softKeepOut, bool passesOverLow)
     {
+        // Of two or more the piece meets, the one nearest its start A (the way it is walked) is named: the first in
+        // the inner boundaries was, and the piece of a line steered can be metres long, so the disengage reason could
+        // name an obstacle further along than the one the tractor meets first (Sourcery's ninth review of fork #678).
+        int best = -1;
+        double bestD = double.PositiveInfinity;
         for (int i = 0; i < boundary.InnerBoundaries.Count; i++)
         {
             var inner = boundary.InnerBoundaries[i];
             if (inner.IsDriveThrough || !inner.IsValid) continue;
             double keep = inner.IsHardForImplement(passesOverLow) ? hardKeepOut : softKeepOut;
             if (!(keep >= 0)) keep = 0; // no number: the piece itself (Sourcery's eighth review of fork #678)
-            double minE = Math.Min(ax, bx) - keep, maxE = Math.Max(ax, bx) + keep;
-            double minN = Math.Min(ay, by) - keep, maxN = Math.Max(ay, by) + keep;
-            // An outline whose box is nowhere near: none of its edges looked at (Sourcery's sixth review of fork #678).
-            if (!inner.BoxOverlaps(minE, maxE, minN, maxN)) continue;
-            if (inner.IsPointInside(ax, ay) || inner.IsPointInside(bx, by)) return i;
-            var pts = inner.Points;
-            WorkCounters.PolygonEdges += pts.Count;
-            for (int k = 0; k < pts.Count; k++)
+            if (!SegmentMeets(inner, ax, ay, bx, by, keep)) continue;
+            if (best < 0 && i == boundary.InnerBoundaries.Count - 1) return i;
+            double d = inner.IsPointInside(ax, ay) ? 0 : DistanceToOutline(inner, ax, ay);
+            if (d < bestD)
             {
-                var p = pts[k];
-                var q = pts[(k + 1) % pts.Count];
-                if (Math.Max(p.Easting, q.Easting) < minE || Math.Min(p.Easting, q.Easting) > maxE
-                    || Math.Max(p.Northing, q.Northing) < minN || Math.Min(p.Northing, q.Northing) > maxN)
-                    continue;
-                if (GeometryMath.SegmentsIntersect(ax, ay, bx, by, p.Easting, p.Northing, q.Easting, q.Northing)) return i;
-                if (GeometryMath.PointToSegmentDistance(ax, ay, p.Easting, p.Northing, q.Easting, q.Northing) <= keep
-                    || GeometryMath.PointToSegmentDistance(bx, by, p.Easting, p.Northing, q.Easting, q.Northing) <= keep
-                    || GeometryMath.PointToSegmentDistance(p.Easting, p.Northing, ax, ay, bx, by) <= keep
-                    || GeometryMath.PointToSegmentDistance(q.Easting, q.Northing, ax, ay, bx, by) <= keep)
-                    return i;
+                bestD = d;
+                best = i;
             }
         }
-        return -1;
+        return best;
+    }
+
+    /// <summary>Whether the piece A to B crosses <paramref name="inner"/>, lies in it or comes within
+    /// <paramref name="keep"/> of it (<see cref="ObstacleNearSegment"/>).</summary>
+    private static bool SegmentMeets(BoundaryPolygon inner, double ax, double ay, double bx, double by, double keep)
+    {
+        double minE = Math.Min(ax, bx) - keep, maxE = Math.Max(ax, bx) + keep;
+        double minN = Math.Min(ay, by) - keep, maxN = Math.Max(ay, by) + keep;
+        // An outline whose box is nowhere near: none of its edges looked at (Sourcery's sixth review of fork #678).
+        if (!inner.BoxOverlaps(minE, maxE, minN, maxN)) return false;
+        if (inner.IsPointInside(ax, ay) || inner.IsPointInside(bx, by)) return true;
+        var pts = inner.Points;
+        WorkCounters.PolygonEdges += pts.Count;
+        for (int k = 0; k < pts.Count; k++)
+        {
+            var p = pts[k];
+            var q = pts[(k + 1) % pts.Count];
+            if (Math.Max(p.Easting, q.Easting) < minE || Math.Min(p.Easting, q.Easting) > maxE
+                || Math.Max(p.Northing, q.Northing) < minN || Math.Min(p.Northing, q.Northing) > maxN)
+                continue;
+            if (GeometryMath.SegmentsIntersect(ax, ay, bx, by, p.Easting, p.Northing, q.Easting, q.Northing)) return true;
+            if (GeometryMath.PointToSegmentDistance(ax, ay, p.Easting, p.Northing, q.Easting, q.Northing) <= keep
+                || GeometryMath.PointToSegmentDistance(bx, by, p.Easting, p.Northing, q.Easting, q.Northing) <= keep
+                || GeometryMath.PointToSegmentDistance(p.Easting, p.Northing, ax, ay, bx, by) <= keep
+                || GeometryMath.PointToSegmentDistance(q.Easting, q.Northing, ax, ay, bx, by) <= keep)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>How far a point is from the outline of <paramref name="inner"/> (looked at only for an obstacle a piece
+    /// meets, to name the nearest of several).</summary>
+    private static double DistanceToOutline(BoundaryPolygon inner, double e, double n)
+    {
+        var pts = inner.Points;
+        WorkCounters.PolygonEdges += pts.Count;
+        double best = double.PositiveInfinity;
+        for (int k = 0; k < pts.Count; k++)
+        {
+            var p = pts[k];
+            var q = pts[(k + 1) % pts.Count];
+            best = Math.Min(best, GeometryMath.PointToSegmentDistance(e, n, p.Easting, p.Northing, q.Easting, q.Northing));
+        }
+        return best;
     }
 
     /// <summary>The U-turn's working state, for tests that set a turn up (UTurnStep).</summary>

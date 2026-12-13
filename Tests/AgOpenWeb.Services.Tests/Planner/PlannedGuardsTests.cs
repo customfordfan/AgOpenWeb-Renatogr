@@ -798,4 +798,42 @@ public class PlannedGuardsTests
         Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (0.0, 12.0), (0.0, 5.0) }), planner, 0, 0,
             Along.WithTrack, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(1));
     }
+
+    [Test]
+    public void A_stretch_with_no_end_is_the_same_question_at_every_fix()
+    {
+        // Sourcery's ninth review of fork #678: a stretch with no end is asked for as an end at infinity, and infinity
+        // less infinity is no number, so the face-out and headland waits asked it anew at every fix.
+        var planner = Substitute.For<ITurnPlanner>();
+        var endless = new GpsPipelineService.PlannerQuestion(planner, double.PositiveInfinity);
+        Assert.That(endless.Is(planner, double.PositiveInfinity), Is.True, "the same stretch with no end");
+        Assert.That(endless.Is(planner, double.NegativeInfinity), Is.False, "the other way along the pass");
+        Assert.That(endless.Is(planner, 1e9), Is.False, "a stretch with an end");
+        Assert.That(endless.Is(planner, double.NaN), Is.False, "no stretch ahead");
+    }
+
+    [Test]
+    public void Of_two_obstacles_on_one_piece_of_the_line_the_nearer_is_named()
+    {
+        // Sourcery's ninth review of fork #678: the first in the inner boundaries that a piece met was named, and a piece
+        // of the line steered can be metres long: the second in the list, 3 m ahead, is the one the tractor meets first.
+        var line = new List<Vec3> { new(0, -20, 0), new(0, 20, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 8.0), (0.0, 3.0) }), line, 0, 0, 0, 15, 0.5, 0.5, false),
+            Is.EqualTo(1));
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 3.0), (0.0, 8.0) }), line, 0, 0, 0, 15, 0.5, 0.5, false),
+            Is.EqualTo(0), "listed the other way round, still the nearer");
+    }
+
+    [Test]
+    public void With_a_position_that_is_no_number_the_first_obstacle_that_counts_is_named()
+    {
+        // Sourcery's ninth review of fork #678: a position that is no number passed every obstacle over as clear (each
+        // box test with no number is false); the guard now takes AutoSteer off, naming the first obstacle not driven
+        // through.
+        var boundary = Squares(new[] { (0.0, 5.0), (0.0, 9.0) });
+        boundary.InnerBoundaries[0].AtObstacle = ObstacleAction.DriveThrough;
+        Assert.That(GpsPipelineService.FirstObstacleThatCounts(boundary), Is.EqualTo(1));
+        boundary.InnerBoundaries[1].AtObstacle = ObstacleAction.DriveThrough;
+        Assert.That(GpsPipelineService.FirstObstacleThatCounts(boundary), Is.EqualTo(-1), "none that counts");
+    }
 }
