@@ -2086,8 +2086,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // straight ahead of where it points, and AutoSteer went off ("Inner N ahead and the tractor off the line
             // round it": the farm jobs on 13 Dec 2026, R33 R34 R43 R44, each engaged again dropped at once). An obstacle
             // the planner has no turn before is the planner's look's (PlannerObstacleWithoutTurn, above); a hard one the
-            // implement heads into, the hard obstacle guard's.
-            else if (!plannersLook && !_uTurnStep.IsExecuting && Math.Abs(_guidance.LastLineXte) > GoAroundOffLine)
+            // implement heads into, the hard obstacle guard's. On the fix one of the planner's turns ends on its look has
+            // no place to look from (HerePlanner), so the net still runs then, the off-line measured from the unbent
+            // pass the turn has just handed back to (Sourcery on fork #679).
+            else if (!(plannersLook && _uTurnStep.HerePlanner != null)
+                && !_uTurnStep.IsExecuting && Math.Abs(_guidance.LastLineXte) > GoAroundOffLine)
             {
                 int round = _goAround.ObstacleAhead(boundary, driftedEasting, driftedNorthing, headingRad, reach);
                 if (round >= 0)

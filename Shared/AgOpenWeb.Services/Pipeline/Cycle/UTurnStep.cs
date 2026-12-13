@@ -106,6 +106,11 @@ internal sealed class UTurnStep
     /// </summary>
     public ITurnPlanner? HerePlanner { get; private set; }
 
+    // Fork only: the planner whose place was found on the fix one of the drive's turns started on, kept while that turn
+    // is driven, so the fix it ends on counts only for that planner (PlannerMakesTheTurns: Sourcery on fork #679, a
+    // planner made again under the turn read as the one that made it).
+    private ITurnPlanner? _turnStartedBy;
+
     /// <summary>The working state itself, for tests that set a turn up.</summary>
     public YouTurnWorkingState Working => _youTurn;
 
@@ -421,9 +426,12 @@ internal sealed class UTurnStep
         // tractor was steered along the bend while the planner turned at the end of its stretch, its next turn was
         // passed without being joined ("past the end of this pass, at an obstacle"), and the net under the bend took
         // AutoSteer off just after a way round (the farm jobs on 13 Dec 2026, R11 to R44). The same planner only: one
-        // made again meanwhile has no place either and counts from the next tick, as above.
-        bool turnEndedHere = driveWasTurning && _drive is { Turning: false }
-            && plannerBeforeFollow != null && ReferenceEquals(plannerBeforeFollow, _planner!.Planner);
+        // made again meanwhile has no place either and counts from the next tick, as above: the planner the turn started
+        // with must be the one before Follow and the one after it.
+        bool turnEndedHere = driveWasTurning && _drive is { Turning: false } && _turnStartedBy != null
+            && ReferenceEquals(_turnStartedBy, plannerBeforeFollow) && ReferenceEquals(_turnStartedBy, _planner!.Planner);
+        if (_drive is { Turning: true }) { if (!driveWasTurning) _turnStartedBy = HerePlanner; }
+        else _turnStartedBy = null;
         PlannerMakesTheTurns = _drive is { Turning: true }
             || (toTheDrive && (plannerMade || turnEndedHere) && youTurnEnabled && hasValidHeadlandLine && hasTickableTrack);
 

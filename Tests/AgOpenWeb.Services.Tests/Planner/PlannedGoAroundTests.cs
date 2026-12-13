@@ -154,7 +154,9 @@ public class PlannedGoAroundTests
             Assert.That(goRound.Track.Count, Is.EqualTo(uTurn.Track.Count), "as many fixes");
             double apart = goRound.Track.Zip(uTurn.Track, (a, b) => Math.Sqrt(Math.Pow(a.Easting - b.Easting, 2) + Math.Pow(a.Northing - b.Northing, 2))).Max();
             Assert.That(apart, Is.LessThan(0.01), "the tractor's track is the same, fix for fix");
-            Assert.That(goRound.Notices, Is.EqualTo(uTurn.Notices), "the operator is told the same (no \"No room to go around\")");
+            Assert.That(goRound.Notices, Is.EqualTo(uTurn.Notices), "the operator is told the same");
+            Assert.That(goRound.Notices.Where(n => n.Contains("No room to go around")), Is.Empty,
+                "no \"No room to go around\" with the planner going round the trees");
         });
     }
 
