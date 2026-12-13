@@ -107,8 +107,7 @@ internal sealed class UTurnStep
     public ITurnPlanner? HerePlanner { get; private set; }
 
     // Fork only: the planner whose place was found on the fix one of the drive's turns started on, kept while that turn
-    // is driven, so the fix it ends on counts only for that planner (PlannerMakesTheTurns: Sourcery on fork #679, a
-    // planner made again under the turn read as the one that made it).
+    // is driven: the turn was the planner's, so the fix it ends on is too (PlannerMakesTheTurns; Sourcery on fork #679).
     private ITurnPlanner? _turnStartedBy;
 
     /// <summary>The working state itself, for tests that set a turn up.</summary>
@@ -425,11 +424,15 @@ internal sealed class UTurnStep
         // bend's pin kept it bent until the obstacle was passed (GpsPipelineService.SetGoAroundByThePlanner): the
         // tractor was steered along the bend while the planner turned at the end of its stretch, its next turn was
         // passed without being joined ("past the end of this pass, at an obstacle"), and the net under the bend took
-        // AutoSteer off just after a way round (the farm jobs on 13 Dec 2026, R11 to R44). The same planner only: one
-        // made again meanwhile has no place either and counts from the next tick, as above: the planner the turn started
-        // with must be the one before Follow and the one after it.
+        // AutoSteer off just after a way round (the farm jobs on 13 Dec 2026, R11 to R44). Only a turn the planner
+        // started from a place it found (_turnStartedBy), and only with a planner made now, which makes the next turn: a
+        // planner made again under the turn keeps that fix the planner's (Sourcery's second review of fork #679: one bent
+        // fix sets a pin that keeps the passes bent until its obstacle is passed), and one still being made leaves it
+        // bent, as any fix with no planner made. No planner's place is taken for that fix either way (HerePlanner is
+        // none), so neither its look nor the replaced one's walks the pass then, and the off-line net runs (Sourcery's
+        // first review: the replacement was taken for the planner of the turn).
         bool turnEndedHere = driveWasTurning && _drive is { Turning: false } && _turnStartedBy != null
-            && ReferenceEquals(_turnStartedBy, plannerBeforeFollow) && ReferenceEquals(_turnStartedBy, _planner!.Planner);
+            && _planner!.Planner != null;
         if (_drive is { Turning: true }) { if (!driveWasTurning) _turnStartedBy = HerePlanner; }
         else _turnStartedBy = null;
         PlannerMakesTheTurns = _drive is { Turning: true }

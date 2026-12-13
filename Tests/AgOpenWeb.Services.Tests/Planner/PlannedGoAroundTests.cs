@@ -161,6 +161,39 @@ public class PlannedGoAroundTests
     }
 
     [Test]
+    public void A_planner_made_again_under_a_turn_keeps_the_turn_s_last_fix_unbent()
+    {
+        // An obstacle added far off while the planner drives its way round the first tree makes the planner again (on
+        // the cycle's thread here, so made at once) under the turn. The fix the turn ends on still counts for the
+        // planners, so the passes are not bent for it: one bent fix sets a pin round the next tree that keeps them bent
+        // until it is passed (Sourcery's second review of fork #679).
+        using var rig = new PlannedTurnRig(Trees("6m-r6"));
+        Choose(rig, ObstacleAction.GoRound);
+        rig.PutOn(0, rig.Planner!.Stretches(0)[0].Entry(Along.WithTrack) + 5, Along.WithTrack);
+        var before = rig.Planner;
+        int turningFixes = 0, bent = 0;
+        bool remade = false;
+        for (int i = 0; i < 6000 && rig.Turns.Count < 2; i++)
+        {
+            var r = rig.Fix();
+            Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
+            if (r.YouTurn?.IsExecuting == true && ++turningFixes == 5)
+            {
+                AddHardObstacle(rig, ObstacleAction.GoRound, new Vec3(20, 20, 0), 2);
+                remade = true;
+            }
+            if (remade && !rig.Pipeline.GoAround.ByThePlanner) bent++;
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(remade, Is.True, "the obstacle was added during the planner's way round");
+            Assert.That(rig.Planner, Is.Not.SameAs(before), "the planner was made again");
+            Assert.That(rig.Turns, Has.Count.GreaterThanOrEqualTo(2), "the way round ended and the next turn was driven");
+            Assert.That(bent, Is.Zero, "no fix with the passes bent after the planner was made again");
+        });
+    }
+
+    [Test]
     public void With_u_turns_off_the_go_around_bend_steers_round_the_tree()
     {
         // The planner makes no turn with automatic U-turns off, so the pass is bent round the tree as with the method
