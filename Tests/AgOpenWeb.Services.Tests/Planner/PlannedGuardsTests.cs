@@ -7,6 +7,7 @@ using AgOpenWeb.Models.Base;
 using AgOpenWeb.Services.Pipeline;
 using AgOpenWeb.Services.YouTurn;
 using AgOpenWeb.Services.YouTurn.Planner;
+using NSubstitute;
 
 namespace AgOpenWeb.Services.Tests.Planner;
 
@@ -419,5 +420,82 @@ public class PlannedGuardsTests
         for (int i = 1; i <= 1000 && double.IsNaN(over); i++)
             if (wait.Step(new Vec2(0, i * 0.015), 0.15)) over = i * 0.015;
         Assert.That(over, Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(0.02), "the least way at a crawl");
+    }
+
+    [Test]
+    public void A_new_question_gets_its_own_answer_time_and_the_waits_together_stay_bounded()
+    {
+        // Sourcery's fourth review of fork #678: a planner made again (its inputs changed) while a guard waited for its
+        // answer inherited the time already waited. Restarted, it gets the whole wait from where it was asked; asked
+        // anew again and again, the waits together still end after PlannerAnswerMostWaits.
+        double speed = 9 / 3.6, step = speed * 0.1;
+        int fixesPerWait = (int)Math.Round(2 * SearchOptions.AnswerTime / 0.1);
+        var wait = new GpsPipelineService.PlannerAnswerWait();
+        wait.Start(new Vec2(0, 0));
+        int fix = 0;
+        for (int i = 0; i < fixesPerWait - 2; i++) Assert.That(wait.Step(new Vec2(0, ++fix * step), speed), Is.False);
+        Assert.That(wait.Restart(new Vec2(0, ++fix * step), speed), Is.False, "asked anew");
+        int after = 0;
+        while (after < 100 && !wait.Step(new Vec2(0, ++fix * step), speed)) after++;
+        Assert.That(after + 1, Is.EqualTo(fixesPerWait).Within(1), "the new question's whole answer time from where it was asked");
+
+        wait.Start(new Vec2(0, 0));
+        fix = 0;
+        bool over = false;
+        while (!over && fix < 1000)
+        {
+            ++fix;
+            var at = new Vec2(0, fix * step);
+            over = fix % (fixesPerWait / 2) == 0 ? wait.Restart(at, speed) : wait.Step(at, speed);
+        }
+        Assert.That(fix, Is.EqualTo(GpsPipelineService.PlannerAnswerMostWaits * fixesPerWait).Within(1),
+            "asked anew every half wait: over after the most waits together");
+    }
+
+    [Test]
+    public void Before_or_past_a_stretch_the_way_onto_the_pass_is_looked_at_too()
+    {
+        // Sourcery's fourth review of fork #678: before or past a stretch the planner's pass was walked from the
+        // tractor's place on it, and an obstacle between an off-line tractor and the pass was never looked at.
+        static Boundary With(double e, double n) => new()
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint> { new(-100, -100, 0), new(100, -100, 0), new(100, 100, 0), new(-100, 100, 0) },
+            },
+            InnerBoundaries = new List<BoundaryPolygon>
+            {
+                new()
+                {
+                    Points = new List<BoundaryPoint>
+                    {
+                        new(e - 0.2, n - 0.2, 0), new(e + 0.2, n - 0.2, 0), new(e + 0.2, n + 0.2, 0), new(e - 0.2, n + 0.2, 0),
+                    },
+                    AtObstacle = ObstacleAction.Turn, IsHard = false,
+                },
+            },
+        };
+        // The pass runs north along E 0, its line from N lo to N hi (the point stays at an end past it, as the
+        // planner's table does).
+        static ITurnPlanner Pass(double lo, double hi)
+        {
+            var planner = Substitute.For<ITurnPlanner>();
+            planner.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>())
+                .Returns(ci => new Vec3(0, Math.Clamp(ci.ArgAt<double>(1), lo, hi), 0));
+            return planner;
+        }
+        const double hard = 3.95, soft = 1.25;
+        var longPass = Pass(-10, 50);
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(With(2, 4), longPass, 0, 0, Along.WithTrack, 3, 0, 15, hard, soft, false),
+            Is.EqualTo(0), "between the tractor and the pass");
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(With(2, 4), longPass, 0, 0, Along.WithTrack, 0, 0, 15, hard, soft, false),
+            Is.EqualTo(-1), "on the pass, the obstacle 1.8 m beside it is clear of the wheels");
+
+        // 3 m beside a pass whose line ends 2 m ahead: the way onto it goes on past the end, as the tractor does.
+        var shortPass = Pass(0, 10);
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(With(1.8, 11.5), shortPass, 0, 8, Along.WithTrack, 3, 8, 15, hard, soft, false),
+            Is.EqualTo(0), "on the way onto the pass past its end");
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(With(0, 13), shortPass, 0, 8, Along.WithTrack, 0, 8, 15, hard, soft, false),
+            Is.EqualTo(0), "straight on past the line's end");
     }
 }

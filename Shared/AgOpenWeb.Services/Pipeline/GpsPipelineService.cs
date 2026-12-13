@@ -227,6 +227,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     // (PlannerAnswerWait), then AutoSteer off as with no turn.
     private bool _headlandPassWaiting;
     private PlannerAnswerWait _headlandPassWait;
+    private ITurnPlanner? _headlandPassAsked;
 
     // A line joined in the headland facing out of the field with the search planner and automatic U-turns on, while
     // the planner has not yet answered (fork only): AutoSteer off with the alarm as soon as it says it has no turn,
@@ -237,6 +238,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private Models.Track.Track? _plannerFaceOutTrack;
     private int _plannerFaceOutPass;
     private PlannerAnswerWait _plannerFaceOutWait;
+    // The planner the face-out and headland waits are for: one made again (its inputs changed) is asked anew and
+    // given its own answer time (PlannerAnswerWait.Restart; Sourcery's fourth review of fork #678).
+    private ITurnPlanner? _plannerFaceOutAsked;
 
     // The stretch ahead ending at an obstacle within the obstacle guard's reach while the search planner has not yet
     // answered for that end (fork only): its answer waited for (PlannerAnswerWait), then AutoSteer off as with no turn.
@@ -247,6 +251,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private int _plannerObstaclePass;
     private Along _plannerObstacleWay;
     private PlannerAnswerWait _plannerObstacleWait;
+    // The planner and the end (its place along the pass) the obstacle wait is for: another of either is a new question.
+    private ITurnPlanner? _plannerObstacleAsked;
+    private double _plannerObstacleEndS;
 
     /// <summary>
     /// The least the planner is given to answer, metres driven, when a guard waits for it (fork only): at a walk,
@@ -269,32 +276,71 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// slowed, nearer the fence. Standing still, no time passes: the tractor comes no nearer the fence, and a fix
     /// with the tractor under <see cref="HardFenceGuard.MovingSpeed"/> adds nothing, so a receiver's noise while it
     /// stands is never metres driven (Sourcery's second review of fork #678).
+    /// A new question (the planner made again after its inputs changed, another end) is given its own answer time
+    /// from where it was asked (<see cref="Restart"/>; it inherited the time waited for the question before, Sourcery's
+    /// fourth review of fork #678), but the waits since <see cref="Start"/> together never take more than
+    /// <see cref="PlannerAnswerMostWaits"/> answer times: a planner made again and again is never waited for to the
+    /// obstacle or the fence.
     /// </summary>
     internal struct PlannerAnswerWait
     {
         private Vec2 _last;
         private double _drivenM;
         private double _seconds;
+        private double _totalDrivenM;
+        private double _totalSeconds;
 
-        /// <summary>Starts the wait again at this place.</summary>
+        /// <summary>Starts the wait again at this place, nothing waited for before it counted.</summary>
         public void Start(Vec2 at)
         {
             _last = at;
             _drivenM = 0;
             _seconds = 0;
+            _totalDrivenM = 0;
+            _totalSeconds = 0;
         }
 
         /// <summary>The fix at this place and speed (m/s) counted; true once the wait is over.</summary>
         public bool Step(Vec2 at, double speedMps)
         {
+            var (m, sec) = Advance(at, speedMps);
+            _drivenM += m;
+            _seconds += sec;
+            return Over(_drivenM, _seconds, 1) || Over(_totalDrivenM, _totalSeconds, PlannerAnswerMostWaits);
+        }
+
+        /// <summary>
+        /// A new question asked at this fix: its own answer time from here, the way to this fix counted only towards
+        /// <see cref="PlannerAnswerMostWaits"/>. True when the waits together are over.
+        /// </summary>
+        public bool Restart(Vec2 at, double speedMps)
+        {
+            Advance(at, speedMps);
+            _drivenM = 0;
+            _seconds = 0;
+            return Over(_totalDrivenM, _totalSeconds, PlannerAnswerMostWaits);
+        }
+
+        private (double M, double Seconds) Advance(Vec2 at, double speedMps)
+        {
             double step = GeometryMath.Distance(_last, at);
             _last = at;
             if (!(Math.Abs(speedMps) > HardFenceGuard.MovingSpeed)) step = 0;
-            _drivenM += step;
-            _seconds += step / Math.Max(Math.Abs(speedMps), PlannerAnswerSlowestMps);
-            return _drivenM >= PlannerAnswerMinWaitM && _seconds >= 2 * SearchOptions.AnswerTime;
+            double sec = step / Math.Max(Math.Abs(speedMps), PlannerAnswerSlowestMps);
+            _totalDrivenM += step;
+            _totalSeconds += sec;
+            return (step, sec);
         }
+
+        private static bool Over(double drivenM, double seconds, int waits) =>
+            drivenM >= waits * PlannerAnswerMinWaitM && seconds >= waits * 2 * SearchOptions.AnswerTime;
     }
+
+    /// <summary>
+    /// The most answer waits a guard gives the planner since it began to wait, however often the question is asked
+    /// anew (<see cref="PlannerAnswerWait.Restart"/>; fork only).
+    /// </summary>
+    internal const int PlannerAnswerMostWaits = 3;
 
     /// <summary>
     /// GPS cycles without a planned turn before a turn lost in the headland counts as lost: one
@@ -647,6 +693,18 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// aside with the planner stop only then (Renato, 13 Dec 2026): while it is asking, or has a turn, or the pass
     /// runs on to a stretch ahead, they leave the planner to it.
     /// </summary>
+    /// <summary>
+    /// The face-out watch's wait for the planner counted at this fix (fork only): a planner made again since it began
+    /// (its inputs changed) is asked anew and given its own answer time (<see cref="PlannerAnswerWait.Restart"/>).
+    /// </summary>
+    private bool FaceOutWaitOver(Vec2 here, double speedMps)
+    {
+        var planner = _uTurnStep.Planner?.Planner;
+        if (ReferenceEquals(planner, _plannerFaceOutAsked)) return _plannerFaceOutWait.Step(here, speedMps);
+        _plannerFaceOutAsked = planner;
+        return _plannerFaceOutWait.Restart(here, speedMps);
+    }
+
     private bool PlannerSaysNoTurn => _uTurnStep.Drive is { } drive
         && (drive.End is EndOutcome.NoTurn or EndOutcome.FieldDone
             || drive.State is PlannedDriveState.PastEnd or PlannedDriveState.OnNoStretch);
@@ -693,29 +751,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double hardKeepOut = AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(config.ActualToolWidth, config.Tool.Offset, config.Vehicle.TrackWidth, 0);
         double softKeepOut = Math.Max(0, config.Vehicle.TrackWidth) / 2 + PlannerObstacleWheelRoom;
         if (here.Kind is PlaceKind.BeforeStretch or PlaceKind.PastLastStretch)
-        {
-            int steps = Math.Max(1, (int)Math.Ceiling(reach / PlannerObstacleStep));
-            double step = reach / steps;
-            var from = planner.PointOn(pass, here.S, way);
-            for (int k = 1; k <= steps; k++)
-            {
-                var to = planner.PointOn(pass, here.S + dir * step * k, way);
-                if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) < step * 0.5)
-                {
-                    // The pass's line ends here (an open line stops at its end): the rest of the reach straight on
-                    // along its last heading, as the tractor goes on (Sourcery's second review of fork #678).
-                    double left = reach - step * (k - 1);
-                    return ObstacleNearSegment(boundary, from.Easting, from.Northing,
-                        from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
-                        hardKeepOut, softKeepOut, passesOverLow);
-                }
-                int hit = ObstacleNearSegment(boundary, from.Easting, from.Northing, to.Easting, to.Northing,
-                    hardKeepOut, softKeepOut, passesOverLow);
-                if (hit >= 0) return hit;
-                from = to;
-            }
-            return -1;
-        }
+            return ObstacleOnPassAhead(boundary, planner, pass, here.S, way, easting, northing, reach,
+                hardKeepOut, softKeepOut, passesOverLow);
         if (here.Kind is not PlaceKind.NoStretch) return -1;
         var line = _guidance.SteeredLineNow(track, config);
         if (line is { Count: >= 2 })
@@ -743,6 +780,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             return -1;
         }
         var at = new Vec2(easting, northing);
+        double endS = here.S + (int)way * here.ToEnd;
         if (!_plannerObstacleWaiting || !ReferenceEquals(track, _plannerObstacleTrack) || pass != _plannerObstaclePass
             || way != _plannerObstacleWay)
         {
@@ -750,13 +788,76 @@ public sealed class GpsPipelineService : IGpsPipelineService
             _plannerObstacleTrack = track;
             _plannerObstaclePass = pass;
             _plannerObstacleWay = way;
+            _plannerObstacleAsked = planner;
+            _plannerObstacleEndS = endS;
             _plannerObstacleWait.Start(at);
             return -1;
         }
-        if (!_plannerObstacleWait.Step(at, speedMps)) return -1;
+        bool over;
+        if (!ReferenceEquals(planner, _plannerObstacleAsked) || Math.Abs(endS - _plannerObstacleEndS) > PlannerObstacleStep)
+        {
+            // Another question (the planner made again after an edit, the stretch ending at another place): its own
+            // answer time from here (Sourcery's fourth review of fork #678).
+            _plannerObstacleAsked = planner;
+            _plannerObstacleEndS = endS;
+            over = _plannerObstacleWait.Restart(at, speedMps);
+        }
+        else over = _plannerObstacleWait.Step(at, speedMps);
+        if (!over) return -1;
         _plannerObstacleWaiting = false;
-        var end = planner.PointOn(pass, here.S + (int)way * here.ToEnd, way);
+        var end = planner.PointOn(pass, endS, way);
         return NearestObstacle(boundary, end.Easting, end.Northing);
+    }
+
+    /// <summary>
+    /// The planner's pass walked ahead from the tractor's place on it (<paramref name="s"/>, the way it is driven) to
+    /// <paramref name="reach"/>, each piece looked at by <see cref="ObstacleNearSegment"/>; the first obstacle met, or
+    /// -1 (fork only). The pass's line ends where an open line stops: the rest of the reach is looked at straight on
+    /// along its last heading, as the tractor goes on (Sourcery's second review of fork #678). A tractor more than
+    /// <see cref="PlannerApproachFromM"/> off the pass has its way onto it looked at too, as the piece from the tractor
+    /// to the pass's point <see cref="ApproachAlong"/> ahead (the steering brings it onto the pass within about that,
+    /// <see cref="ObstacleAlongLine"/>'s estimate): the walk started on the pass, and an obstacle between an off-line
+    /// tractor and the pass was never looked at (Sourcery's fourth review of fork #678). Nothing allocated.
+    /// </summary>
+    internal static int ObstacleOnPassAhead(Boundary boundary, ITurnPlanner planner, int pass, double s, Along way,
+        double easting, double northing, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
+    {
+        int dir = (int)way;
+        int steps = Math.Max(1, (int)Math.Ceiling(reach / PlannerObstacleStep));
+        double step = reach / steps;
+        var from = planner.PointOn(pass, s, way);
+        double off = GeometryMath.Distance(new Vec2(easting, northing), new Vec2(from.Easting, from.Northing));
+        if (off > PlannerApproachFromM)
+        {
+            double approach = Math.Min(reach, ApproachAlong(off));
+            var onto = planner.PointOn(pass, s + dir * approach, way);
+            // Past the end of the pass's line the point stays at its end: on straight along its heading.
+            double beyondEnd = approach - GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(onto.Easting, onto.Northing));
+            double ontoE = onto.Easting, ontoN = onto.Northing;
+            if (beyondEnd > PlannerObstacleStep)
+            {
+                ontoE += beyondEnd * Math.Sin(onto.Heading);
+                ontoN += beyondEnd * Math.Cos(onto.Heading);
+            }
+            int hitOnto = ObstacleNearSegment(boundary, easting, northing, ontoE, ontoN, hardKeepOut, softKeepOut, passesOverLow);
+            if (hitOnto >= 0) return hitOnto;
+        }
+        for (int k = 1; k <= steps; k++)
+        {
+            var to = planner.PointOn(pass, s + dir * step * k, way);
+            if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) < step * 0.5)
+            {
+                double left = reach - step * (k - 1);
+                return ObstacleNearSegment(boundary, from.Easting, from.Northing,
+                    from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
+                    hardKeepOut, softKeepOut, passesOverLow);
+            }
+            int hit = ObstacleNearSegment(boundary, from.Easting, from.Northing, to.Easting, to.Northing,
+                hardKeepOut, softKeepOut, passesOverLow);
+            if (hit >= 0) return hit;
+            from = to;
+        }
+        return -1;
     }
 
     /// <summary>The step the pass is walked ahead in by <see cref="PlannerObstacleWithoutTurn"/>, metres: as this
@@ -1558,6 +1659,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     _plannerFaceOutWatch = true;
                     _plannerFaceOutTrack = track;
                     _plannerFaceOutPass = passNumber;
+                    _plannerFaceOutAsked = _uTurnStep.Planner?.Planner;
                     _plannerFaceOutWait.Start(new Vec2(driftedEasting, driftedNorthing));
                 }
             }
@@ -1594,8 +1696,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 || !InHeadland(boundary, headlandLine!, driftedEasting, driftedNorthing))
                 _plannerFaceOutWatch = false;
             else if (plannerAsked && _uTurnStep.TurnPath != null)
+            {
+                _plannerFaceOutAsked = _uTurnStep.Planner?.Planner;
                 _plannerFaceOutWait.Start(here);
-            else if (!plannerAsked || PlannerSaysNoTurn || _plannerFaceOutWait.Step(here, pos.Speed))
+            }
+            else if (!plannerAsked || PlannerSaysNoTurn || FaceOutWaitOver(here, pos.Speed))
             {
                 // The line looked at again as it is now (the tractor turned round on the pass, the line steered
                 // moved): still facing out of the field, AutoSteer off; along the headland, the watch below; facing
@@ -1661,7 +1766,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 else if (!_headlandPassWaiting)
                 {
                     _headlandPassWaiting = true;
+                    _headlandPassAsked = _uTurnStep.Planner?.Planner;
                     _headlandPassWait.Start(new Vec2(driftedEasting, driftedNorthing));
+                }
+                else if (!ReferenceEquals(_uTurnStep.Planner?.Planner, _headlandPassAsked))
+                {
+                    // The planner made again (its inputs changed): asked anew, its own answer time from here.
+                    _headlandPassAsked = _uTurnStep.Planner?.Planner;
+                    headlandStop = _headlandPassWait.Restart(new Vec2(driftedEasting, driftedNorthing), pos.Speed);
                 }
                 else headlandStop = _headlandPassWait.Step(new Vec2(driftedEasting, driftedNorthing), pos.Speed);
                 if (headlandStop)

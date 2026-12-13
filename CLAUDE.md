@@ -1736,11 +1736,16 @@ while the planner has not yet answered for that end is given the same wait, afte
 still asking (`PlannerObstacleStillAsked`); on a pass with no stretch the line steered is looked at past its end straight on,
 and a tractor more than 0.3 m off it has its way onto it looked at too (from the tractor to the line's point 3 times as far
 along, at least 4 m, `ObstacleAlongLine`); and facing out of the field the line is looked at again as it is before
-AutoSteer goes off (turned round on the pass, it no longer faces out). Tests:
+AutoSteer goes off (turned round on the pass, it no longer faces out). After its fourth review: before or past a stretch
+the way onto the pass is looked at too, as on a pass with no stretch (`ObstacleOnPassAhead`); and a new question, the
+planner made again after its inputs changed or the stretch ending at another place, is given its own answer time from where
+it is asked (`PlannerAnswerWait.Restart`), the waits since the first together never more than three answer times
+(`PlannerAnswerMostWaits`), so a planner made again and again is never waited for to the obstacle or the fence. Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
-across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it).
+across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it, before or past a stretch too; a new question's own
+answer time, the waits together bounded).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
