@@ -242,7 +242,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// The least the planner is given to answer, metres driven, when a guard waits for it (fork only): at a walk,
     /// twice its answer time is a few centimetres.
     /// </summary>
-    private const double PlannerAnswerMinWaitM = 1.0;
+    internal const double PlannerAnswerMinWaitM = 1.0;
 
     /// <summary>
     /// The slowest speed a fix's step is timed at by <see cref="PlannerAnswerWait"/>, m/s: below it a receiver's
@@ -256,9 +256,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// added up fix by fix as each step driven over the speed then (never under
     /// <see cref="PlannerAnswerSlowestMps"/>), so a tractor that slows down while the planner asks waits no more than
     /// that: a distance fixed from the speed the wait began at (Sourcery on fork #678) was a longer wait once it
-    /// slowed, nearer the fence. Standing still, no time passes: the tractor comes no nearer the fence.
+    /// slowed, nearer the fence. Standing still, no time passes: the tractor comes no nearer the fence, and a fix
+    /// with the tractor under <see cref="HardFenceGuard.MovingSpeed"/> adds nothing, so a receiver's noise while it
+    /// stands is never metres driven (Sourcery's second review of fork #678).
     /// </summary>
-    private struct PlannerAnswerWait
+    internal struct PlannerAnswerWait
     {
         private Vec2 _last;
         private double _drivenM;
@@ -277,6 +279,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         {
             double step = GeometryMath.Distance(_last, at);
             _last = at;
+            if (!(Math.Abs(speedMps) > HardFenceGuard.MovingSpeed)) step = 0;
             _drivenM += step;
             _seconds += step / Math.Max(Math.Abs(speedMps), PlannerAnswerSlowestMps);
             return _drivenM >= PlannerAnswerMinWaitM && _seconds >= 2 * SearchOptions.AnswerTime;
@@ -675,10 +678,20 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (here.Kind is PlaceKind.BeforeStretch or PlaceKind.PastLastStretch)
         {
             int steps = Math.Max(1, (int)Math.Ceiling(reach / PlannerObstacleStep));
+            double step = reach / steps;
             var from = planner.PointOn(pass, here.S, way);
             for (int k = 1; k <= steps; k++)
             {
-                var to = planner.PointOn(pass, here.S + dir * reach * k / steps, way);
+                var to = planner.PointOn(pass, here.S + dir * step * k, way);
+                if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) < step * 0.5)
+                {
+                    // The pass's line ends here (an open line stops at its end): the rest of the reach straight on
+                    // along its last heading, as the tractor goes on (Sourcery's second review of fork #678).
+                    double left = reach - step * (k - 1);
+                    return ObstacleNearSegment(boundary, from.Easting, from.Northing,
+                        from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
+                        hardKeepOut, softKeepOut, passesOverLow);
+                }
                 int hit = ObstacleNearSegment(boundary, from.Easting, from.Northing, to.Easting, to.Northing,
                     hardKeepOut, softKeepOut, passesOverLow);
                 if (hit >= 0) return hit;
@@ -1538,7 +1551,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // With the planner asking (automatic U-turns on, no answer yet for the end ahead) the fence near
                 // ahead waits for its answer, as the line facing out of the field does (PlannerAnswerWait), then
                 // stops: waited for with no end, AutoSteer stayed on to the fence guard (Sourcery on fork #678).
-                // A turn planned is the planner's, and is not stopped (TurnPath).
+                // A turn planned is the planner's, and is not stopped (TurnPath); one it has found and not yet laid
+                // out (its end a Turn) starts the wait again, as for the line facing out of the field: dropped before
+                // it is laid out, it is waited for again no longer than that (Sourcery's second review of fork #678).
                 bool fenceNear = !_poseStep.IsReverse && !_uTurnStep.IsExecuting && _uTurnStep.TurnPath == null
                     && _lineEntryPath == null && _lineEntryOffer == null && _sideStepPath == null
                     && _youTurnStateMachine.LineAheadLeavesField(in tickCtx, _guidance.Working, _guidance.SteeredLineNow(track, config),
@@ -1546,7 +1561,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 bool headlandStop = false;
                 if (!fenceNear) _headlandPassWaiting = false;
                 else if (!plannerAsked || PlannerSaysNoTurn) headlandStop = true;
-                else if (!_headlandPassWaiting)
+                else if (!_headlandPassWaiting || _uTurnStep.Drive?.End is EndOutcome.Turn)
                 {
                     _headlandPassWaiting = true;
                     _headlandPassWait.Start(new Vec2(driftedEasting, driftedNorthing));

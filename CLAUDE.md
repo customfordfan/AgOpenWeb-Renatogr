@@ -1712,8 +1712,9 @@ old guard's reach (`PlannerObstacleWithoutTurn`: `UTurnPlannerLink.Here`'s `EndA
 a stretch, the first obstacle not driven through on the pass ahead, 0.5 m at a time), and the line facing out of the field
 stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
 planner says no turn, or after twice the way the planner's answer time takes at the speed (at least 1 m,
-`SearchOptions.DrivenInAnswerTime`) with no turn planned, and a turn planned (`EndOutcome.Turn`), a turn driven, a way onto a
-pass, another pass or the crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
+`SearchOptions.DrivenInAnswerTime`) with no turn planned; a turn planned (`EndOutcome.Turn`) starts the wait again (dropped
+before it is driven, it is waited for again no longer than that), and a turn driven, a way onto a pass, another pass or the
+crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
 is held to the same answer: a pass in the headland band the planner has a stretch on is turned at its end, as the planner
 plans. With automatic U-turns off (or the method before the planner) both guards work as before. A Go around obstacle
 reaches the planner as an obstacle (`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives
@@ -1727,7 +1728,11 @@ or the implement run into count; on no stretch it is looked for along the line s
 ahead. The wait for the planner's answer counts its time by the way driven over the speed (`PlannerAnswerWait`, at least
 0.2 m/s), so slowing down never puts it off. Facing out of the field, a watch whose planner goes (U-turns switched off, the
 planner let go) looks at the line again as without the planner at once (a stop, or the watch along the headland). Near the
-fence on a line along the headland, a planner still asking is given the same wait, after which AutoSteer goes off. Tests:
+fence on a line along the headland, a planner still asking is given the same wait, after which AutoSteer goes off. After its
+second review: a fix with the tractor under 0.1 m/s adds nothing to the wait (`HardFenceGuard.MovingSpeed`: a receiver's
+noise while it stands is no way driven); the look past an open pass's end goes on straight along its last heading (the
+planner's line stops at its end); and near the fence on a line along the headland a turn the planner has found and not yet
+laid out starts the wait again, as facing out of the field. Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip

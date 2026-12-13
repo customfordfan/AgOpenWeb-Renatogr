@@ -78,7 +78,8 @@ public class PlannedGuardsTests
     {
         // AutoSteer on a few metres before a soft tree: no way round fits, the planner says so and the pass is steered
         // on. No other guard watches a soft obstacle; before, the tractor drove past the tree 1 m from its edge, the
-        // implement over it.
+        // implement over it. The tree is within the guard's reach (10 m and 2 s) from the start, so it stops as soon as
+        // the planner has answered (further back the planner has a way round it: 30 m before it, it drove round).
         using var rig = new PlannedTurnRig(Case());
         Choose(rig, at);
         rig.PutAt(0, new Vec3(PassEasting(rig), TreeN - 2 - gap, 0));
@@ -206,19 +207,24 @@ public class PlannedGuardsTests
     [Test]
     public void An_obstacle_beside_the_pass_the_wheels_run_into_with_no_turn_takes_autosteer_off()
     {
-        // A soft tree in the north headland, its edge half a metre beside pass 0's line: the tractor's wheels run into
-        // it. Engaged 3 m before it, before the pass's last stretch, the planner has no turn there; points of the line
-        // alone never met the tree and AutoSteer stayed on past it (Sourcery on fork #678).
+        // A soft tree in the north headland, its edge half a metre beside pass 0's line: the tractor's left wheels run
+        // into it. Engaged with the front wheels 4 m before it, the planner has no turn there; points of the line alone
+        // never met the tree and AutoSteer stayed on past it (Sourcery on fork #678). Off with the front left wheel
+        // still short of the tree (its second review).
         double passE;
         using (var probe = new PlannedTurnRig(Case(hardFence: true))) passE = PassEasting(probe);
-        using var rig = new PlannedTurnRig(Case(hardFence: true, obstacle: Tree(passE - 0.5 - 2, FenceN - 8)));
+        const double treeN = FenceN - 8, wheelbase = 2.9, halfTrack = 1.9 / 2;
+        double treeE = passE - 0.5 - 2;
+        double leftWheelE = passE - halfTrack;
+        double wheelMeetsTreeN = treeN - Math.Sqrt(4 - (leftWheelE - treeE) * (leftWheelE - treeE));
+        using var rig = new PlannedTurnRig(Case(hardFence: true, obstacle: Tree(treeE, treeN)));
         Choose(rig, ObstacleAction.Turn);
-        rig.PutAt(0, new Vec3(passE, FenceN - 8 - 2 - 1, 0));
+        rig.PutAt(0, new Vec3(passE, wheelMeetsTreeN - wheelbase - 4, 0));
         var (why, _) = DriveToStop(rig, 200, () => rig.Position.Northing > FenceN - 3);
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.EqualTo(ObstacleAhead));
-            Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 8), "stopped before the tree");
+            Assert.That(rig.Position.Northing + wheelbase, Is.LessThan(wheelMeetsTreeN), "off before the front left wheel gets to the tree");
         });
     }
 
@@ -313,15 +319,52 @@ public class PlannedGuardsTests
         // The planner never answers for the end of pass -16: with the north fence 20 m ahead the stop waits twice its
         // answer time, then takes AutoSteer off with the planner still asking. Waited for with no end, it was left to
         // the fence guard (Sourcery on fork #678).
+        // Where it stops at once (U-turns off: no planner to wait for), to measure the wait from.
+        double stopsAtOnce;
+        using (var off = new PlannedTurnRig(Case(hardFence: true)))
+        {
+            Choose(off, ObstacleAction.Turn);
+            off.Pipeline.SetYouTurnEnabled(false);
+            off.PutAt(-16, new Vec3(PassEasting(off) - 16 * 6, 60, 0));
+            DriveToStop(off, 2000);
+            stopsAtOnce = off.Position.Northing;
+        }
         using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 100000);
         Choose(rig, ObstacleAction.Turn);
         rig.PutAt(-16, new Vec3(PassEasting(rig) - 16 * 6, 60, 0));
         var (why, _) = DriveToStop(rig, 2000);
+        double waited = rig.Position.Northing - stopsAtOnce;
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.EqualTo(GpsPipelineService.HeadlandPassEndReason));
             Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
+            Assert.That(waited, Is.GreaterThanOrEqualTo(Math.Max(GpsPipelineService.PlannerAnswerMinWaitM, 2 * SearchOptions.AnswerTime * 9 / 3.6) - 0.3),
+                "the planner's answer time waited for after the fence came near");
             Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 15), "room left to turn by hand before the north fence");
         });
+    }
+
+    [Test]
+    public void The_wait_for_the_planner_counts_no_way_while_the_tractor_stands_and_its_time_while_it_drives()
+    {
+        // A receiver's noise while the tractor stands (2 cm each way, fix after fix) is no way driven, however long it
+        // stands (Sourcery's second review of fork #678); driving at 9 km/h the wait is over after twice the planner's
+        // answer time, and at a crawl after the least way.
+        var wait = new GpsPipelineService.PlannerAnswerWait();
+        wait.Start(new Vec2(0, 0));
+        for (int i = 0; i < 1000; i++)
+            Assert.That(wait.Step(new Vec2(i % 2 == 0 ? 0.02 : -0.02, 0), 0.05), Is.False, $"over while standing, fix {i}");
+
+        double speed = 9 / 3.6, step = speed * 0.1, over = double.NaN;
+        wait.Start(new Vec2(0, 0));
+        for (int i = 1; i <= 100 && double.IsNaN(over); i++)
+            if (wait.Step(new Vec2(0, i * step), speed)) over = i * step;
+        Assert.That(over, Is.EqualTo(2 * SearchOptions.AnswerTime * speed).Within(step), "twice the answer time at 9 km/h");
+
+        over = double.NaN;
+        wait.Start(new Vec2(0, 0));
+        for (int i = 1; i <= 1000 && double.IsNaN(over); i++)
+            if (wait.Step(new Vec2(0, i * 0.015), 0.15)) over = i * 0.015;
+        Assert.That(over, Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(0.02), "the least way at a crawl");
     }
 }
