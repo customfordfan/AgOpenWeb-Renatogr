@@ -2702,7 +2702,9 @@ as with U-turns off (with neither a bend nor a planner's turn, the tractor was s
 After its second review: set again from what the U-turn step did once it has ticked (`UTurnStep.PlannerMakesTheTurns`, the
 planner read once before its drive ticks), as the tick starts the planner again after an edit and the fix's guidance left
 the pass straight; and a pin of an obstacle no longer in the field as it was holds nothing
-(`SteeringRoundAnObstacle(boundary)` lets it go first). A
+(`SteeringRoundAnObstacle(boundary)` lets it go first). After its third review: only on a track the planner turns on,
+and only a turn path the planner's drive left is stamped (`UTurnStep.TurnsByTheDrive`: a turn of the method before it, the
+planner's link there, stamps its own as it is built). A
 hard Go around obstacle on an open pass is then one the pass turns at for
 the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
 fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is. **A turn of the

@@ -1,5 +1,5 @@
 // AgOpenWeb
-// Copyright (C) 2026 AgOpenWeb Contributors
+// Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 using AgOpenWeb.Models;
@@ -298,6 +298,10 @@ public class PlannedGoAroundTests
         // left straight into the tree with nothing to steer round it (Sourcery on fork #677). It is bent as with U-turns
         // off until the planner is made, and straight again once it is, the tractor not yet beside the tree (fork only).
         using var rig = new PlannedTurnRig(Case("6m-r6", 2.0), inline: false);
+        // The rig waits 10 s for the planner its worker makes; a loaded machine may take longer (WaitIdle: up to 30 s,
+        // then a timeout that says so).
+        rig.Service.WaitIdle();
+        Assert.That(rig.Planner, Is.Not.Null, "the planner made on its worker");
         Choose(rig, ObstacleAction.GoRound);
         var on = rig.Planner!.Stretches(0)[0];
         rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);

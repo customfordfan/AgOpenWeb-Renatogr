@@ -1028,8 +1028,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // the planner's answer is taken), so (5b''') judges an obstacle changed after that, also before the turn starts:
         // as the turn starts, the rest of its path is held to the obstacles as they are then
         // (YouTurnStateMachine.PlannerTurnPlanned). Stamped as it started, an obstacle edited between the two was
-        // taken as part of the plan (Sourcery on fork #677; fork only).
-        if (_uTurnStep.Planner != null && _uTurnStep.Working.TurnPath is { } plannerPath
+        // taken as part of the plan (Sourcery on fork #677; fork only). Only a path the planner's drive left
+        // (UTurnStep.TurnsByTheDrive): a turn the method before it made stamps its own obstacles as it is built, and
+        // was stamped again here when first seen (Sourcery's third review of fork #677).
+        if (_uTurnStep.TurnsByTheDrive && _uTurnStep.Working.TurnPath is { } plannerPath
             && !ReferenceEquals(plannerPath, _plannerStampedPath))
         {
             _youTurnStateMachine.PlannerTurnPlanned(boundary);

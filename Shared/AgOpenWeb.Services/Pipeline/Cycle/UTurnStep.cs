@@ -388,8 +388,9 @@ internal sealed class UTurnStep
             }
         }
 
+        TurnsByTheDrive = toTheDrive;
         PlannerMakesTheTurns = _drive is { Turning: true }
-            || (toTheDrive && plannerMade && youTurnEnabled && hasValidHeadlandLine);
+            || (toTheDrive && plannerMade && youTurnEnabled && hasValidHeadlandLine && hasTickableTrack);
 
         // U-turn sounds (#110); the audio service gates them on the U-turn sound setting.
         if (youTurnTickEffects?.TurnCreationFailedSound == true) _audioService.Play(SoundEffect.UTurnTooClose);
@@ -438,11 +439,18 @@ internal sealed class UTurnStep
     /// <summary>
     /// Whether this fix's turns were the search planner's to make, as the last <see cref="Tick"/> left them: one of
     /// its turns driven, or the tick handed to it with the planner made (not still being made after an edit, nor
-    /// refused), automatic U-turns on and a turn line. The planner is read once before the drive ticks, so one its
+    /// refused), automatic U-turns on, a turn line and a track it turns on. The planner is read once before the drive ticks, so one its
     /// worker makes after that counts from the next tick, as the drive takes it then. What
     /// <c>GoAroundPasses.ByThePlanner</c> follows (fork only).
     /// </summary>
     public bool PlannerMakesTheTurns { get; private set; }
+
+    /// <summary>
+    /// The last <see cref="Tick"/> handed this fix's turns to the search planner's drive, so a turn path it left is the
+    /// planner's, not the method's before it (a turn that method started is its own to its end). Fork only: the
+    /// pipeline stamps the planner's turns with the obstacles (Sourcery's third review of fork #677).
+    /// </summary>
+    public bool TurnsByTheDrive { get; private set; }
 
     /// <summary>The guidance ran off the end of the turn before the state machine's checks completed it.</summary>
     public YouTurnEffects CompleteFromGuidance(in YouTurnStateMachine.TickContext tickCtx, GuidanceWorkingState guidance) =>
