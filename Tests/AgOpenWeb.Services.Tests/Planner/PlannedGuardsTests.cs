@@ -838,6 +838,9 @@ public class PlannedGuardsTests
                  {
                      ("its first point", s => s < 0.25 ? new Vec3(double.NaN, 0, 0) : null),
                      ("a point ahead", s => s > 4 && s < 6 ? new Vec3(0, double.PositiveInfinity, 0) : null),
+                     // The line ends at N 3: every point past 2.9 m along is that one, so the walk finds the end there
+                     // and looks on along its heading, which is no number (the run to N 3 meets nothing: Sourcery's
+                     // sixteenth review asked; with the heading's check undone the obstacle on the pass is never met).
                      ("its heading where the line ends", s => s > 2.9 ? new Vec3(0, 3, double.NaN) : null),
                  })
         {
@@ -846,6 +849,25 @@ public class PlannedGuardsTests
                 .Returns(ci => bad(ci.ArgAt<double>(1)) ?? new Vec3(0, ci.ArgAt<double>(1), 0));
             Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, planner, 0, 0, Along.WithTrack, 0, 0, 15, 4, 1.25, false),
                 Is.EqualTo(1), $"{name} no number: the first obstacle that counts named");
+        }
+    }
+
+    [Test]
+    public void A_pass_that_ends_is_looked_at_on_past_its_end_no_further_than_the_reach()
+    {
+        // Sourcery's sixteenth review of fork #678: past the end of the pass's line the look went on along its last
+        // heading for the reach less k - 2 steps, one step more than the way walked when the end lay on a point of the
+        // walk, so an obstacle up to half a metre past the reach took AutoSteer off. The look now ends at the reach.
+        // Reach 15 m (0.5 m steps), no keep-out; the pass north to its end, then on straight north.
+        foreach (double end in new[] { 5.0, 5.2 })
+        {
+            var planner = Substitute.For<ITurnPlanner>();
+            planner.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>())
+                .Returns(ci => new Vec3(0, Math.Min(ci.ArgAt<double>(1), end), 0));
+            Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (0.0, 15.3) }), planner, 0, 0, Along.WithTrack,
+                0, 0, 15, 0, 0, false), Is.EqualTo(-1), $"ending at N {end}: an obstacle from N 15.1, past the reach, is not met");
+            Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (0.0, 14.9) }), planner, 0, 0, Along.WithTrack,
+                0, 0, 15, 0, 0, false), Is.EqualTo(0), $"ending at N {end}: an obstacle within the reach is met");
         }
     }
 

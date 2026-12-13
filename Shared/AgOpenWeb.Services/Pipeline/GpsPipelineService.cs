@@ -807,7 +807,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
         double endS = link?.Here is { Kind: PlaceKind.OnStretch or PlaceKind.BeforeStretch } here
             ? here.S + (int)way * here.ToEnd : double.NaN;
-        return new PlannerQuestion(link?.Planner, endS);
+        return new PlannerQuestion(_uTurnStep.HerePlanner, endS);
     }
 
     private bool PlannerSaysNoTurn => _uTurnStep.Drive is { } drive
@@ -842,7 +842,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // (the heading is the way it faces): nothing looked at, as the fence guard and the hard obstacle guard look only
         // going forward (Sourcery's tenth review of fork #678: a tractor backing up was stopped for an obstacle in front).
         if (track is not { IsClosed: false } || _uTurnStep.IsExecuting || _poseStep.IsReverse
-            || _uTurnStep.Planner is not { Here: { } here, Planner: { } planner })
+            || _uTurnStep.Planner is not { Here: { } here } || _uTurnStep.HerePlanner is not { } planner)
         {
             _plannerObstacleWaiting = false;
             return -1;
@@ -1007,6 +1007,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         int runK = 0;
         double uE = 0, uN = 0, runAlong = 0;
         bool runHasWay = false;
+        var beforeFrom = from; // the walk's point before `from` (its point k - 2), for the way walked to the line's end
         for (int k = 1; k <= steps; k++)
         {
             var to = planner.PointOn(pass, s + dir * step * k, way);
@@ -1014,10 +1015,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
             if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) <= PlannerPointStillM)
             {
                 // The point did not move. Where the pass's line ends it stays at its end, as far as the walk goes: the
-                // run so far, then straight on along its last heading, one step more than walked, as the end lies within
-                // the last step. Anywhere else (a hairpin whose chord is next to nothing) the walk goes on. A chord under
-                // half a step was taken for the end, and a pass bent sharply was looked at straight on past the bend
-                // (Sourcery's thirteenth review of fork #678); a sharp bend's short pieces are walked as any others.
+                // run so far, then straight on along its last heading for the rest of the reach. Anywhere else (a hairpin
+                // whose chord is next to nothing) the walk goes on. A chord under half a step was taken for the end, and a
+                // pass bent sharply was looked at straight on past the bend (Sourcery's thirteenth review of fork #678); a
+                // sharp bend's short pieces are walked as any others.
                 var furthest = planner.PointOn(pass, s + dir * reach, way);
                 if (!IsFinitePoint(furthest)) return FirstObstacleThatCounts(boundary);
                 if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(furthest.Easting, furthest.Northing)) > PlannerPointStillM)
@@ -1026,7 +1027,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     hardKeepOut, softKeepOut, runHard, runSoft, passesOverLow);
                 if (hitRun >= 0) return hitRun;
                 if (!double.IsFinite(from.Heading)) return FirstObstacleThatCounts(boundary);
-                double left = Math.Max(0, reach - step * (k - 2));
+                // The way walked to the end: the whole steps before the point before it, and the piece from that point to
+                // the end (the end lies within that step). Counted as k - 2 whole steps, the look went one step past the
+                // reach when the end lay on a point of the walk (Sourcery's sixteenth review of fork #678). On a bend the
+                // piece's chord is a little under its length, so the look is never short of the reach.
+                double walked = k >= 2
+                    ? step * (k - 2) + GeometryMath.Distance(new Vec2(beforeFrom.Easting, beforeFrom.Northing), new Vec2(from.Easting, from.Northing))
+                    : 0;
+                double left = Math.Max(0, reach - walked);
                 return ObstacleNearSegment(boundary, from.Easting, from.Northing,
                     from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
                     hardKeepOut, softKeepOut, passesOverLow);
@@ -1058,6 +1066,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     runAlong = len;
                 }
             }
+            beforeFrom = from;
             from = to;
         }
         return RunAhead(boundary, planner, pass, s, way, step, runK, steps, run, from,

@@ -1794,7 +1794,11 @@ tractor is half a metre from the last place counted, whatever the speed reads (o
 receiver's noise standing still with a speed read a little over it ended the wait), a turn laid out keeping what was
 driven since that place; and the planner makes the turns only once its place for the fix is found (`UTurnStep`: the
 planner, made on its worker between the place and the check, had no place to look from, and neither guard looked that
-fix). Tests:
+fix). After its sixteenth review: the guards walk the pass with the planner the place was found with
+(`UTurnStep.HerePlanner`: read on either side of `Follow`, none for a fix where the service published another between, so a
+newer planner's pass is never walked from an older one's place); and past the end of the pass's line the look goes on for
+the reach less the way walked to the end, not one step more (an obstacle half a metre past the reach took AutoSteer off
+where the end lay on a point of the walk). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1808,7 +1812,7 @@ apart, the wait's length held; a point of the pass that is no number, the planne
 facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
 track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch;
 a point that is no number behind the tractor or past the reach, a receiver's noise with a speed read over 0.1 m/s, a turn
-laid out at every other fix),
+laid out at every other fix; a pass that ends on a point of the walk or between two, looked at no further than the reach),
 `PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
 `ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
