@@ -565,16 +565,27 @@ public class PlannedGuardsTests
         wait.Start(new Vec2(0, 0));
         for (int i = 1; i <= 2000 && double.IsNaN(over); i++)
             if (wait.Step(new Vec2(0, i * 0.005), 0.05)) over = i * 0.005;
-        Assert.That(over, Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(GpsPipelineService.PlannerCreepCountM),
-            "creeping at 0.05 m/s: over after the least way");
+        // Sourcery's eleventh review of fork #678: held to its least way, not about it, so a wait over at the first
+        // half metre counted fails (the creep's count is 0.5 m, a step 5 mm).
+        Assert.That(over, Is.InRange(GpsPipelineService.PlannerAnswerMinWaitM - 1e-9, GpsPipelineService.PlannerAnswerMinWaitM + 0.011),
+            "creeping at 0.05 m/s: over after the least way, not before it");
 
-        foreach (double wrong in new[] { 1e9, double.NaN, double.PositiveInfinity })
+        // A speed read far too high is timed at the fastest speed, so the wait is over after the answer time at that
+        // speed (15 m), never sooner; one that is no number counts as standing, its way counted a creep's half metre at
+        // a time, over after the least way (ending sooner than at the speed driven only takes AutoSteer off sooner).
+        foreach (var (wrong, expected) in new[]
+                 {
+                     (1e9, 2 * SearchOptions.AnswerTime * GpsPipelineService.PlannerAnswerFastestMps),
+                     (double.NaN, GpsPipelineService.PlannerAnswerMinWaitM),
+                     (double.PositiveInfinity, GpsPipelineService.PlannerAnswerMinWaitM),
+                 })
         {
             over = double.NaN;
             wait.Start(new Vec2(0, 0));
             for (int i = 1; i <= 400 && double.IsNaN(over); i++)
                 if (wait.Step(new Vec2(0, i * 0.25), wrong)) over = i * 0.25;
-            Assert.That(over, Is.LessThan(20), $"a speed read as {wrong}: the wait still ends");
+            Assert.That(over, Is.InRange(expected - 1e-9, expected + 0.25 + 1e-9),
+                $"a speed read as {wrong}: the wait ends after {expected} m, not before");
         }
 
         wait.Start(new Vec2(0, 0));
@@ -659,8 +670,23 @@ public class PlannedGuardsTests
         };
         Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, planner, 0, 0, Along.WithTrack, 0, 0, 1e12, 4, 1.25, false),
             Is.EqualTo(-1));
-        Assert.That(planner.ReceivedCalls().Count(),
-            Is.LessThanOrEqualTo(GpsPipelineService.PlannerObstacleMostReachM / 0.5 + 2), "pieces walked");
+        // Sourcery's eleventh review of fork #678: the whole of the most reach is walked, a point a step (a walk left
+        // out passed with no call at all), and no further.
+        double pieces = GpsPipelineService.PlannerObstacleMostReachM / 0.5;
+        Assert.That(planner.ReceivedCalls().Count(), Is.InRange(pieces + 1, pieces + 2), "pieces walked");
+
+        // On the pass within the most reach an obstacle is met; past it, 10 m beyond its end, it is not.
+        foreach (var (y, expected) in new[] { (95.0, 1), (110.0, -1) })
+        {
+            boundary.InnerBoundaries.Add(new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint> { new(-0.5, y, 0), new(0.5, y, 0), new(0.5, y + 1, 0), new(-0.5, y + 1, 0) },
+                AtObstacle = ObstacleAction.Turn,
+            });
+            Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, planner, 0, 0, Along.WithTrack, 0, 0, 1e12, 4, 1.25, false),
+                Is.EqualTo(expected), $"an obstacle on the pass {y} m ahead");
+            boundary.InnerBoundaries.RemoveAt(1);
+        }
     }
 
     [Test]

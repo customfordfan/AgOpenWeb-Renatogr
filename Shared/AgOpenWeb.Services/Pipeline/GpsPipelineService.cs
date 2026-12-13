@@ -272,7 +272,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// wrong, far over what a tractor drives, timed every step at next to nothing, and the wait was never over
     /// (Sourcery's sixth review of fork #678).
     /// </summary>
-    private const double PlannerAnswerFastestMps = 15.0;
+    internal const double PlannerAnswerFastestMps = 15.0;
 
     /// <summary>
     /// With the tractor under <see cref="HardFenceGuard.MovingSpeed"/>, how far from the last place counted it must
