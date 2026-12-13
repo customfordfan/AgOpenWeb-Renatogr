@@ -1700,15 +1700,136 @@ old-method bit when there is none (`FeatureSwitches.Enabled`), so the page (`fs-
 lines in `js/core.js`) shows what the pipeline runs. At a sync keep the fork's registration in place of official's
 `if (FeatureSwitches.UTurnPlanner)`. The fork's U-turn settings that only the method before the planner reads (the headland
 gap, the dead end's way, U-turns planned for a front or trailed implement, the teardrop, U-turns near the crop) are hidden
-with it (`fs-oldturn` on their rows in the U-turn tab); joining a new line works with both and stays. With the planner, two
-of the fork's AutoSteer guards stand aside (Renato, 7 Dec 2026): the U-turn obstacle ahead with no turn before it
-(`ObstacleAheadWithoutTurn`) and the line joined in the headland that runs out of the field (`LineAheadLeavesField`), both in
-`GpsPipelineService` behind `_uTurnStep.Planner == null`: they judge the old method's turns and crop, and stopped the
-planner's own tests (`PlannedTurnTests`, G08 and Tapada da Casa). A Go around obstacle reaches the planner as an obstacle
-(`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives round any obstacle on a pass itself
-(the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with automatic U-turns on no open pass is
-bent round it (*Going around obstacles*, *With the search planner*, below). Adapting those two guards to the planner is the
-next step Renato chose (12 Dec 2026), not done yet.
+with it (`fs-oldturn` on their rows in the U-turn tab); joining a new line works with both and stays. **Two of the fork's
+AutoSteer guards read the planner's answer** (Renato's choice, 13 Dec 2026): the U-turn obstacle ahead with no turn before it
+and the line joined in the headland that runs out of the field. They judge the old method's turns and crop
+(`ObstacleAheadWithoutTurn`, `LineAheadLeavesField`), so from 7 Dec they stood aside with the planner (they stopped its own
+tests, `PlannedTurnTests`, G08 and Tapada da Casa), and the tractor came within 1 m of a soft obstacle with no way round
+with AutoSteer still on, and one engaged facing a hard fence was stopped only by the fence guard 3 m before it. With the planner and automatic U-turns on they now stop
+only where the planner says there is no turn (`GpsPipelineService.PlannerSaysNoTurn`: its end `NoTurn` or `FieldDone`, or the
+tractor past the end of its stretch or on no stretch), or where it has not answered after a short wait (below): the obstacle ahead is the first one not driven through that the
+planner's pass ahead comes within the rig's reach of, within the old guard's reach (`PlannerObstacleWithoutTurn`, 0.5 m at a
+time; the planner's place on it, `UTurnPlannerLink.Here`), and the line facing out of the field
+stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
+planner says no turn, or after twice the way the planner's answer time takes at the speed (at least 1 m,
+`SearchOptions.DrivenInAnswerTime`) with no turn planned; a turn laid out (its path: a turn the planner finds is laid out on
+the same fix, `PlannedDrive.Accept`) holds the wait at its start (dropped before it is driven, it is waited for again no
+longer than that), and a turn driven, a way onto a pass, another pass or the crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
+is held to the same answer: a pass in the headland band the planner has a stretch on is turned at its end, as the planner
+plans. With automatic U-turns off (or the method before the planner) both guards work as before. A Go around obstacle
+reaches the planner as an obstacle (`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives
+round any obstacle on a pass itself (the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with
+automatic U-turns on no open pass is bent round it (*Going around obstacles*, *With the search planner*, below). After
+Sourcery's review of fork #678 (13 Dec 2026): the obstacle ahead is looked for along the way the tractor goes as segments,
+not points (`ObstacleNearSegment`: an end inside, an edge crossed, or an edge within what the rig keeps from it: half the
+implement and its offset, or half the track and 0.3 m if wider, from a hard one, `ObstacleDetour.KeepOutFor`; the wheels' half track
+and 0.3 m from a soft one; nothing allocated), so a strip narrower than a step and an obstacle beside the pass the wheels
+or the implement run into count; on no stretch it is looked for along the line steered (`SteeredLineNow`), else straight
+ahead. The wait for the planner's answer counts its time by the way driven over the speed (`PlannerAnswerWait`, at least
+0.2 m/s), so slowing down never puts it off. Facing out of the field, a watch whose planner goes (U-turns switched off, the
+planner let go) looks at the line again as without the planner at once (a stop, or the watch along the headland). Near the
+fence on a line along the headland, a planner still asking is given the same wait, after which AutoSteer goes off. After its
+second review: a fix with the tractor under 0.1 m/s adds nothing to the wait (`HardFenceGuard.MovingSpeed`: a receiver's
+noise while it stands is no way driven); the look past an open pass's end goes on straight along its last heading (the
+planner's line stops at its end). After its third review: the stretch ahead ending at an obstacle within the guard's reach
+while the planner has not yet answered for that end is given the same wait, after which AutoSteer goes off with the planner
+still asking (`PlannerObstacleStillAsked`); on a pass with no stretch the line steered is looked at past its end straight on,
+and a tractor more than 0.3 m off it has its way onto it looked at too (from the tractor to the line's point 3 times as far
+along, at least 4 m, `ObstacleAlongLine`); and facing out of the field the line is looked at again as it is before
+AutoSteer goes off (turned round on the pass, it no longer faces out). After its fourth review: before or past a stretch
+the way onto the pass is looked at too, as on a pass with no stretch (`ObstacleOnPassAhead`); and a new question, the
+planner made again after its inputs changed or the stretch ending at another place, is given its own answer time from where
+it is asked (`PlannerAnswerWait.Restart`), the waits since the first together never more than three answer times
+(`PlannerAnswerMostWaits`), so a planner made again and again is never waited for to the obstacle or the fence. After
+its fifth review: on a stretch that ends at an obstacle the pass is walked ahead as before or past one, not the obstacle
+named at the stretch's end (the planner ends a stretch where the tractor comes within the U-turn distance of an obstacle,
+or the implement over it as over a hard one: a low obstacle the implement passes over, or one beside the pass the rig keeps
+clear of, took AutoSteer off with the wheels' way clear), also once the planner's answer was waited for. After its sixth
+review: a turn laid out holds each wait at its start and keeps what was waited for before it (`PlannerAnswerWait.Hold`:
+started afresh each time a turn was laid out, a planner that kept laying out turns and dropping them was never waited for to
+the end); under 0.1 m/s the way is counted once it is 0.5 m from the last place counted (`PlannerCreepCountM`: a tractor
+creeping was never waited for), and a step is timed at 54 km/h at most and a speed that is no number as standing; the
+obstacle wait starts in the gap before a stretch ending at an obstacle too; the walk is held to 100 m
+(`PlannerObstacleMostReachM`: a speed read wrong made its pieces without end); and an obstacle whose box is nowhere near a
+piece is left out before its edges are looked at (`BoundaryPolygon.BoxOverlaps`). After its seventh review: the face-out
+and headland waits tell a new question by the end asked for too, not by the planner alone (`PlannerQuestion`: the planner
+and the end of the stretch ahead as a place along the pass, as the obstacle wait had it: the same planner asked for another
+end kept the time waited for the last one); and a position that is no number counts nothing and leaves the last place as it
+was (it made the way and the time waited no number, and the wait was never over). After its eighth review: a measure of the
+rig that is no number is none in the keep-outs (`PlannerKeepOuts`: a tool offset that was no number made them no number,
+and no obstacle was ever near); at a point of the line steered the walk takes the piece on either side more along the
+tractor's heading (at a sharp bend the piece behind was taken); a tractor past the line's end is looked ahead of from where
+it is, not from the end behind it; the pass ahead is looked at a run at a time, the pieces within 1 cm of one straight line
+(`RunAhead`: a big obstacle's outline was walked for every 0.5 m piece; a run that meets one is walked piece by piece, so
+the first along the pass is named); and leaving the headland lets the fence's wait go. After its ninth review: a stretch
+with no end is the same question at every fix (its end at infinity, and infinity less infinity is no number); of two
+obstacles a piece of the way meets, the one nearest where it starts is named (the first in the list was); and a place or a
+heading that is no number takes AutoSteer off, the first obstacle not driven through named (`FirstObstacleThatCounts`:
+every box test was false, so no obstacle was ever near). After its tenth review: backing up nothing is looked at, as the
+fence and hard obstacle guards look only going forward (a soft obstacle in front of a tractor backing away from it took
+AutoSteer off); on a pass with no stretch the line steered is looked at whatever the planner is doing (a manual turn asked
+and not answered, `ManualAsked`, took the look to the wait for an end such a pass never has, and AutoSteer stayed on into
+the obstacle); of several obstacles a piece of the way meets, the one it meets first is named (`FirstContact`,
+`CapsuleEntry`: where the piece first comes within the keep-out of an edge, not the nearest edge to its start); and two
+ends are one question only within a millimetre (`PlannerSameEndM`: within 0.5 m, a stretch ending 0.3 m further on
+kept the time waited for the last). After its twelfth review: on a lap (a closed track, bent round its obstacles whoever
+makes the turns) the obstacle ahead is looked for by this method's own guard, as laps always had (the planner's look walks
+open passes only: with no room either side of a lap and no turn before it, the tractor drove on into the obstacle with
+AutoSteer on); and a point of the planner's pass, or its heading where the look goes on past the line's end, that is no
+number takes AutoSteer off, the first obstacle that counts named (`IsFinitePoint`: every box test with it was false). After
+its thirteenth review: a line joined again on the same pass of the same track (a lateral move refused at the field's edge,
+the line's points replaced by an edit) keeps the watch running for it and its wait (joined again at every fix, the wait
+started afresh each time and was never over); the end of the planner's pass is where its point no longer moves
+(`PlannerPointStillM`), and only if the furthest point of the walk is there too: a step that came out short at a sharp
+bend or a hairpin was taken for the end, and the bend was looked past straight on; and a track width under 0 is none in the
+keep-outs (a profile file is not held to the screen's 0.2 to 20 m). After its fourteenth review: a line steered with no
+point that is a number, or one that is not ahead within the reach, and an obstacle with a corner that is not a number,
+take AutoSteer off rather than pass as clear (`BoundaryPolygon.IsFinite`: such an outline overlaps every box, the guard
+counts it as met, and no grid or inside index is built for it, as an infinite corner made the grid's loop run without
+end; the app's own inputs never give one); and on a pass with no stretch no turn is laid out (the planner asks an end only
+for a stretch, and refuses a manual turn there, the rig not fitting), so the line steered is still looked at. After its
+fifteenth review: a point of the line steered that is no number anywhere on it takes AutoSteer off (looked at only ahead
+within the reach, a gap behind the tractor let the nearest piece be one past it); the wait counts the way only once the
+tractor is half a metre from the last place counted, whatever the speed reads (over 0.1 m/s every step was counted, and a
+receiver's noise standing still with a speed read a little over it ended the wait), a turn laid out keeping what was
+driven since that place; and the planner makes the turns only once its place for the fix is found (`UTurnStep`: the
+planner, made on its worker between the place and the check, had no place to look from, and neither guard looked that
+fix). After its sixteenth review: the guards walk the pass with the planner the place was found with
+(`UTurnStep.HerePlanner`: read on either side of `Follow`, none for a fix where the service published another between, so a
+newer planner's pass is never walked from an older one's place); and past the end of the pass's line the look goes on for
+the reach less the way walked to the end, not one step more (an obstacle half a metre past the reach took AutoSteer off
+where the end lay on a point of the walk). After its seventeenth review: the wait times each fix's own way at its own
+speed (`PlannerAnswerWait`: what the fix gains on the furthest the tractor has been from the last place counted, kept until
+the half metre is counted; timed at the speed of the fix that completed it, a tractor slowing down or speeding up within it
+was waited for too long or not long enough); and a line steered whose points are all at one place names the first obstacle
+that counts, the way at a point of the line being to its next point at another place (`WayAlong`: a point repeated at the
+line's end gave no way, and nothing was looked at past it). After its eighteenth review: a question asked anew or a turn
+laid out part way through a half metre keeps the part of it driven before out of its own wait (it counts towards the
+waits together only), and the way not yet counted is looked at too, so a wait is over where it is (`PlannerAnswerWait`:
+the new question was waited for up to half a metre less than its answer time); and where the line steered crosses itself
+near the tractor, the branch walked is a piece clearly more along the tractor's heading, hardly further than the nearest
+(`ObstacleAlongLine`: the nearest piece, on the other branch, was walked, and an obstacle on the tractor's way missed).
+After its nineteenth review: backing up, the look laps keep (this method's own) is not made either, as the planner's
+(it looks along the way the tractor faces: on a lap a tractor backing away from an obstacle in front of it was stopped).
+Tests:
+`PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
+turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
+pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
+across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it, before or past a stretch too; a new question's own
+answer time, the waits together bounded; a low obstacle beside the pass the implement passes over; a turn laid out and
+dropped again and again, a tractor creeping, a speed read wrong, the walk held to its most; a position that is no number,
+the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
+one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number; backing up with an
+obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
+apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over;
+facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
+track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch;
+a point that is no number behind the tractor or past the reach, a receiver's noise with a speed read over 0.1 m/s, a turn
+laid out at every other fix; a pass that ends on a point of the walk or between two, looked at no further than the reach;
+speeds that change within each half metre, a line with its points at one place or its end repeated; a question asked or
+a turn laid out part way through a half metre, a line that crosses itself at the tractor),
+`PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
+`ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`, `On_a_lap_backing_away_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
@@ -2707,7 +2828,9 @@ and only a turn path the planner's drive left is stamped (`UTurnStep.TurnsByTheD
 planner's link there, stamps its own as it is built). A
 hard Go around obstacle on an open pass is then one the pass turns at for
 the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
-fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is. **A turn of the
+fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is; the obstacle ahead
+with no turn (*Features switched off*, above), which reads the planner's answer, takes it off first, 10 m plus 2 s before it,
+for a soft one too. **A turn of the
 planner is stamped with the obstacles as it is planned** (`YouTurnStateMachine.PlannerTurnPlanned`, from the pipeline the
 cycle its path is first seen): the fork's check for an obstacle changed under a turn (5b''', `ObstacleChangedUnderTurn`)
 compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer

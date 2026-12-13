@@ -1278,6 +1278,8 @@ tool.defaultSectionWidth
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.RunCycle  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.RunCycle  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.TrailOf  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
@@ -1632,6 +1634,8 @@ tool.numSections
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.RunCycle  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.RunCycle  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.TrailOf  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
@@ -1803,6 +1807,7 @@ tool.offset
   app      GoAroundPasses.LowKeepOutFor
   app      GpsPipelineService.EntryPassLine
   app      GpsPipelineService.PlanSideStep
+  app      GpsPipelineService.PlannerObstacleWithoutTurn
   app      GpsPipelineService.RunCycle
   app      GuidanceStep.CalculateTrackGuidance
   app      GuidanceStep.Run
@@ -1846,6 +1851,7 @@ tool.offsetSide
   app      GoAroundPasses.LowKeepOutFor
   app      GpsPipelineService.EntryPassLine
   app      GpsPipelineService.PlanSideStep
+  app      GpsPipelineService.PlannerObstacleWithoutTurn
   app      GpsPipelineService.RunCycle
   app      GuidanceStep.CalculateTrackGuidance
   app      GuidanceStep.Run
@@ -2025,6 +2031,7 @@ tool.passesOverLow
   app      BoundaryPolygon (initializer)  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
   app      GoAroundPasses (initializer)  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
   app      GoAroundPasses.LowKeepOutFor  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
   app      GpsPipelineService.RunCycle  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
   app      GpsPipelineService.UpdateHeadlandWay  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
   app      LowObstacleService (initializer)  (via ToolConfig._passesOverLowObstacles > ToolConfig.MayPassOverLowObstacles)
@@ -2093,6 +2100,7 @@ tool.sectionWidth
   app      GpsPipelineService.EntryPassLine  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.RunCycle  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.TrailOf  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.UpdateHeadlandWay  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
@@ -2288,6 +2296,7 @@ tool.type
   app      BoundaryPolygon (initializer)  (via ToolConfig.MayPassOverLowObstacles)
   app      GoAroundPasses (initializer)  (via ToolConfig.MayPassOverLowObstacles)
   app      GoAroundPasses.LowKeepOutFor  (via ToolConfig.MayPassOverLowObstacles)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig.MayPassOverLowObstacles)
   app      GpsPipelineService.RunCycle  (via ToolConfig.MayPassOverLowObstacles)
   app      GpsPipelineService.UpdateHeadlandWay  (via ToolConfig.MayPassOverLowObstacles)
   app      LowObstacleService (initializer)  (via ToolConfig.MayPassOverLowObstacles)
@@ -2851,6 +2860,7 @@ vehicle.trackWidth
   app      GoAroundPasses.GrownForAhead
   app      GoAroundPasses.KeepOut
   app      GoAroundPasses.LowKeepOutFor
+  app      GpsPipelineService.PlannerObstacleWithoutTurn
   app      GpsPipelineService.UpdateHeadlandWay
   app      ImplementWorkSide.Shift
   app      PassEnds.RigSides
@@ -2881,6 +2891,7 @@ vehicle.type
   app      BoundaryPolygon (initializer)  (via ToolConfig.MayPassOverLowObstacles)
   app      GoAroundPasses (initializer)  (via ToolConfig.MayPassOverLowObstacles)
   app      GoAroundPasses.LowKeepOutFor  (via ToolConfig.MayPassOverLowObstacles)
+  app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig.MayPassOverLowObstacles)
   app      GpsPipelineService.RunCycle  (via ToolConfig.MayPassOverLowObstacles)
   app      GpsPipelineService.UpdateHeadlandWay  (via ToolConfig.MayPassOverLowObstacles)
   app      ImplementWorkSide.Shift

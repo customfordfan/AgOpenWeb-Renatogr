@@ -14,6 +14,7 @@ using AgOpenWeb.Models.YouTurn;
 using AgOpenWeb.Services.Geometry;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.YouTurn;
+using AgOpenWeb.Services.YouTurn.Planner;
 using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.Services.Pipeline;
@@ -95,6 +96,15 @@ internal sealed class UTurnStep
     /// <summary>The search planner's link, with the planner switched on (Plans/UTURN_PLANNER_BUILD_PLAN.md,
     /// Phase 2); null with it off, as by default.</summary>
     public UTurnPlannerLink? Planner => _planner;
+
+    /// <summary>
+    /// The planner the link's <see cref="UTurnPlannerLink.Here"/> was found with this fix, or null when it found no place
+    /// or its service published another planner while it looked (fork only). The planner is made on its service's worker,
+    /// so <see cref="UTurnPlannerLink.Planner"/> read after <c>Follow</c> can be a newer one than the place was found
+    /// with; the fork's guards walk the pass with this one, so the planner and its place are one snapshot (Sourcery's
+    /// sixteenth review of fork #678: a newer planner's pass was walked from the older planner's place).
+    /// </summary>
+    public ITurnPlanner? HerePlanner { get; private set; }
 
     /// <summary>The working state itself, for tests that set a turn up.</summary>
     public YouTurnWorkingState Working => _youTurn;
@@ -289,8 +299,15 @@ internal sealed class UTurnStep
         hasTickableTrack = track != null && track.Points.Count >= 2 && !contourOn && recordedPath == null;
 
         // The search planner, switched on: its inputs kept this fix's, and the tractor on its stretch.
+        // Fork only: the planner read on either side of Follow; the same object both times is the one Follow found the
+        // place with (a planner is never published again once replaced), else the place may be an older planner's and
+        // none is kept for this fix (HerePlanner).
+        var plannerBeforeFollow = _planner?.Planner;
         _planner?.Follow(boundary, track, workHeadland, guidance, driftedEasting, driftedNorthing,
             locate: hasTickableTrack && !_youTurn.IsExecuting, working: autoSteerEngaged);
+        HerePlanner = _planner is { Here: not null } && ReferenceEquals(plannerBeforeFollow, _planner.Planner)
+            ? plannerBeforeFollow
+            : null;
 
         var tickPosition = pos with { Easting = driftedEasting, Northing = driftedNorthing };
         // An open curve whose ends face each other turns at the opening between them as at a
@@ -321,8 +338,13 @@ internal sealed class UTurnStep
         // (PlannedDrive), every fix: the automatic turn, the button's, and what the operator is told. Never both: a
         // turn the present method started (the button with nothing to plan in) is the present method's to its end,
         // and a turn of the drive's is the drive's to its end.
-        // Whether the planner is made, read once before the drive ticks (fork only: PlannerMakesTheTurns below).
-        bool plannerMade = _planner?.Planner != null;
+        // Whether the planner is made, read once before the drive ticks (fork only: PlannerMakesTheTurns below): by the
+        // place Follow found the tractor at with it, not by the planner itself. The planner is made on its service's
+        // worker, so one made between Follow and here had no place for this fix, and the guards then took the planner's
+        // look with nothing to look from: neither guard looked for an obstacle that fix (Sourcery's fifteenth review of
+        // fork #678). Follow locates the tractor whenever it is given a track to steer on and no turn is being driven.
+        // A planner replaced while Follow looked leaves none for this fix (HerePlanner, the sixteenth review).
+        bool plannerMade = HerePlanner != null;
         bool toTheDrive = _drive != null && (_drive.Turning || (_planner!.HasInputs && !_youTurn.IsExecuting));
         if (toTheDrive)
         {
@@ -439,8 +461,9 @@ internal sealed class UTurnStep
     /// <summary>
     /// Whether this fix's turns were the search planner's to make, as the last <see cref="Tick"/> left them: one of
     /// its turns driven, or the tick handed to it with the planner made (not still being made after an edit, nor
-    /// refused), automatic U-turns on, a turn line and a track it turns on. The planner is read once before the drive ticks, so one its
-    /// worker makes after that counts from the next tick, as the drive takes it then. What
+    /// refused), automatic U-turns on, a turn line and a track it turns on. The planner counts once the tick has found
+    /// the tractor's place with it (its link's <c>Here</c>, before the drive ticks), so one its worker makes after that
+    /// counts from the next tick, as the drive takes it then (Sourcery's fifteenth review of fork #678). What
     /// <c>GoAroundPasses.ByThePlanner</c> follows (fork only).
     /// </summary>
     public bool PlannerMakesTheTurns { get; private set; }

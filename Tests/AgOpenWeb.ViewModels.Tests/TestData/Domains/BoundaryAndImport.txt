@@ -31,6 +31,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = True
@@ -56,6 +57,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = True
@@ -84,6 +86,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = null
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = True
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = True
@@ -323,6 +326,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = (gone)
@@ -371,6 +375,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = (gone)
@@ -399,6 +404,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = (gone)
@@ -538,6 +544,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = DriveThrough
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = True
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = True
@@ -566,6 +573,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = null
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = True
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = True
@@ -743,6 +751,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = True
@@ -847,6 +856,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = (gone)
@@ -872,6 +882,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = (gone)
@@ -900,6 +911,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = (gone)
@@ -1038,6 +1050,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = DriveThrough
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = True
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = True
@@ -1063,6 +1076,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = True
@@ -1091,6 +1105,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = null
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = True
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = True
