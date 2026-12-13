@@ -1712,9 +1712,9 @@ old guard's reach (`PlannerObstacleWithoutTurn`: `UTurnPlannerLink.Here`'s `EndA
 a stretch, the first obstacle not driven through on the pass ahead, 0.5 m at a time), and the line facing out of the field
 stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
 planner says no turn, or after twice the way the planner's answer time takes at the speed (at least 1 m,
-`SearchOptions.DrivenInAnswerTime`) with no turn planned; a turn planned (`EndOutcome.Turn`) starts the wait again (dropped
-before it is driven, it is waited for again no longer than that), and a turn driven, a way onto a pass, another pass or the
-crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
+`SearchOptions.DrivenInAnswerTime`) with no turn planned; a turn laid out (its path: a turn the planner finds is laid out on
+the same fix, `PlannedDrive.Accept`) holds the wait at its start (dropped before it is driven, it is waited for again no
+longer than that), and a turn driven, a way onto a pass, another pass or the crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
 is held to the same answer: a pass in the headland band the planner has a stretch on is turned at its end, as the planner
 plans. With automatic U-turns off (or the method before the planner) both guards work as before. A Go around obstacle
 reaches the planner as an obstacle (`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives
@@ -1731,12 +1731,16 @@ planner let go) looks at the line again as without the planner at once (a stop, 
 fence on a line along the headland, a planner still asking is given the same wait, after which AutoSteer goes off. After its
 second review: a fix with the tractor under 0.1 m/s adds nothing to the wait (`HardFenceGuard.MovingSpeed`: a receiver's
 noise while it stands is no way driven); the look past an open pass's end goes on straight along its last heading (the
-planner's line stops at its end); and near the fence on a line along the headland a turn the planner has found and not yet
-laid out starts the wait again, as facing out of the field. Tests:
+planner's line stops at its end). After its third review: the stretch ahead ending at an obstacle within the guard's reach
+while the planner has not yet answered for that end is given the same wait, after which AutoSteer goes off with the planner
+still asking (`PlannerObstacleStillAsked`); on a pass with no stretch the line steered is looked at past its end straight on,
+and a tractor more than 0.3 m off it has its way onto it looked at too (from the tractor to the line's point 3 times as far
+along, at least 4 m, `ObstacleAlongLine`); and facing out of the field the line is looked at again as it is before
+AutoSteer goes off (turned round on the pass, it no longer faces out). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
-across it).
+across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

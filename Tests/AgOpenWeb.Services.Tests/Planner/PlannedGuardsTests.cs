@@ -112,6 +112,59 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void A_soft_obstacle_ahead_while_the_planner_never_answers_takes_autosteer_off_after_its_answer_time()
+    {
+        // The planner never answers for the end of pass 0, which ends at the tree: with that end within the guard's
+        // reach (10 m and 2 s) AutoSteer is left on for twice the planner's answer time, then goes off with the planner
+        // still asking. Waited for with no end, it drove on into the tree (Sourcery's third review of fork #678).
+        using var rig = new PlannedTurnRig(Case(), fixesToAnswer: 100000);
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(0, new Vec3(PassEasting(rig), TreeN - 2 - 30, 0));
+        var (why, nearest) = DriveToStop(rig, 400, () => rig.Position.Northing > TreeN + 10);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(ObstacleAhead));
+            Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
+            Assert.That(nearest, Is.GreaterThan(5), "off well before the tree");
+        });
+    }
+
+    [Test]
+    public void The_line_steered_is_looked_at_past_its_end_and_along_the_way_onto_it()
+    {
+        // A line 10 m long and a soft obstacle 3 m past its end, within the reach: met straight on past the end (the
+        // walk stopped at it). A tractor 3 m beside a long line with an obstacle between the two that the line goes by:
+        // met on the way onto the line (the walk started on the line). Sourcery's third review of fork #678.
+        static Boundary With(params (double E, double N)[] centres) => new()
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint> { new(-100, -100, 0), new(100, -100, 0), new(100, 100, 0), new(-100, 100, 0) },
+            },
+            InnerBoundaries = centres.Select(c => new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint>
+                {
+                    new(c.E - 0.2, c.N - 0.2, 0), new(c.E + 0.2, c.N - 0.2, 0), new(c.E + 0.2, c.N + 0.2, 0), new(c.E - 0.2, c.N + 0.2, 0),
+                },
+                AtObstacle = ObstacleAction.Turn, IsHard = false,
+            }).ToList(),
+        };
+        const double hard = 3.95, soft = 1.25;
+        var shortLine = new List<Vec3> { new(0, 0, 0), new(0, 10, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(With((0, 13)), shortLine, 0, 0, 0, 15, hard, soft, false), Is.EqualTo(0),
+            "3 m past the line's end");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(With((0, 18)), shortLine, 0, 0, 0, 15, hard, soft, false), Is.EqualTo(-1),
+            "past the reach");
+
+        var longLine = new List<Vec3> { new(0, -10, 0), new(0, 50, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(With((2, 4)), longLine, 3, 0, 0, 15, hard, soft, false), Is.EqualTo(0),
+            "between the tractor and the line");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(With((2, 4)), longLine, 0, 0, 0, 15, hard, soft, false), Is.EqualTo(-1),
+            "on the line, the obstacle 1.8 m beside it is clear of the wheels");
+    }
+
+    [Test]
     public void With_u_turns_off_the_obstacle_ahead_is_judged_as_before_the_planner()
     {
         // The planner makes no turn with automatic U-turns off: an obstacle chosen U-turn ahead takes AutoSteer off with
