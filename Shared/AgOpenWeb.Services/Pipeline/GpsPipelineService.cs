@@ -2080,7 +2080,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // reach is off that line. Off it by more than the safety margin (the room the bend
             // gave the implement is spent) AutoSteer goes off with the alarm; a tractor on the
             // line, or lagging it a little on the way into the bend, drives on.
-            else if (!_uTurnStep.IsExecuting && Math.Abs(_guidance.LastLineXte) > GoAroundOffLine)
+            // Not with the planner's look (fork only): the planner goes round the obstacle with a turn of its own and no
+            // open pass is bent, so there is no bend for the tractor to be off. Just after one of its ways round, the
+            // tractor comes back onto the pass at an angle, more than the margin off it with a Go around obstacle
+            // straight ahead of where it points, and AutoSteer went off ("Inner N ahead and the tractor off the line
+            // round it": the farm jobs on 13 Dec 2026, R33 R34 R43 R44, each engaged again dropped at once). An obstacle
+            // the planner has no turn before is the planner's look's (PlannerObstacleWithoutTurn, above); a hard one the
+            // implement heads into, the hard obstacle guard's.
+            else if (!plannersLook && !_uTurnStep.IsExecuting && Math.Abs(_guidance.LastLineXte) > GoAroundOffLine)
             {
                 int round = _goAround.ObstacleAhead(boundary, driftedEasting, driftedNorthing, headingRad, reach);
                 if (round >= 0)

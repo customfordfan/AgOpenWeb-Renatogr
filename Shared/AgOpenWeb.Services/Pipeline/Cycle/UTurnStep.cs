@@ -345,6 +345,10 @@ internal sealed class UTurnStep
         // fork #678). Follow locates the tractor whenever it is given a track to steer on and no turn is being driven.
         // A planner replaced while Follow looked leaves none for this fix (HerePlanner, the sixteenth review).
         bool plannerMade = HerePlanner != null;
+        // Fork only: whether one of the drive's own turns was being driven as this fix began. Follow found no place for
+        // the fix that turn ends on (a turn was being driven), so HerePlanner is none then, and the planner that made the
+        // turn still makes the next one (PlannerMakesTheTurns below).
+        bool driveWasTurning = _drive is { Turning: true };
         bool toTheDrive = _drive != null && (_drive.Turning || (_planner!.HasInputs && !_youTurn.IsExecuting));
         if (toTheDrive)
         {
@@ -411,8 +415,17 @@ internal sealed class UTurnStep
         }
 
         TurnsByTheDrive = toTheDrive;
+        // The fix one of the drive's turns ends on is still the planner's (fork only): with no place found for it,
+        // it counted as none, the pass was bent round the Go around obstacles beside the tractor for that fix, and the
+        // bend's pin kept it bent until the obstacle was passed (GpsPipelineService.SetGoAroundByThePlanner): the
+        // tractor was steered along the bend while the planner turned at the end of its stretch, its next turn was
+        // passed without being joined ("past the end of this pass, at an obstacle"), and the net under the bend took
+        // AutoSteer off just after a way round (the farm jobs on 13 Dec 2026, R11 to R44). The same planner only: one
+        // made again meanwhile has no place either and counts from the next tick, as above.
+        bool turnEndedHere = driveWasTurning && _drive is { Turning: false }
+            && plannerBeforeFollow != null && ReferenceEquals(plannerBeforeFollow, _planner!.Planner);
         PlannerMakesTheTurns = _drive is { Turning: true }
-            || (toTheDrive && plannerMade && youTurnEnabled && hasValidHeadlandLine && hasTickableTrack);
+            || (toTheDrive && (plannerMade || turnEndedHere) && youTurnEnabled && hasValidHeadlandLine && hasTickableTrack);
 
         // U-turn sounds (#110); the audio service gates them on the U-turn sound setting.
         if (youTurnTickEffects?.TurnCreationFailedSound == true) _audioService.Play(SoundEffect.UTurnTooClose);
@@ -463,7 +476,8 @@ internal sealed class UTurnStep
     /// its turns driven, or the tick handed to it with the planner made (not still being made after an edit, nor
     /// refused), automatic U-turns on, a turn line and a track it turns on. The planner counts once the tick has found
     /// the tractor's place with it (its link's <c>Here</c>, before the drive ticks), so one its worker makes after that
-    /// counts from the next tick, as the drive takes it then (Sourcery's fifteenth review of fork #678). What
+    /// counts from the next tick, as the drive takes it then (Sourcery's fifteenth review of fork #678). The fix one
+    /// of its turns ends on, with no place found for it, still counts for the planner that made the turn. What
     /// <c>GoAroundPasses.ByThePlanner</c> follows (fork only).
     /// </summary>
     public bool PlannerMakesTheTurns { get; private set; }

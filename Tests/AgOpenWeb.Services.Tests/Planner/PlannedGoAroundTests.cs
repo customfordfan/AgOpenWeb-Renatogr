@@ -99,6 +99,65 @@ public class PlannedGoAroundTests
         });
     }
 
+    // Six round trees of 2 m on and beside the AB line, one after another along the passes (a tester's olive grove's
+    // kind of field; the farm jobs on 13 Dec 2026).
+    private static CorpusCase Trees(string rigName)
+    {
+        var fence = new List<Vec2> { new(0, 0), new(200, 0), new(200, 300), new(0, 300) };
+        var centres = new[] { (103.0, 120.0), (103.0, 160.0), (109.0, 200.0), (97.0, 140.0), (115.0, 230.0), (91.0, 100.0) };
+        var trees = centres.Select(c => (IReadOnlyList<Vec2>)Enumerable.Range(0, 16)
+            .Select(i => new Vec2(c.Item1 + 2 * Math.Sin(i * Math.PI / 8), c.Item2 + 2 * Math.Cos(i * Math.PI / 8))).ToList()).ToList();
+        var field = new CorpusField("Trees", fence, trees,
+            new List<(string, IReadOnlyList<Vec3>)> { ("AB", new List<Vec3> { new(100, 10, 0), new(100, 290, 0) }) });
+        return new CorpusCase(field, 0, PlannerCorpus.Rigs.Single(r => r.Name == rigName), false, new TurnMode(TurnOrder.Normal), "normal");
+    }
+
+    // From 5 m into pass 0 for as many turns, the tree's choice given: every fix's place, and whether a pass was
+    // bent for it.
+    private static (List<Vec2> Track, int BentFixes, List<(int From, int To)> Turns, List<string> Notices) DriveTrees(
+        string rigName, ObstacleAction at, int turns)
+    {
+        using var rig = new PlannedTurnRig(Trees(rigName));
+        Choose(rig, at);
+        rig.PutOn(0, rig.Planner!.Stretches(0)[0].Entry(Along.WithTrack) + 5, Along.WithTrack);
+        var track = new List<Vec2>();
+        int bent = 0;
+        for (int i = 0; i < 6000; i++)
+        {
+            var r = rig.Fix();
+            track.Add(rig.Position);
+            if (!rig.Pipeline.GoAround.ByThePlanner) bent++;
+            Assert.That(rig.AutoSteerOn, Is.True, $"{at}: AutoSteer on at fix {i}: {r.DisengageReason}");
+            if (rig.Turns.Count >= turns && r.YouTurn?.IsExecuting != true) break;
+        }
+        Assert.That(rig.Turns, Has.Count.GreaterThanOrEqualTo(turns), $"{at}: {turns} turns driven");
+        return (track, bent, rig.Turns.Select(t => (t.From, t.To)).ToList(), rig.Notices.Select(n => n.Text).Distinct().ToList());
+    }
+
+    [TestCase("6m-r6", 8)]
+    [TestCase("12m-r8", 6)]
+    public void Each_planner_turn_s_last_fix_leaves_the_passes_unbent(string rigName, int turns)
+    {
+        // The fix one of the planner's turns ends on found no place for the planner (a turn was being driven as it
+        // began), so it was taken for a fix with no planner: the pass was bent round the Go around trees for it, the
+        // bend's pin round the next tree kept it bent until that tree was passed, and the net under the bend took
+        // AutoSteer off just after a way round ("Inner 4 ahead and the tractor off the line round it", fix 554 with the
+        // 6 m rig). On a tester's fields the bent line also passed the planner's next turn by. Now the turn's last fix is
+        // the planner's, and the trees chosen Go around are driven as chosen U-turn, fix for fix (fork only).
+        var uTurn = DriveTrees(rigName, ObstacleAction.Turn, turns);
+        var goRound = DriveTrees(rigName, ObstacleAction.GoRound, turns);
+        Assert.Multiple(() =>
+        {
+            Assert.That(goRound.BentFixes, Is.Zero, "no fix with the passes bent while the planner makes the turns");
+            Assert.That(uTurn.BentFixes, Is.Zero, "nor with the trees chosen U-turn");
+            Assert.That(goRound.Turns, Is.EqualTo(uTurn.Turns), "the same turns with the trees chosen Go around");
+            Assert.That(goRound.Track.Count, Is.EqualTo(uTurn.Track.Count), "as many fixes");
+            double apart = goRound.Track.Zip(uTurn.Track, (a, b) => Math.Sqrt(Math.Pow(a.Easting - b.Easting, 2) + Math.Pow(a.Northing - b.Northing, 2))).Max();
+            Assert.That(apart, Is.LessThan(0.01), "the tractor's track is the same, fix for fix");
+            Assert.That(goRound.Notices, Is.EqualTo(uTurn.Notices), "the operator is told the same (no \"No room to go around\")");
+        });
+    }
+
     [Test]
     public void With_u_turns_off_the_go_around_bend_steers_round_the_tree()
     {
