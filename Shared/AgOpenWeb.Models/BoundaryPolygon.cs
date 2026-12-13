@@ -371,6 +371,20 @@ public class BoundaryPolygon
     }
 
     /// <summary>
+    /// Whether the polygon's bounding box overlaps the box given. Read from the polygon's index (as
+    /// <see cref="IsPointInside"/>), so it costs nothing: a look for a piece near the outline leaves out an outline whose
+    /// box is nowhere near before walking its edges (fork only: the planner's obstacle guard,
+    /// <c>GpsPipelineService.ObstacleNearSegment</c>, walked every edge of every obstacle for each piece of its reach).
+    /// </summary>
+    public bool BoxOverlaps(double minEasting, double maxEasting, double minNorthing, double maxNorthing)
+    {
+        if (Points.Count == 0) return false;
+        var index = Current();
+        return index.MaxEasting >= minEasting && index.MinEasting <= maxEasting
+            && index.MaxNorthing >= minNorthing && index.MinNorthing <= maxNorthing;
+    }
+
+    /// <summary>
     /// Check boundary status for a section segment using coordinate transform method.
     /// More accurate than point-based check as it detects when section edges cross boundary.
     /// </summary>

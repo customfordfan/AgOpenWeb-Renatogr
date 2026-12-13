@@ -1707,7 +1707,7 @@ and the line joined in the headland that runs out of the field. They judge the o
 tests, `PlannedTurnTests`, G08 and Tapada da Casa), and the tractor came within 1 m of a soft obstacle with no way round
 with AutoSteer still on, and one engaged facing a hard fence was stopped only by the fence guard 3 m before it. With the planner and automatic U-turns on they now stop
 only where the planner says there is no turn (`GpsPipelineService.PlannerSaysNoTurn`: its end `NoTurn` or `FieldDone`, or the
-tractor past the end of its stretch or on no stretch): the obstacle ahead is the first one not driven through that the
+tractor past the end of its stretch or on no stretch), or where it has not answered after a short wait (below): the obstacle ahead is the first one not driven through that the
 planner's pass ahead comes within the rig's reach of, within the old guard's reach (`PlannerObstacleWithoutTurn`, 0.5 m at a
 time; the planner's place on it, `UTurnPlannerLink.Here`), and the line facing out of the field
 stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
@@ -1744,12 +1744,20 @@ it is asked (`PlannerAnswerWait.Restart`), the waits since the first together ne
 its fifth review: on a stretch that ends at an obstacle the pass is walked ahead as before or past one, not the obstacle
 named at the stretch's end (the planner ends a stretch where the tractor comes within the U-turn distance of an obstacle,
 or the implement over it as over a hard one: a low obstacle the implement passes over, or one beside the pass the rig keeps
-clear of, took AutoSteer off with the wheels' way clear), also once the planner's answer was waited for. Tests:
+clear of, took AutoSteer off with the wheels' way clear), also once the planner's answer was waited for. After its sixth
+review: a turn laid out holds each wait at its start and keeps what was waited for before it (`PlannerAnswerWait.Hold`:
+started afresh each time a turn was laid out, a planner that kept laying out turns and dropping them was never waited for to
+the end); under 0.1 m/s the way is counted once it is 0.5 m from the last place counted (`PlannerCreepCountM`: a tractor
+creeping was never waited for), and a step is timed at 54 km/h at most and a speed that is no number as standing; the
+obstacle wait starts in the gap before a stretch ending at an obstacle too; the walk is held to 100 m
+(`PlannerObstacleMostReachM`: a speed read wrong made its pieces without end); and an obstacle whose box is nowhere near a
+piece is left out before its edges are looked at (`BoundaryPolygon.BoxOverlaps`). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
 across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it, before or past a stretch too; a new question's own
-answer time, the waits together bounded; a low obstacle beside the pass the implement passes over).
+answer time, the waits together bounded; a low obstacle beside the pass the implement passes over; a turn laid out and
+dropped again and again, a tractor creeping, a speed read wrong, the walk held to its most).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

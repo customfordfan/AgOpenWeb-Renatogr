@@ -494,6 +494,123 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void A_turn_laid_out_holds_the_wait_and_keeps_what_was_waited_for_before_it()
+    {
+        // Sourcery's sixth review of fork #678: a turn laid out started the wait afresh, so a planner that kept laying
+        // out turns and dropping them was never waited for to the end. Held, a turn dropped is waited for again no
+        // longer than one answer time, and the time asked together no longer than the most waits.
+        double speed = 9 / 3.6, step = speed * 0.1;
+        int fixesPerWait = (int)Math.Round(2 * SearchOptions.AnswerTime / 0.1);
+        var wait = new GpsPipelineService.PlannerAnswerWait();
+        wait.Start(new Vec2(0, 0));
+        int fix = 0;
+        for (int i = 0; i < fixesPerWait - 2; i++) Assert.That(wait.Step(new Vec2(0, ++fix * step), speed), Is.False);
+        for (int i = 0; i < 50; i++) wait.Hold(new Vec2(0, ++fix * step));
+        int after = 0;
+        while (after < 100 && !wait.Step(new Vec2(0, ++fix * step), speed)) after++;
+        Assert.That(after + 1, Is.EqualTo(fixesPerWait).Within(1), "a turn dropped: one whole answer time again");
+
+        // Asked for half a wait, a turn laid out for a while, dropped, again and again: over once the time asked adds
+        // up to the most waits, however long the turns were held.
+        wait.Start(new Vec2(0, 0));
+        fix = 0;
+        int asked = 0;
+        bool over = false;
+        while (!over && asked < 1000)
+        {
+            for (int i = 0; i < fixesPerWait / 2 && !over; i++, asked++) over = wait.Step(new Vec2(0, ++fix * step), speed);
+            if (!over) for (int i = 0; i < 20; i++) wait.Hold(new Vec2(0, ++fix * step));
+        }
+        Assert.That(asked, Is.EqualTo(GpsPipelineService.PlannerAnswerMostWaits * fixesPerWait).Within(1),
+            "turns laid out and dropped: over after the most waits asked together");
+    }
+
+    [Test]
+    public void A_tractor_creeping_is_waited_for_and_a_speed_read_wrong_ends_the_wait_too()
+    {
+        // Sourcery's sixth review of fork #678: every step under 0.1 m/s was left out, so a tractor creeping towards the
+        // obstacle was never waited for to the end; a speed read far too high timed each step at next to nothing, and
+        // one that is no number left the time no number. A receiver's noise standing still still counts nothing.
+        var wait = new GpsPipelineService.PlannerAnswerWait();
+        double over = double.NaN;
+        wait.Start(new Vec2(0, 0));
+        for (int i = 1; i <= 2000 && double.IsNaN(over); i++)
+            if (wait.Step(new Vec2(0, i * 0.005), 0.05)) over = i * 0.005;
+        Assert.That(over, Is.EqualTo(GpsPipelineService.PlannerAnswerMinWaitM).Within(GpsPipelineService.PlannerCreepCountM),
+            "creeping at 0.05 m/s: over after the least way");
+
+        foreach (double wrong in new[] { 1e9, double.NaN, double.PositiveInfinity })
+        {
+            over = double.NaN;
+            wait.Start(new Vec2(0, 0));
+            for (int i = 1; i <= 400 && double.IsNaN(over); i++)
+                if (wait.Step(new Vec2(0, i * 0.25), wrong)) over = i * 0.25;
+            Assert.That(over, Is.LessThan(20), $"a speed read as {wrong}: the wait still ends");
+        }
+
+        wait.Start(new Vec2(0, 0));
+        for (int i = 0; i < 2000; i++)
+            Assert.That(wait.Step(new Vec2(i % 2 == 0 ? 0.1 : -0.1, 0), 0.02), Is.False, $"over while standing, fix {i}");
+    }
+
+    [Test]
+    public void The_walk_ahead_is_held_to_its_most_whatever_the_reach()
+    {
+        // Sourcery's sixth review of fork #678: the walk's pieces were counted from the reach (10 m and 2 s of travel),
+        // so a speed read far too high held the GPS cycle in it.
+        var planner = Substitute.For<ITurnPlanner>();
+        planner.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>())
+            .Returns(ci => new Vec3(0, ci.ArgAt<double>(1), 0));
+        var boundary = new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint> { new(-100, -100, 0), new(100, -100, 0), new(100, 1000, 0), new(-100, 1000, 0) },
+            },
+            InnerBoundaries = new List<BoundaryPolygon>
+            {
+                new()
+                {
+                    Points = new List<BoundaryPoint> { new(50, 50, 0), new(51, 50, 0), new(51, 51, 0), new(50, 51, 0) },
+                    AtObstacle = ObstacleAction.Turn,
+                },
+            },
+        };
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, planner, 0, 0, Along.WithTrack, 0, 0, 1e12, 4, 1.25, false),
+            Is.EqualTo(-1));
+        Assert.That(planner.ReceivedCalls().Count(),
+            Is.LessThanOrEqualTo(GpsPipelineService.PlannerObstacleMostReachM / 0.5 + 2), "pieces walked");
+    }
+
+    [Test]
+    public void In_the_gap_before_a_stretch_ending_at_an_obstacle_the_planners_answer_is_waited_for_from_there()
+    {
+        // Sourcery's sixth review of fork #678: the wait for the planner's answer started only on the stretch, so
+        // engaged in the gap beside one obstacle, before a short stretch ending at another, the tractor went on into
+        // that stretch before its answer time began. Two trees: one beside pass 0 (its pass cut there, 1.5 m clear of
+        // the wheels), one on it 15 m on; the planner never answers.
+        var fence = new List<Vec2> { new(0, 0), new(200, 0), new(200, FenceN), new(0, FenceN) };
+        var field = new CorpusField("Two trees", fence, new List<IReadOnlyList<Vec2>> { Tree(106.5, 100), Tree(TreeE, 115) },
+            new List<(string, IReadOnlyList<Vec3>)> { ("AB", new List<Vec3> { new(100, 10, 0), new(100, 290, 0) }) });
+        var c = new CorpusCase(field, 0, PlannerCorpus.Rigs.Single(r => r.Name == "6m-r6"), false, new TurnMode(TurnOrder.Normal), "normal");
+        using var rig = new PlannedTurnRig(c, fixesToAnswer: 100000);
+        Choose(rig, ObstacleAction.Turn);
+        var stretches = rig.Planner!.Stretches(0);
+        Assume.That(stretches.Count, Is.EqualTo(3), "pass 0 cut beside the first tree and at the second");
+        double gapFrom = stretches[0].To, gapTo = stretches[1].From;
+        var inGap = rig.Planner.PointOn(0, (gapFrom + gapTo) / 2, Along.WithTrack);
+        var entry = rig.Planner.PointOn(0, gapTo, Along.WithTrack);
+        rig.PutAt(0, new Vec3(inGap.Easting, inGap.Northing, 0));
+        var (why, _) = DriveToStop(rig, 300, () => rig.Position.Northing > 120);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo("AutoSteer off: Inner 2 ahead and no U-turn before it. Steer by hand."));
+            Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
+            Assert.That(rig.Position.Northing, Is.LessThan(entry.Northing + 1), "its answer time counted from the gap");
+        });
+    }
+
+    [Test]
     public void Before_or_past_a_stretch_the_way_onto_the_pass_is_looked_at_too()
     {
         // Sourcery's fourth review of fork #678: before or past a stretch the planner's pass was walked from the
