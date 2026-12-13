@@ -957,16 +957,22 @@ public sealed class GpsPipelineService : IGpsPipelineService
         int steps = Math.Max(1, (int)Math.Ceiling(reach / PlannerObstacleStep));
         double step = reach / steps;
         var from = planner.PointOn(pass, s, way);
+        // A point of the pass that is no number can't be judged against the obstacles (every box test with it is
+        // false, and an obstacle on the pass was passed over as clear: Sourcery's twelfth review of fork #678):
+        // AutoSteer goes off, the first obstacle that counts named, as for a place that is no number.
+        if (!IsFinitePoint(from)) return FirstObstacleThatCounts(boundary);
         double off = GeometryMath.Distance(new Vec2(easting, northing), new Vec2(from.Easting, from.Northing));
         if (off > PlannerApproachFromM)
         {
             double approach = Math.Min(reach, ApproachAlong(off));
             var onto = planner.PointOn(pass, s + dir * approach, way);
+            if (!IsFinitePoint(onto)) return FirstObstacleThatCounts(boundary);
             // Past the end of the pass's line the point stays at its end: on straight along its heading.
             double beyondEnd = approach - GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(onto.Easting, onto.Northing));
             double ontoE = onto.Easting, ontoN = onto.Northing;
             if (beyondEnd > PlannerObstacleStep)
             {
+                if (!double.IsFinite(onto.Heading)) return FirstObstacleThatCounts(boundary);
                 ontoE += beyondEnd * Math.Sin(onto.Heading);
                 ontoN += beyondEnd * Math.Cos(onto.Heading);
             }
@@ -986,12 +992,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
         for (int k = 1; k <= steps; k++)
         {
             var to = planner.PointOn(pass, s + dir * step * k, way);
+            if (!IsFinitePoint(to)) return FirstObstacleThatCounts(boundary);
             if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) < step * 0.5)
             {
                 // The pass's line ends at the point before: the run so far, then straight on along its last heading.
                 int hitRun = RunAhead(boundary, planner, pass, s, way, step, runK, k - 1, run, from,
                     hardKeepOut, softKeepOut, runHard, runSoft, passesOverLow);
                 if (hitRun >= 0) return hitRun;
+                if (!double.IsFinite(from.Heading)) return FirstObstacleThatCounts(boundary);
                 double left = reach - step * (k - 1);
                 return ObstacleNearSegment(boundary, from.Easting, from.Northing,
                     from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
@@ -1048,6 +1056,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         for (int k = kFrom + 1; k <= kTo; k++)
         {
             var q = planner.PointOn(pass, s + (int)way * step * k, way);
+            if (!IsFinitePoint(q)) return FirstObstacleThatCounts(boundary);
             int first = ObstacleNearSegment(boundary, p.Easting, p.Northing, q.Easting, q.Northing,
                 hardKeepOut, softKeepOut, passesOverLow);
             if (first >= 0) return first;
@@ -1055,6 +1064,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
         }
         return hit;
     }
+
+    /// <summary>Whether a point of the planner's pass has a place that is a number (its heading is looked at only
+    /// where it is used).</summary>
+    private static bool IsFinitePoint(Vec3 p) => double.IsFinite(p.Easting) && double.IsFinite(p.Northing);
 
     /// <summary>How far a piece of the pass may lie off the straight line of its run in
     /// <see cref="ObstacleOnPassAhead"/>'s walk and still be looked at in it, metres.</summary>
@@ -1846,10 +1859,16 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (autoSteerEngaged && hasTickableTrack && boundary != null && boundary.InnerBoundaries.Count > 0 && !headlandWayDriven)
         {
             double reach = ObstacleStopDistance + ObstacleStopSeconds * Math.Abs(pos.Speed);
-            int inner = !_goAround.ByThePlanner
+            // A lap (a closed track) is bent round its obstacles whoever makes the turns (GoAroundPasses.For), so its
+            // look is this method's, as laps always had: the planner's look walks open passes only, and on a lap nothing
+            // looked (Sourcery's twelfth review of fork #678: no room either side of a lap and no turn before it, the
+            // tractor drove on into the obstacle with the planner making the turns). A turn the planner lays out on
+            // the lap is a turn before the obstacle for it, as this method's own is (insideOnly).
+            bool plannersLook = _goAround.ByThePlanner && track is { IsClosed: false };
+            int inner = !plannersLook
                 ? _youTurnStateMachine.ObstacleAheadWithoutTurn(in tickCtx, _uTurnStep.Working, reach, _goAround.CurrentBlocked)
                 : PlannerObstacleWithoutTurn(boundary, track, reach, driftedEasting, driftedNorthing, headingRad, pos.Speed, config);
-            if (!_goAround.ByThePlanner) _plannerObstacleWaiting = false;
+            if (!plannersLook) _plannerObstacleWaiting = false;
             if (inner >= 0)
             {
                 autoSteerEngaged = false;

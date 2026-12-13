@@ -1772,7 +1772,11 @@ and not answered, `ManualAsked`, took the look to the wait for an end such a pas
 the obstacle); of several obstacles a piece of the way meets, the one it meets first is named (`FirstContact`,
 `CapsuleEntry`: where the piece first comes within the keep-out of an edge, not the nearest edge to its start); and two
 ends are one question only within a millimetre (`PlannerSameEndM`: within 0.5 m, a stretch ending 0.3 m further on
-kept the time waited for the last). Tests:
+kept the time waited for the last). After its twelfth review: on a lap (a closed track, bent round its obstacles whoever
+makes the turns) the obstacle ahead is looked for by this method's own guard, as laps always had (the planner's look walks
+open passes only: with no room either side of a lap and no turn before it, the tractor drove on into the obstacle with
+AutoSteer on); and a point of the planner's pass, or its heading where the look goes on past the line's end, that is no
+number takes AutoSteer off, the first obstacle that counts named (`IsFinitePoint`: every box test with it was false). Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
@@ -1782,7 +1786,8 @@ dropped again and again, a tractor creeping, a speed read wrong, the walk held t
 the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
 one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number; backing up with an
 obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
-apart, the wait's length held).
+apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over),
+`ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

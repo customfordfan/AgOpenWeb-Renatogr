@@ -230,19 +230,35 @@ public class PlannedGuardsTests
     [Test]
     public void Facing_the_fence_while_the_planner_still_asks_autosteer_goes_off_when_it_has_no_turn_in_time()
     {
-        // The planner on a slow worker: each answer five fixes after it was asked, one at a time. AutoSteer is left on
-        // while it asks, for as far as the tractor drives in twice the planner's answer time, then goes off: a turn not
-        // found by then is none here, and left on it was steered on to the fence guard, 3 m from the fence.
-        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 5);
+        // The planner on a slow worker: each of its searches answered a fix after it began, one at a time, so its
+        // answer (no turn: the field ends at the fence) comes some fixes after AutoSteer went on, within the wait.
+        // AutoSteer is left on while it asks, and goes off on its answer: left on it was steered on to the fence guard,
+        // 3 m from the fence. With the answer later than the wait, AutoSteer goes off at the end of the wait (the
+        // next test).
+        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 1);
         Choose(rig, ObstacleAction.Turn);
         rig.PutAt(0, new Vec3(PassEasting(rig), FenceN - 10, 0));
         var first = rig.Fix();
         Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "the planner still asks at the first fix");
         Assert.That(rig.AutoSteerOn, Is.True, $"left on while it asks: {first.DisengageReason}");
-        var (why, _) = DriveToStop(rig, 300);
+        // Sourcery's twelfth review of fork #678: off on the planner's answer, not at the end of the wait (twice its
+        // answer time, ten fixes at 9 km/h), which a guard that left the answer aside would also come to. The planner's
+        // searches here end on the seventh fix with no turn.
+        int fixes = 1;
+        string? why = null;
+        EndOutcome? endAtStop = null;
+        while (fixes < 300 && rig.AutoSteerOn)
+        {
+            var r = rig.Fix();
+            fixes++;
+            if (!rig.AutoSteerOn) { why = r.DisengageReason; endAtStop = rig.Pipeline.PlannerDrive?.End; }
+        }
+        int fixesPerWait = (int)Math.Round(2 * SearchOptions.AnswerTime / 0.1);
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.EqualTo(GpsPipelineService.LineAheadLeavesFieldReason));
+            Assert.That(endAtStop, Is.EqualTo(EndOutcome.NoTurn), "the planner had answered: no turn");
+            Assert.That(fixes, Is.LessThan(fixesPerWait), "off on its answer, before the wait was over");
             Assert.That(rig.FenceDistance, Is.GreaterThan(6), "off well before the fence");
         });
     }
@@ -690,6 +706,56 @@ public class PlannedGuardsTests
     }
 
     [Test]
+    public void A_point_of_the_pass_that_is_no_number_takes_autosteer_off()
+    {
+        // Sourcery's twelfth review of fork #678: a point of the planner's pass that is no number was walked as any
+        // other, every box test with it false, so an obstacle on the pass was passed over as clear. The pass can't be
+        // judged then: AutoSteer goes off, the first obstacle that counts named, as for a place that is no number.
+        var boundary = new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint> { new(-100, -100, 0), new(100, -100, 0), new(100, 1000, 0), new(-100, 1000, 0) },
+            },
+            InnerBoundaries = new List<BoundaryPolygon>
+            {
+                new()
+                {
+                    Points = new List<BoundaryPoint> { new(50, 50, 0), new(51, 50, 0), new(51, 51, 0), new(50, 51, 0) },
+                    AtObstacle = ObstacleAction.DriveThrough,
+                },
+                new()
+                {
+                    Points = new List<BoundaryPoint> { new(60, 60, 0), new(61, 60, 0), new(61, 61, 0), new(60, 61, 0) },
+                    AtObstacle = ObstacleAction.Turn,
+                },
+                new()
+                {
+                    Points = new List<BoundaryPoint> { new(-0.5, 10, 0), new(0.5, 10, 0), new(0.5, 11, 0), new(-0.5, 11, 0) },
+                    AtObstacle = ObstacleAction.Turn,
+                },
+            },
+        };
+        var good = Substitute.For<ITurnPlanner>();
+        good.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>()).Returns(ci => new Vec3(0, ci.ArgAt<double>(1), 0));
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, good, 0, 0, Along.WithTrack, 0, 0, 15, 4, 1.25, false),
+            Is.EqualTo(2), "every point a number: the obstacle on the pass met");
+        foreach (var (name, bad) in new (string, Func<double, Vec3?>)[]
+                 {
+                     ("its first point", s => s < 0.25 ? new Vec3(double.NaN, 0, 0) : null),
+                     ("a point ahead", s => s > 4 && s < 6 ? new Vec3(0, double.PositiveInfinity, 0) : null),
+                     ("its heading where the line ends", s => s > 2.9 ? new Vec3(0, 3, double.NaN) : null),
+                 })
+        {
+            var planner = Substitute.For<ITurnPlanner>();
+            planner.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>())
+                .Returns(ci => bad(ci.ArgAt<double>(1)) ?? new Vec3(0, ci.ArgAt<double>(1), 0));
+            Assert.That(GpsPipelineService.ObstacleOnPassAhead(boundary, planner, 0, 0, Along.WithTrack, 0, 0, 15, 4, 1.25, false),
+                Is.EqualTo(1), $"{name} no number: the first obstacle that counts named");
+        }
+    }
+
+    [Test]
     public void In_the_gap_before_a_stretch_ending_at_an_obstacle_the_planners_answer_is_waited_for_from_there()
     {
         // Sourcery's sixth review of fork #678: the wait for the planner's answer started only on the stretch, so
@@ -798,7 +864,16 @@ public class PlannedGuardsTests
         Assert.That(hard, Is.EqualTo(3).Within(1e-9), "half the implement, its offset none");
         Assert.That(soft, Is.EqualTo(1.25).Within(1e-9), "half the track and 0.3 m");
         var (hardNone, softNone) = GpsPipelineService.PlannerKeepOuts(double.NaN, double.PositiveInfinity, double.NaN);
-        Assert.That(double.IsFinite(hardNone) && double.IsFinite(softNone), Is.True, "every measure no number: still a keep-out");
+        // Sourcery's twelfth review of fork #678: every measure no number is none, and the wheels' 0.3 m is still kept
+        // (half of no track and 0.3 m, wider than half of no implement): held to that, not only to a number, and an
+        // obstacle beside the line within it, not on it, is met; one further out is not.
+        Assert.That(hardNone, Is.EqualTo(0.3).Within(1e-9), "every measure no number: the wheels' 0.3 m from a hard one");
+        Assert.That(softNone, Is.EqualTo(0.3).Within(1e-9), "and from a soft one");
+        var straight = new List<Vec3> { new(0, 0, 0), new(0, 50, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.45, 5.0) }), straight, 0, 0, 0, 15, hardNone, softNone, false),
+            Is.EqualTo(0), "0.25 m beside the line: within the keep-out");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.6, 5.0) }), straight, 0, 0, 0, 15, hardNone, softNone, false),
+            Is.EqualTo(-1), "0.4 m beside the line: clear");
         var line = new List<Vec3> { new(0, 0, 0), new(0, 50, 0) };
         Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 5.0) }), line, 0, 0, 0, 15, double.NaN, double.NaN, false),
             Is.EqualTo(0), "keep-outs that are no number: an obstacle on the line is still met");
