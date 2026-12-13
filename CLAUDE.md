@@ -1718,9 +1718,20 @@ is held to the same answer: a pass in the headland band the planner has a stretc
 plans. With automatic U-turns off (or the method before the planner) both guards work as before. A Go around obstacle
 reaches the planner as an obstacle (`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives
 round any obstacle on a pass itself (the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with
-automatic U-turns on no open pass is bent round it (*Going around obstacles*, *With the search planner*, below). Tests:
+automatic U-turns on no open pass is bent round it (*Going around obstacles*, *With the search planner*, below). After
+Sourcery's review of fork #678 (13 Dec 2026): the obstacle ahead is looked for along the way the tractor goes as segments,
+not points (`ObstacleNearSegment`: an end inside, an edge crossed, or an edge within what the rig keeps from it: half the
+implement and its offset, or half the track if wider, from a hard one, `ObstacleDetour.KeepOutFor`; the wheels' half track
+and 0.3 m from a soft one; nothing allocated), so a strip narrower than a step and an obstacle beside the pass the wheels
+or the implement run into count; on no stretch it is looked for along the line steered (`SteeredLineNow`), else straight
+ahead. The wait for the planner's answer counts its time by the way driven over the speed (`PlannerAnswerWait`, at least
+0.2 m/s), so slowing down never puts it off. Facing out of the field, a watch whose planner goes (U-turns switched off, the
+planner let go) looks at the line again as without the planner at once (a stop, or the watch along the headland). Near the
+fence on a line along the headland, a planner still asking is given the same wait, after which AutoSteer goes off. Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
-turn, while the planner still asks, where it has a turn; a pass in the headland band, U-turns off).
+turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
+pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
+across it).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

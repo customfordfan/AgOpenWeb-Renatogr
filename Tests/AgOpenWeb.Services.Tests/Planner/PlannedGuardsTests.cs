@@ -1,5 +1,5 @@
 // AgOpenWeb
-// Copyright (C) 2026 AgOpenWeb Contributors
+// Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 using AgOpenWeb.Models;
@@ -25,17 +25,20 @@ public class PlannedGuardsTests
     private const double TreeE = 100, TreeN = 150, FenceN = 300;
     private const string ObstacleAhead = "AutoSteer off: Inner 1 ahead and no U-turn before it. Steer by hand.";
 
-    // A 200 x 300 m field, a round tree of 2 m on the AB line, across pass 0 (half a pass east of it).
-    private static CorpusCase Case(bool hardFence = false)
+    // A 200 x 300 m field, a round tree of 2 m on the AB line, across pass 0 (half a pass east of it); or the obstacle given.
+    private static CorpusCase Case(bool hardFence = false, IReadOnlyList<Vec2>? obstacle = null)
     {
         var fence = new List<Vec2> { new(0, 0), new(200, 0), new(200, FenceN), new(0, FenceN) };
-        var tree = Enumerable.Range(0, 16)
-            .Select(i => new Vec2(TreeE + 2 * Math.Sin(i * Math.PI / 8), TreeN + 2 * Math.Cos(i * Math.PI / 8)))
-            .ToList();
+        var tree = obstacle ?? Tree(TreeE);
         var field = new CorpusField("One tree", fence, new List<IReadOnlyList<Vec2>> { tree },
             new List<(string, IReadOnlyList<Vec3>)> { ("AB", new List<Vec3> { new(100, 10, 0), new(100, 290, 0) }) });
         return new CorpusCase(field, 0, PlannerCorpus.Rigs.Single(r => r.Name == "6m-r6"), hardFence, new TurnMode(TurnOrder.Normal), "normal");
     }
+
+    // A round tree of 2 m with its centre here.
+    private static IReadOnlyList<Vec2> Tree(double east, double north = TreeN) => Enumerable.Range(0, 16)
+        .Select(i => new Vec2(east + 2 * Math.Sin(i * Math.PI / 8), north + 2 * Math.Cos(i * Math.PI / 8)))
+        .ToList();
 
     // The field's obstacles given again with a choice: the host sends the boundary with every edit.
     private static void Choose(PlannedTurnRig rig, ObstacleAction at, bool hard = false)
@@ -102,7 +105,9 @@ public class PlannedGuardsTests
             var r = rig.Fix();
             Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
         }
-        Assert.That(rig.Turns.Select(t => (t.From, t.To)).FirstOrDefault(), Is.EqualTo((0, 0)), "the way round, back onto pass 0");
+        Assert.That(rig.Turns, Is.Not.Empty, "the planner drove its way round");
+        Assert.That(rig.Turns[0].From, Is.EqualTo(0), "the way round, from pass 0");
+        Assert.That(rig.Turns[0].To, Is.EqualTo(0), "the way round, back onto pass 0");
     }
 
     [Test]
@@ -158,6 +163,85 @@ public class PlannedGuardsTests
         });
     }
 
+    [Test]
+    public void Facing_the_fence_while_the_planner_never_answers_in_time_autosteer_goes_off_while_it_still_asks()
+    {
+        // Each answer thirty fixes after it was asked, three times the wait: AutoSteer goes off with the planner still
+        // asking, at twice its answer time (ten fixes at 9 km/h), not at its answer (Sourcery on fork #678).
+        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 30);
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(0, new Vec3(PassEasting(rig), FenceN - 10, 0));
+        int fixes = 0;
+        string? why = null;
+        while (fixes < 300 && rig.AutoSteerOn) { why = rig.Fix().DisengageReason; fixes++; }
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(GpsPipelineService.LineAheadLeavesFieldReason));
+            Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
+            Assert.That(fixes, Is.InRange(9, 13), "after twice the planner's answer time");
+            Assert.That(rig.FenceDistance, Is.GreaterThan(6), "off well before the fence");
+        });
+    }
+
+    [Test]
+    public void Facing_the_fence_while_the_planner_asks_u_turns_switched_off_take_autosteer_off_as_before_the_planner()
+    {
+        // The watch for the planner's answer ended with the planner gone, and nothing looked at the line facing the
+        // fence again: AutoSteer drove on to the fence guard (Sourcery on fork #678). Now the look before the planner
+        // is made again.
+        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 30);
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(0, new Vec3(PassEasting(rig), FenceN - 10, 0));
+        for (int i = 0; i < 3; i++) rig.Fix();
+        Assert.That(rig.AutoSteerOn, Is.True, "left on while the planner asks");
+        rig.Pipeline.SetYouTurnEnabled(false);
+        var (why, _) = DriveToStop(rig, 300);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(GpsPipelineService.LineAheadLeavesFieldReason));
+            Assert.That(rig.FenceDistance, Is.GreaterThan(8), "off as soon as U-turns went off");
+        });
+    }
+
+    [Test]
+    public void An_obstacle_beside_the_pass_the_wheels_run_into_with_no_turn_takes_autosteer_off()
+    {
+        // A soft tree in the north headland, its edge half a metre beside pass 0's line: the tractor's wheels run into
+        // it. Engaged 3 m before it, before the pass's last stretch, the planner has no turn there; points of the line
+        // alone never met the tree and AutoSteer stayed on past it (Sourcery on fork #678).
+        double passE;
+        using (var probe = new PlannedTurnRig(Case(hardFence: true))) passE = PassEasting(probe);
+        using var rig = new PlannedTurnRig(Case(hardFence: true, obstacle: Tree(passE - 0.5 - 2, FenceN - 8)));
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(0, new Vec3(passE, FenceN - 8 - 2 - 1, 0));
+        var (why, _) = DriveToStop(rig, 200, () => rig.Position.Northing > FenceN - 3);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(ObstacleAhead));
+            Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 8), "stopped before the tree");
+        });
+    }
+
+    [Test]
+    public void A_narrow_obstacle_across_the_pass_with_no_turn_takes_autosteer_off()
+    {
+        // A strip 10 cm wide across the pass in the north headland (a drain's edge): narrower than the step the line is
+        // walked in, its points could miss it; the pieces between them are looked at (Sourcery on fork #678).
+        double passE;
+        using (var probe = new PlannedTurnRig(Case(hardFence: true))) passE = PassEasting(probe);
+        const double stripN = FenceN - 8;
+        var strip = new List<Vec2> { new(passE - 5, stripN), new(passE + 5, stripN), new(passE + 5, stripN + 0.1), new(passE - 5, stripN + 0.1) };
+        using var rig = new PlannedTurnRig(Case(hardFence: true, obstacle: strip));
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(0, new Vec3(passE, stripN - 3, 0));
+        var (why, _) = DriveToStop(rig, 200, () => rig.Position.Northing > FenceN - 3);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(ObstacleAhead));
+            Assert.That(rig.Position.Northing, Is.LessThan(stripN), "stopped before the strip");
+        });
+    }
+
     [TestCase(FenceN - 15, 0.3)]
     [TestCase(15.0, Math.PI)]
     public void Engaged_in_the_headland_where_the_planner_has_a_turn_autosteer_stays_on(double north, double heading)
@@ -203,7 +287,9 @@ public class PlannedGuardsTests
             var r = rig.Fix();
             Assert.That(rig.AutoSteerOn, Is.True, $"AutoSteer on at fix {i}: {r.DisengageReason}");
         }
-        Assert.That(rig.Turns.Select(t => (t.From, t.To)).FirstOrDefault(), Is.EqualTo((-16, -15)), "turned onto the next pass");
+        Assert.That(rig.Turns, Is.Not.Empty, "the planner turned at the end of the pass");
+        Assert.That(rig.Turns[0].From, Is.EqualTo(-16), "from pass -16");
+        Assert.That(rig.Turns[0].To, Is.EqualTo(-15), "turned onto the next pass");
     }
 
     [Test]
@@ -217,6 +303,24 @@ public class PlannedGuardsTests
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.EqualTo(GpsPipelineService.HeadlandPassEndReason));
+            Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 15), "room left to turn by hand before the north fence");
+        });
+    }
+
+    [Test]
+    public void A_pass_in_the_headland_band_with_the_planner_still_asking_near_the_fence_stops_after_its_answer_time()
+    {
+        // The planner never answers for the end of pass -16: with the north fence 20 m ahead the stop waits twice its
+        // answer time, then takes AutoSteer off with the planner still asking. Waited for with no end, it was left to
+        // the fence guard (Sourcery on fork #678).
+        using var rig = new PlannedTurnRig(Case(hardFence: true), fixesToAnswer: 100000);
+        Choose(rig, ObstacleAction.Turn);
+        rig.PutAt(-16, new Vec3(PassEasting(rig) - 16 * 6, 60, 0));
+        var (why, _) = DriveToStop(rig, 2000);
+        Assert.Multiple(() =>
+        {
+            Assert.That(why, Is.EqualTo(GpsPipelineService.HeadlandPassEndReason));
+            Assert.That(rig.Pipeline.PlannerDrive?.End, Is.EqualTo(EndOutcome.Asking), "off while the planner still asks");
             Assert.That(rig.Position.Northing, Is.LessThan(FenceN - 15), "room left to turn by hand before the north fence");
         });
     }
