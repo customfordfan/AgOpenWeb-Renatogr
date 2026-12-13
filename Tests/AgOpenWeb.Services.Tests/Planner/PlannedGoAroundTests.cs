@@ -160,8 +160,9 @@ public class PlannedGoAroundTests
     {
         // AutoSteer on 7 m before the tree: no way round fits, the planner says so, and the tractor is steered straight
         // on along the pass. Bent round it before, the pass kept the implement off it; with the planner it is turned at
-        // like any obstacle, so the hard obstacle guard looks ahead along the pass (fork only). Before, it looked only
-        // with the implement already in the tree, the tractor past it.
+        // like any obstacle, so the obstacle ahead with no turn before it, read from the planner's answer, stops it, and
+        // the hard obstacle guard looks ahead along the pass behind it (fork only). Before, nothing looked until the
+        // implement was already in the tree, the tractor past it.
         using var rig = new PlannedTurnRig(Case("6m-r6", 2.0));
         Choose(rig, ObstacleAction.GoRound, hard: true);
         rig.PutAt(0, new Vec3(PassEasting(rig), TreeN - 2 - 7, 0));
@@ -174,7 +175,7 @@ public class PlannedGoAroundTests
         Assert.Multiple(() =>
         {
             Assert.That(rig.Notices.Select(n => n.Text), Has.Some.Contains("No turn fits"), "the planner says no way round fits");
-            Assert.That(why, Is.EqualTo(GpsPipelineService.HardObstacleReason(0)));
+            Assert.That(why, Is.EqualTo("AutoSteer off: Inner 1 ahead and no U-turn before it. Steer by hand."));
             Assert.That(rig.Position.Northing, Is.LessThan(TreeN - 2), "stopped before the tree");
         });
     }

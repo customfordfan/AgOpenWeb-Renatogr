@@ -1700,15 +1700,27 @@ old-method bit when there is none (`FeatureSwitches.Enabled`), so the page (`fs-
 lines in `js/core.js`) shows what the pipeline runs. At a sync keep the fork's registration in place of official's
 `if (FeatureSwitches.UTurnPlanner)`. The fork's U-turn settings that only the method before the planner reads (the headland
 gap, the dead end's way, U-turns planned for a front or trailed implement, the teardrop, U-turns near the crop) are hidden
-with it (`fs-oldturn` on their rows in the U-turn tab); joining a new line works with both and stays. With the planner, two
-of the fork's AutoSteer guards stand aside (Renato, 7 Dec 2026): the U-turn obstacle ahead with no turn before it
-(`ObstacleAheadWithoutTurn`) and the line joined in the headland that runs out of the field (`LineAheadLeavesField`), both in
-`GpsPipelineService` behind `_uTurnStep.Planner == null`: they judge the old method's turns and crop, and stopped the
-planner's own tests (`PlannedTurnTests`, G08 and Tapada da Casa). A Go around obstacle reaches the planner as an obstacle
-(`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives round any obstacle on a pass itself
-(the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with automatic U-turns on no open pass is
-bent round it (*Going around obstacles*, *With the search planner*, below). Adapting those two guards to the planner is the
-next step Renato chose (12 Dec 2026), not done yet.
+with it (`fs-oldturn` on their rows in the U-turn tab); joining a new line works with both and stays. **Two of the fork's
+AutoSteer guards read the planner's answer** (Renato's choice, 13 Dec 2026): the U-turn obstacle ahead with no turn before it
+and the line joined in the headland that runs out of the field. They judge the old method's turns and crop
+(`ObstacleAheadWithoutTurn`, `LineAheadLeavesField`), so from 7 Dec they stood aside with the planner (they stopped its own
+tests, `PlannedTurnTests`, G08 and Tapada da Casa), and the tractor came within 1 m of a soft obstacle with no way round
+with AutoSteer still on, and one engaged facing a hard fence was stopped only by the fence guard 3 m before it. With the planner and automatic U-turns on they now stop
+only where the planner says there is no turn (`GpsPipelineService.PlannerSaysNoTurn`: its end `NoTurn` or `FieldDone`, or the
+tractor past the end of its stretch or on no stretch): the obstacle ahead is the one the planner's stretch ends at, within the
+old guard's reach (`PlannerObstacleWithoutTurn`: `UTurnPlannerLink.Here`'s `EndAhead` `Obstacle` and `ToEnd`; before or past
+a stretch, the first obstacle not driven through on the pass ahead, 0.5 m at a time), and the line facing out of the field
+stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
+planner says no turn, or after twice the way the planner's answer time takes at the speed (at least 1 m,
+`SearchOptions.DrivenInAnswerTime`) with no turn planned, and a turn planned (`EndOutcome.Turn`), a turn driven, a way onto a
+pass, another pass or the crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
+is held to the same answer: a pass in the headland band the planner has a stretch on is turned at its end, as the planner
+plans. With automatic U-turns off (or the method before the planner) both guards work as before. A Go around obstacle
+reaches the planner as an obstacle (`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives
+round any obstacle on a pass itself (the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with
+automatic U-turns on no open pass is bent round it (*Going around obstacles*, *With the search planner*, below). Tests:
+`PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
+turn, while the planner still asks, where it has a turn; a pass in the headland band, U-turns off).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
@@ -2707,7 +2719,9 @@ and only a turn path the planner's drive left is stamped (`UTurnStep.TurnsByTheD
 planner's link there, stamps its own as it is built). A
 hard Go around obstacle on an open pass is then one the pass turns at for
 the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
-fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is. **A turn of the
+fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is; the obstacle ahead
+with no turn (*Features switched off*, above), which reads the planner's answer, takes it off first, 10 m plus 2 s before it,
+for a soft one too. **A turn of the
 planner is stamped with the obstacles as it is planned** (`YouTurnStateMachine.PlannerTurnPlanned`, from the pipeline the
 cycle its path is first seen): the fork's check for an obstacle changed under a turn (5b''', `ObstacleChangedUnderTurn`)
 compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer

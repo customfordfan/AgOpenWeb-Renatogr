@@ -25,6 +25,7 @@ using AgOpenWeb.Services.Headland;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Section;
 using AgOpenWeb.Services.YouTurn;
+using AgOpenWeb.Services.YouTurn.Planner;
 using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.Services.Pipeline;
@@ -222,6 +223,23 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private Models.Track.Track? _headlandPassWatchTrack;
     private int _headlandPassWatchPass;
     private Vec2? _headlandPassCropFrom;
+
+    // A line joined in the headland facing out of the field with the search planner and automatic U-turns on, while
+    // the planner has not yet answered (fork only): AutoSteer off with the alarm as soon as it says it has no turn,
+    // kept for that pass of that track until it has one, or the tractor leaves the headland or stops being steered.
+    // The planner is given as far as the tractor drives in twice its answer time (PlannerFaceOutWaitM from where the
+    // watch began): a turn not found by then is none for this guard.
+    private bool _plannerFaceOutWatch;
+    private Models.Track.Track? _plannerFaceOutTrack;
+    private int _plannerFaceOutPass;
+    private Vec2 _plannerFaceOutFrom;
+    private double _plannerFaceOutWaitM;
+
+    /// <summary>
+    /// The least the planner is given to answer, metres driven, when AutoSteer joins a line facing out of the field
+    /// (fork only): at a walk, twice its answer time is a few centimetres.
+    /// </summary>
+    private const double PlannerFaceOutMinWaitM = 1.0;
 
     /// <summary>
     /// GPS cycles without a planned turn before a turn lost in the headland counts as lost: one
@@ -565,6 +583,81 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (byThePlanner == _goAround.ByThePlanner) return;
         if (byThePlanner && _goAround.SteeringRoundAnObstacle(boundary)) return;
         _goAround.ByThePlanner = byThePlanner;
+    }
+
+    /// <summary>
+    /// The search planner has no turn for the tractor (fork only): the end of the stretch ahead has none and the
+    /// operator was told why, or nothing is left to turn onto, or the tractor is past the end of its stretch where
+    /// the pass leaves the field or crosses an obstacle, or on a pass with no stretch. The fork's guards that stood
+    /// aside with the planner stop only then (Renato, 13 Dec 2026): while it is asking, or has a turn, or the pass
+    /// runs on to a stretch ahead, they leave the planner to it.
+    /// </summary>
+    private bool PlannerSaysNoTurn => _uTurnStep.Drive is { } drive
+        && (drive.End is EndOutcome.NoTurn or EndOutcome.FieldDone
+            || drive.State is PlannedDriveState.PastEnd or PlannedDriveState.OnNoStretch);
+
+    /// <summary>
+    /// With the search planner and automatic U-turns on (fork only): an obstacle the pass runs into within
+    /// <paramref name="reach"/> ahead while the planner has no turn before it (<see cref="PlannerSaysNoTurn"/>). The
+    /// planner goes round an obstacle on a pass with a turn of its own; with none (no turn fits, too late) it tells
+    /// the operator to take over and the pass is steered on into the obstacle, a soft one too, which no other guard
+    /// watches. On a stretch that ends at an obstacle: that end within the reach (the planner ends a stretch at an
+    /// obstacle's turn line, as this method's look measured to it), named by the obstacle nearest it. Past the end
+    /// of a stretch (engaged inside an obstacle's turn line, or the end driven past with no turn): an obstacle the
+    /// pass, walked ahead from the tractor, enters within the reach. Any obstacle but one driven through: the planner
+    /// turns at each (<c>PlannerInputsFromApp</c>). Not on a closed track, whose laps have no U-turns, nor in a turn.
+    /// Returns the obstacle's index in the inner boundaries, or -1.
+    /// </summary>
+    private int PlannerObstacleWithoutTurn(Boundary boundary, Models.Track.Track? track, double reach)
+    {
+        if (track is not { IsClosed: false } || _uTurnStep.IsExecuting || !PlannerSaysNoTurn) return -1;
+        if (_uTurnStep.Planner is not { Here: { } here, Planner: { } planner }) return -1;
+        int pass = _guidance.Working.HowManyPathsAway;
+        var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
+        int dir = (int)way;
+        if (here is { Kind: PlaceKind.OnStretch, EndAhead: EndCause.Obstacle })
+        {
+            if (here.ToEnd > reach) return -1;
+            var end = planner.PointOn(pass, here.S + dir * here.ToEnd, way);
+            return NearestObstacle(boundary, end.Easting, end.Northing);
+        }
+        if (here.Kind is not (PlaceKind.BeforeStretch or PlaceKind.PastLastStretch)) return -1;
+        int steps = Math.Max(1, (int)Math.Ceiling(reach / PlannerObstacleStep));
+        for (int k = 0; k <= steps; k++)
+        {
+            var at = planner.PointOn(pass, here.S + dir * reach * k / steps, way);
+            for (int i = 0; i < boundary.InnerBoundaries.Count; i++)
+            {
+                var inner = boundary.InnerBoundaries[i];
+                if (!inner.IsDriveThrough && inner.IsValid && inner.IsPointInside(at.Easting, at.Northing)) return i;
+            }
+        }
+        return -1;
+    }
+
+    /// <summary>The step the pass is walked ahead in by <see cref="PlannerObstacleWithoutTurn"/>, metres: as this
+    /// method's own look (<c>YouTurnCreationService.TurnObstacleAhead</c>).</summary>
+    private const double PlannerObstacleStep = 0.5;
+
+    /// <summary>The obstacle not driven through whose outline is nearest the point, or -1.</summary>
+    private static int NearestObstacle(Boundary boundary, double easting, double northing)
+    {
+        int nearest = -1;
+        double nearestM = double.MaxValue;
+        for (int i = 0; i < boundary.InnerBoundaries.Count; i++)
+        {
+            var inner = boundary.InnerBoundaries[i];
+            if (inner.IsDriveThrough || !inner.IsValid) continue;
+            var pts = inner.Points;
+            for (int k = 0; k < pts.Count; k++)
+            {
+                var a = pts[k];
+                var b = pts[(k + 1) % pts.Count];
+                double d = GeometryMath.PointToSegmentDistance(easting, northing, a.Easting, a.Northing, b.Easting, b.Northing);
+                if (d < nearestM) { nearestM = d; nearest = i; }
+            }
+        }
+        return nearest;
     }
 
     /// <summary>The U-turn's working state, for tests that set a turn up (UTurnStep).</summary>
@@ -1020,10 +1113,15 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // Not on the way through the headland at a dead end: it keeps clear of every obstacle as a
         // turn does, and a look straight ahead of the tractor or along the pass sees obstacles it
         // goes round.
-        // Not with the U-turn search planner switched on (`planner`, off in the fork as in official):
-        // the planner ends a stretch at an obstacle and its turn is not this method's, so the look
-        // stopped its own tests on Tapada da Casa; which of the fork's guards stay on top of the
-        // planner is decided when the planner is switched on for everyone (Renato, 7 Dec 2026).
+        // With the search planner making the turns and going round the obstacles (GoAroundPasses.ByThePlanner: the
+        // planner can make the turn, automatic U-turns on) the look is the planner's answer
+        // (PlannerObstacleWithoutTurn): the stretch ahead ends at an obstacle within that reach and the
+        // planner has no turn there (it told the operator to take over) or nothing left to turn onto.
+        // This method's own look took the planner's turns for none and stopped its tests on Tapada da
+        // Casa (7 Dec 2026); without it the tractor drove on into a soft obstacle the planner had
+        // said no turn fitted before (Renato's choice, 13 Dec 2026). Otherwise (U-turns off, no planner made yet,
+        // the bend kept round an obstacle beside the tractor) the planner makes no turn there, and the look is this
+        // method's, as before it.
         // A turn of the search planner is stamped with the obstacles as it is planned (its path first seen, the cycle
         // the planner's answer is taken), so (5b''') judges an obstacle changed after that, also before the turn starts:
         // as the turn starts, the rest of its path is held to the obstacles as they are then
@@ -1041,9 +1139,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (autoSteerEngaged && hasTickableTrack && boundary != null && boundary.InnerBoundaries.Count > 0 && !headlandWayDriven)
         {
             double reach = ObstacleStopDistance + ObstacleStopSeconds * Math.Abs(pos.Speed);
-            int inner = _uTurnStep.Planner == null
+            int inner = !_goAround.ByThePlanner
                 ? _youTurnStateMachine.ObstacleAheadWithoutTurn(in tickCtx, _uTurnStep.Working, reach, _goAround.CurrentBlocked)
-                : -1;
+                : PlannerObstacleWithoutTurn(boundary, track, reach);
             if (inner >= 0)
             {
                 autoSteerEngaged = false;
@@ -1169,25 +1267,44 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // goes off before the fence (_headlandPassWatch, below). Walked to MaxWalkToFence, the look
         // refused pass 13L on Tapada da Casa (23 Nov 2026), in the headland band along the west
         // fence with the north fence 155 m ahead, and its strip stayed unsprayed. Fork only.
-        // Not with the U-turn search planner switched on: its passes are its own stretches, not this
-        // method's crop, and the look stopped its own tests at a stretch's start (G08); as the
-        // obstacle ahead above (Renato, 7 Dec 2026).
-        if (_uTurnStep.Planner == null && (joinedNewLine || _lineEntryOfferUntaken) && autoSteerEngaged && !_poseStep.IsReverse && !_uTurnStep.IsExecuting
+        // With the U-turn search planner and automatic U-turns on, the line facing out of the field takes
+        // AutoSteer off only when the planner has no turn for the tractor (PlannerSaysNoTurn; while it is
+        // still asking, _plannerFaceOutWatch waits for its answer), and the line along the headland is
+        // stopped before the fence only then too: the planner's passes are its own stretches, not this
+        // method's crop, and the look alone stopped its own tests at a stretch's start (G08, 7 Dec 2026);
+        // left out, the tractor engaged facing the fence was steered on to it with the planner's "take
+        // over manually", until the fence guard stopped it 3 m from the fence (Renato's choice, 13 Dec 2026).
+        // Only while the planner can make the turn (GoAroundPasses.ByThePlanner, as the obstacle ahead): with no
+        // planner made yet there is no turn coming, and the line facing out is this method's.
+        bool plannerAsked = _goAround.ByThePlanner;
+        if ((joinedNewLine || _lineEntryOfferUntaken) && autoSteerEngaged && !_poseStep.IsReverse && !_uTurnStep.IsExecuting
             && _lineEntryPath == null && _lineEntryOffer == null
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } && hasValidHeadlandLine && hasTickableTrack
             && InHeadland(boundary, headlandLine!, driftedEasting, driftedNorthing))
         {
             var steeredNow = _guidance.SteeredLineNow(track, config);
             _headlandPassWatch = false;
+            _plannerFaceOutWatch = false;
             if (_youTurnStateMachine.LineAheadLeavesField(in tickCtx, _guidance.Working, steeredNow,
                     YouTurnPathingService.FaceFieldReach))
             {
-                autoSteerEngaged = false;
-                autoSteerDisengaged = true;
-                disengageReason = "AutoSteer off: the line ahead runs out of the field. Turn the tractor to face the field.";
-                lock (_stateLock) _autoSteerEngaged = false;
-                _lineEntryNotice = null; // "joining it at the nearest point" is not what happens
-                _audioService.Play(SoundEffect.UTurnTooClose);
+                if (!plannerAsked || PlannerSaysNoTurn)
+                {
+                    autoSteerEngaged = false;
+                    autoSteerDisengaged = true;
+                    disengageReason = LineAheadLeavesFieldReason;
+                    lock (_stateLock) _autoSteerEngaged = false;
+                    _lineEntryNotice = null; // "joining it at the nearest point" is not what happens
+                    _audioService.Play(SoundEffect.UTurnTooClose);
+                }
+                else
+                {
+                    _plannerFaceOutWatch = true;
+                    _plannerFaceOutTrack = track;
+                    _plannerFaceOutPass = passNumber;
+                    _plannerFaceOutFrom = new Vec2(driftedEasting, driftedNorthing);
+                    _plannerFaceOutWaitM = Math.Max(PlannerFaceOutMinWaitM, 2 * SearchOptions.DrivenInAnswerTime(pos.Speed));
+                }
             }
             else if (_youTurnStateMachine.LineAheadLeavesField(in tickCtx, _guidance.Working, steeredNow))
             {
@@ -1198,7 +1315,37 @@ public sealed class GpsPipelineService : IGpsPipelineService
             }
         }
         else if (joinedNewLine)
+        {
             _headlandPassWatch = false;
+            _plannerFaceOutWatch = false;
+        }
+
+        // (5b'''') The line facing out of the field (above) with the planner still asking: AutoSteer off with
+        // the alarm as soon as it says it has no turn, or when it has found none in twice its answer time
+        // (SearchOptions.AnswerTime, as far as the tractor drives in it: the planner itself asks again from
+        // where the tractor then is, and facing the fence that is nearer it). Ended by a turn found, AutoSteer
+        // off, another pass or track, reversing, a turn or a way onto the line driven or offered, U-turns off
+        // or no planner, or the tractor out of the headland. Fork only.
+        if (_plannerFaceOutWatch)
+        {
+            if (!autoSteerEngaged || !plannerAsked || !ReferenceEquals(track, _plannerFaceOutTrack) || passNumber != _plannerFaceOutPass
+                || _poseStep.IsReverse || _uTurnStep.IsExecuting || _uTurnStep.Drive?.End is EndOutcome.Turn
+                || _lineEntryPath != null || _lineEntryOffer != null
+                || boundary?.OuterBoundary is not { IsHard: true, IsValid: true } || !hasValidHeadlandLine || !hasTickableTrack
+                || !InHeadland(boundary, headlandLine!, driftedEasting, driftedNorthing))
+                _plannerFaceOutWatch = false;
+            else if (PlannerSaysNoTurn
+                || GeometryMath.Distance(_plannerFaceOutFrom, new Vec2(driftedEasting, driftedNorthing)) >= _plannerFaceOutWaitM)
+            {
+                _plannerFaceOutWatch = false;
+                autoSteerEngaged = false;
+                autoSteerDisengaged = true;
+                disengageReason = LineAheadLeavesFieldReason;
+                lock (_stateLock) _autoSteerEngaged = false;
+                _lineEntryNotice = null;
+                _audioService.Play(SoundEffect.UTurnTooClose);
+            }
+        }
 
         // (5b'''') A line joined in the headland that runs along it, out of the field with no crop on
         // it (above): AutoSteer off with the alarm as the fence comes within HeadlandPassStopReach
@@ -1228,6 +1375,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 _headlandPassCropFrom = null;
                 if (!_poseStep.IsReverse && !_uTurnStep.IsExecuting && _uTurnStep.TurnPath == null
                     && _lineEntryPath == null && _lineEntryOffer == null && _sideStepPath == null
+                    && (!plannerAsked || PlannerSaysNoTurn)
                     && _youTurnStateMachine.LineAheadLeavesField(in tickCtx, _guidance.Working, _guidance.SteeredLineNow(track, config),
                         YouTurnPathingService.HeadlandPassStopReach))
                 {
@@ -2489,6 +2637,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
 
     /// <summary>Why AutoSteer went off before the fence on a line joined along the headland.</summary>
     internal const string HeadlandPassEndReason = "AutoSteer off: the fence is near ahead on this line. Turn by hand.";
+
+    /// <summary>The reason given when AutoSteer joins a line in the headland facing out of the field (fork only).</summary>
+    internal const string LineAheadLeavesFieldReason = "AutoSteer off: the line ahead runs out of the field. Turn the tractor to face the field.";
 
     private static bool InHeadland(Boundary boundary, List<Vec3> headlandLine, double e, double n) =>
         boundary.OuterBoundary is { IsValid: true } outer && outer.IsPointInside(e, n)
