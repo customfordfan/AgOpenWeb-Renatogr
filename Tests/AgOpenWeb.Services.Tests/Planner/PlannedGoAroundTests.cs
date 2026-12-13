@@ -186,7 +186,7 @@ public class PlannedGoAroundTests
         // The planner's turns never set the stamp the fork's guard for an obstacle changed under a turn keeps, so the
         // first way round after the field opened was judged as one an obstacle had changed under, by the rules of the
         // method before the planner: AutoSteer off, "Inner 1 changed under the turn", as the way round a hard tree
-        // began (fork only). The planner's turn is stamped as it starts (YouTurnStateMachine.PlannerTurnStarted).
+        // began (fork only). The planner's turn is stamped as it is planned (YouTurnStateMachine.PlannerTurnPlanned).
         using var rig = new PlannedTurnRig(Case("12m-r8", 6.0));
         Choose(rig, at, hard: true);
         var on = rig.Planner!.Stretches(0)[0];
@@ -202,8 +202,8 @@ public class PlannedGoAroundTests
     [Test]
     public void An_obstacle_changed_under_a_planner_turn_is_still_judged()
     {
-        // The stamp is taken as the planner's turn starts: a hard obstacle added under the way round, across the rest
-        // of it, still takes AutoSteer off (fork only).
+        // The stamp is taken as the planner's turn is planned: a hard obstacle added under the way round, across the
+        // rest of it, still takes AutoSteer off (fork only).
         using var rig = new PlannedTurnRig(Case("6m-r6", 6.0));
         Choose(rig, ObstacleAction.Turn, hard: true);
         var on = rig.Planner!.Stretches(0)[0];
@@ -239,5 +239,88 @@ public class PlannedGoAroundTests
             Assert.That(added, Is.True, "the way round was driven");
             Assert.That(why, Is.EqualTo("AutoSteer off: Inner 2 changed under the turn. Steer by hand."));
         });
+    }
+
+    // The field's boundary with the tree as chosen and one more hard obstacle, round, at the point given.
+    private static void AddHardObstacle(PlannedTurnRig rig, ObstacleAction treeAt, Vec3 at, double radius)
+    {
+        var fence = rig.Case.Field.Fence;
+        rig.Pipeline.SetBoundary(new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon { Points = fence.Select(q => new BoundaryPoint(q.Easting, q.Northing, 0)).ToList() },
+            InnerBoundaries = rig.Case.Field.Obstacles.Select(o => new BoundaryPolygon
+            {
+                Points = o.Select(q => new BoundaryPoint(q.Easting, q.Northing, 0)).ToList(), AtObstacle = treeAt,
+            }).Append(new BoundaryPolygon
+            {
+                Points = Enumerable.Range(0, 12).Select(k => new BoundaryPoint(at.Easting + radius * Math.Sin(k * Math.PI / 6), at.Northing + radius * Math.Cos(k * Math.PI / 6), 0)).ToList(),
+                AtObstacle = ObstacleAction.Turn, IsHard = true,
+            }).ToList(),
+        });
+    }
+
+    [Test]
+    public void An_obstacle_added_after_a_planner_turn_was_planned_and_before_it_starts_is_judged_as_it_starts()
+    {
+        // Stamped as it started, an obstacle edited between the turn being planned and its start was taken as one the
+        // turn was made with, and the tractor was steered along the turn into it (Sourcery on fork #677). Stamped as it
+        // is planned, the rest of the turn is held to the obstacles as they are when it starts (fork only).
+        using var rig = new PlannedTurnRig(Case("6m-r6", 2.0));
+        Choose(rig, ObstacleAction.GoRound);
+        var on = rig.Planner!.Stretches(2)[^1];
+        rig.PutOn(2, on.Exit(Along.WithTrack) - 60, Along.WithTrack);
+        string? why = null;
+        bool added = false, started = false;
+        for (int i = 0; i < 1500 && rig.Turns.Count < 1; i++)
+        {
+            var r = rig.Fix();
+            if (!rig.AutoSteerOn) { why = r.DisengageReason; break; }
+            if (r.YouTurn?.IsExecuting == true) started = true;
+            if (!added && !started && r.YouTurn?.TurnPath is { Count: > 10 } path)
+            {
+                // A hard obstacle, 2 m round, on the turn planned, half way along it.
+                AddHardObstacle(rig, ObstacleAction.GoRound, path[path.Count / 2], 2);
+                added = true;
+            }
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(added, Is.True, "the turn was planned before it started");
+            Assert.That(why, Is.EqualTo("AutoSteer off: Inner 2 changed under the turn. Steer by hand."));
+            Assert.That(rig.Turns, Is.Empty, "the turn was not driven into it");
+        });
+    }
+
+    [Test]
+    public void While_the_planner_is_made_again_the_tree_keeps_its_bend()
+    {
+        // The planner made again (an obstacle edited) is none until it is made: it makes no turn then, and the pass was
+        // left straight into the tree with nothing to steer round it (Sourcery on fork #677). It is bent as with U-turns
+        // off until the planner is made, and straight again once it is, the tractor not yet beside the tree (fork only).
+        using var rig = new PlannedTurnRig(Case("6m-r6", 2.0), inline: false);
+        Choose(rig, ObstacleAction.GoRound);
+        var on = rig.Planner!.Stretches(0)[0];
+        rig.PutOn(0, on.Entry(Along.WithTrack) + 5, Along.WithTrack);
+        // The planner for the boundary just given is made on the worker, from the first fix after it.
+        rig.Service.WaitIdle();
+        for (int i = 0; i < 3; i++) rig.Fix();
+        Assert.That(rig.Pipeline.GoAround.ByThePlanner, Is.True, "the planner goes round the tree");
+
+        rig.Service.HoldWorker();
+        try
+        {
+            Choose(rig, ObstacleAction.GoRound, hard: true);
+            for (int i = 0; i < 3; i++) rig.Fix();
+            Assert.Multiple(() =>
+            {
+                Assert.That(rig.Planner, Is.Null, "the planner is being made again");
+                Assert.That(rig.Pipeline.GoAround.ByThePlanner, Is.False, "no planner to go round it");
+                Assert.That(rig.Pipeline.GoAround.Current?.GoneRound, Does.Contain(0), "the pass bent round the tree");
+            });
+        }
+        finally { rig.Service.ReleaseWorker(); }
+        rig.Service.WaitIdle();
+        rig.Fix();
+        Assert.That(rig.Pipeline.GoAround.ByThePlanner, Is.True, "the planner made, it goes round the tree again");
     }
 }

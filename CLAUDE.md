@@ -2695,16 +2695,23 @@ round a corner of a hard fence (the planner turns at a fence tip the implement d
 rest of the pass is a stretch of its own); a boundary curve's laps are still bent (they have no U-turns), and with automatic
 U-turns off every pass is bent, as before. U-turns switched on while the tractor is going round an obstacle keep the bend
 until that obstacle is passed (`GoAroundPasses.SteeringRoundAnObstacle`: a pin not yet passed), so the line under the tractor
-never jumps back onto the pass beside the tree. A hard Go around obstacle on an open pass is then one the pass turns at for
+never jumps back onto the pass beside the tree. After Sourcery's review of fork #677 (13 Dec 2026): only while the planner
+can make the turn, as `UTurnStep` hands it the cycle's turns (it has its inputs and is made, not still being made after an
+edit or refused, and there is a turn line), or while a turn of the planner is driven; with no planner made the pass is bent
+as with U-turns off (with neither a bend nor a planner's turn, the tractor was steered straight on into a soft obstacle). A
+hard Go around obstacle on an open pass is then one the pass turns at for
 the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
 fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is. **A turn of the
-planner is stamped with the obstacles as it starts** (`YouTurnStateMachine.PlannerTurnStarted`, from the pipeline when a
-planner turn begins): the fork's check for an obstacle changed under a turn (5b''', `ObstacleChangedUnderTurn`) compared the
-obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer went off
-with "Inner 1 changed under the turn" as the planner's first way round began. Tests: `PlannedGoAroundTests` (the same drive
-with the tree chosen Go around or U-turn, U-turns off, switched on beside the tree, too near for a way round, a hard tree
-driven round, an obstacle changed under the planner's turn), `GoAroundPassesTests`
-(`With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is`).
+planner is stamped with the obstacles as it is planned** (`YouTurnStateMachine.PlannerTurnPlanned`, from the pipeline the
+cycle its path is first seen): the fork's check for an obstacle changed under a turn (5b''', `ObstacleChangedUnderTurn`)
+compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer
+went off with "Inner 1 changed under the turn" as the planner's first way round began; stamped as it started (the first
+fix), an obstacle edited after the turn was planned and before it started was taken as one it was made with (Sourcery on
+fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. Tests:
+`PlannedGoAroundTests` (the same drive with the tree chosen Go around or U-turn, U-turns off, switched on beside the tree,
+too near for a way round, a hard tree driven round, an obstacle changed under the planner's turn or added before it starts,
+the planner being made again), `GoAroundPassesTests` (`With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is`),
+`FenceCornersTests` (`With_the_search_planner_a_corner_of_the_fence_is_not_gone_round`).
 
 **Round obstacles in the boundary menu** (*+ Circles*, *Move*, *Round*, the diameter box; `js/hud-tools.js`,
 `MainViewModel.ObstacleCircles.Remote.cs`, `ObstacleCircle`; fork only). A command names its obstacle by its row in the
