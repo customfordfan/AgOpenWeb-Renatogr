@@ -98,13 +98,16 @@ public static class UTurnSpeed
 
     /// <summary>
     /// The model's tractor as the configuration has it: the vehicle, its wheel speed and the U-turn steering's own
-    /// settings (the operator's look-ahead and gains, not a tuning run's).
+    /// settings (the operator's look-ahead and gains, not a tuning run's). A turn the search planner made has no
+    /// style, whatever the profile still holds, as it is steered (<c>GuidanceStep.CalculateYouTurnGuidance</c>): with
+    /// a K-turn kept in the profile, a planner turn was never looked at (Sourcery on fork #675).
     /// </summary>
-    public static Tractor TractorOf(ConfigurationStore c)
+    public static Tractor TractorOf(ConfigurationStore c, bool plannerTurn = false)
     {
         var g = c.Guidance;
         return new Tractor(c.Vehicle.Wheelbase, c.Vehicle.MaxSteerAngle, c.AutoSteer.WheelSpeedDegS,
-            g.IsStanley, g.StanleyHeadingErrorGain, g.StanleyDistanceErrorGain, g.UTurnCompensation, g.UTurnStyle,
+            g.IsStanley, g.StanleyHeadingErrorGain, g.StanleyDistanceErrorGain, g.UTurnCompensation,
+            plannerTurn ? 0 : g.UTurnStyle,
             new LookAheadSettings(g.GoalPointLookAheadHold, g.GoalPointAcquireFactor, g.GoalPointLookAheadMult,
                 g.MinLookAheadDistance));
     }

@@ -2549,7 +2549,7 @@ measured, taken as 15°/s, the log says so), saved by Tune steering's *Use these
 Config frame's f64 after `SideMinExtra`. The model is a little wider than the rig (0.1 to 0.3 m past the turn), so it
 warns a little early; with wheels at 24-25°/s (the tester's tractors) it says nothing at any speed AutoSteer steers at.
 After Sourcery's review (3 Dec 2026): nothing is driven under 2 km/h (`UTurnSpeed.LowestKmh`: the model's time grows as
-the speed falls) nor for a K-turn (it backs up; the model drives forward); the safe speed is looked for from the speed
+the speed falls) nor for a K-turn (it backs up; the model drives forward; a turn the search planner made has no style, whatever the profile still holds, `UTurnSpeed.TractorOf`'s `plannerTurn`: with a K-turn kept in the profile a planner turn was never looked at, Sourcery on fork #675); the safe speed is looked for from the speed
 itself (from the speed less the tolerance, 10.4 km/h was told 9 with 10 driven well); the drives are made again when
 the look-ahead's settings change (`Tractor.LookAhead`); a turn planned again at an end already told is told again only
 when it asks for a slower speed; a bend and a U-turn told in one cycle are both told (`GuidanceStep.JoinNotices`); a

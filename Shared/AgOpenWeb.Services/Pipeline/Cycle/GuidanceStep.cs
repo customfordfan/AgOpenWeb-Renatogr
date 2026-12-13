@@ -740,7 +740,8 @@ internal sealed class GuidanceStep
             // Fork only; switched off on the Fork Extras page, as official.
             if (autoSteerEngaged && youTurnEnabled && !isYouTurnTriggered && youTurnPath is { Count: > 2 } && !isReverse
                 && _configStore.ForkExtras.IsOn(Models.ForkExtra.UTurnSlowDownWarning))
-                CheckUTurnSpeed(track!, passNumber, youTurnPath, Math.Abs(pos.Speed) * 3.6, driftedEasting, driftedNorthing, headingRad);
+                CheckUTurnSpeed(track!, passNumber, youTurnPath, Math.Abs(pos.Speed) * 3.6, driftedEasting, driftedNorthing, headingRad,
+                    plannerTurn: uTurn.Planner != null);
             else
                 _uTurnSpeed.Reset();
             // Stanley has no look-ahead target, so no goal marker (#99).
@@ -1643,12 +1644,13 @@ internal sealed class GuidanceStep
 
     // The U-turn planned ahead driven in a model at the tractor's speed (UTurnSpeedWarning): too fast,
     // the operator is told the speed to slow down to. The steering as the U-turn's own
-    // (CalculateYouTurnGuidance): the operator's look-ahead and gains, not a tuning run's. Fork only.
+    // (CalculateYouTurnGuidance): the operator's look-ahead and gains, not a tuning run's, and no style for a turn
+    // the search planner made (the automatic turns, with a planner). Fork only.
     private void CheckUTurnSpeed(Models.Track.Track track, int pass, List<Vec3> path, double kmh,
-        double e, double n, double headingRad)
+        double e, double n, double headingRad, bool plannerTurn)
     {
         var c = _configStore;
-        var tractor = UTurnSpeed.TractorOf(c);
+        var tractor = UTurnSpeed.TractorOf(c, plannerTurn);
         if (_uTurnSpeed.Check(track, pass, _guidanceWorking.IsHeadingSameWay, path, e, n, headingRad, kmh, tractor,
                 c.Guidance.UTurnDistanceFromBoundary) is { } slow)
             AddSlowDown(slow.Notice, "[U-turn] " + slow.LogLine);
