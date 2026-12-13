@@ -1705,8 +1705,10 @@ of the fork's AutoSteer guards stand aside (Renato, 7 Dec 2026): the U-turn obst
 (`ObstacleAheadWithoutTurn`) and the line joined in the headland that runs out of the field (`LineAheadLeavesField`), both in
 `GpsPipelineService` behind `_uTurnStep.Planner == null`: they judge the old method's turns and crop, and stopped the
 planner's own tests (`PlannedTurnTests`, G08 and Tapada da Casa). A Go around obstacle reaches the planner as an obstacle
-(`PlannerInputsFromApp`: every inner boundary not driven through), so it turns before one on the pass. Adapting the Go around
-obstacles and those two guards to the planner is the next step Renato chose (12 Dec 2026), not done yet.
+(`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives round any obstacle on a pass itself
+(the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with automatic U-turns on no open pass is
+bent round it (*Going around obstacles*, *With the search planner*, below). Adapting those two guards to the planner is the
+next step Renato chose (12 Dec 2026), not done yet.
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
@@ -2681,6 +2683,41 @@ it was never told; the warning now keeps a bend told only while the line has the
 (`GoAroundSpeedWarning.ForgetToldOfOtherZones`, its grown outline compared point by point), and the test of the tool's
 line holds every stretch of the bend past the spike to the rig's fit. Tests: `FenceCornersTests`
 (`A_corner_that_takes_the_number_of_one_told_about_is_told_too`, `From_the_implements_own_line_...`).
+
+**With the search planner** (fork only; 13 Dec 2026, after official #1078 made the planner the U-turn method). The planner
+drives round an obstacle on a pass itself, whatever its choice (`PassOrder.Next`: a stretch whose end ahead is an obstacle is
+followed by the rest of the same pass), and its way round hands back to the pass beyond it; the bend round a Go around
+obstacle was the line steered after that hand-back, the guidance aimed at the bend on the obstacle's other side, 7.8 to
+19.8 m off, and the wheels went to full lock (40°), and with a 12 m wide tree the bend had moved the tractor 0.41 m off the
+pass before the way round began. So with the planner making the turns and automatic U-turns on
+(`GoAroundPasses.ByThePlanner`, set by the pipeline every cycle) no open pass is bent, neither round a Go around obstacle nor
+round a corner of a hard fence (the planner turns at a fence tip the implement does not fit past, `PassTable.Cut`, and the
+rest of the pass is a stretch of its own); a boundary curve's laps are still bent (they have no U-turns), and with automatic
+U-turns off every pass is bent, as before. U-turns switched on while the tractor is going round an obstacle keep the bend
+until that obstacle is passed (`GoAroundPasses.SteeringRoundAnObstacle`: a pin not yet passed), so the line under the tractor
+never jumps back onto the pass beside the tree. After Sourcery's review of fork #677 (13 Dec 2026): only while the planner
+can make the turn, as `UTurnStep` hands it the cycle's turns (it has its inputs and is made, not still being made after an
+edit or refused, and there is a turn line), or while a turn of the planner is driven; with no planner made the pass is bent
+as with U-turns off (with neither a bend nor a planner's turn, the tractor was steered straight on into a soft obstacle).
+After its second review: set again from what the U-turn step did once it has ticked (`UTurnStep.PlannerMakesTheTurns`, the
+planner read once before its drive ticks), as the tick starts the planner again after an edit and the fix's guidance left
+the pass straight; and a pin of an obstacle no longer in the field as it was holds nothing
+(`SteeringRoundAnObstacle(boundary)` lets it go first). After its third review: only on a track the planner turns on,
+and only a turn path the planner's drive left is stamped (`UTurnStep.TurnsByTheDrive`: a turn of the method before it, the
+planner's link there, stamps its own as it is built). A
+hard Go around obstacle on an open pass is then one the pass turns at for
+the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
+fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is. **A turn of the
+planner is stamped with the obstacles as it is planned** (`YouTurnStateMachine.PlannerTurnPlanned`, from the pipeline the
+cycle its path is first seen): the fork's check for an obstacle changed under a turn (5b''', `ObstacleChangedUnderTurn`)
+compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer
+went off with "Inner 1 changed under the turn" as the planner's first way round began; stamped as it started (the first
+fix), an obstacle edited after the turn was planned and before it started was taken as one it was made with (Sourcery on
+fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. Tests:
+`PlannedGoAroundTests` (the same drive with the tree chosen Go around or U-turn, U-turns off, switched on beside the tree,
+too near for a way round, a hard tree driven round, an obstacle changed under the planner's turn or added before it starts,
+the planner being made again), `GoAroundPassesTests` (`With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is`),
+`FenceCornersTests` (`With_the_search_planner_a_corner_of_the_fence_is_not_gone_round`).
 
 **Round obstacles in the boundary menu** (*+ Circles*, *Move*, *Round*, the diameter box; `js/hud-tools.js`,
 `MainViewModel.ObstacleCircles.Remote.cs`, `ObstacleCircle`; fork only). A command names its obstacle by its row in the

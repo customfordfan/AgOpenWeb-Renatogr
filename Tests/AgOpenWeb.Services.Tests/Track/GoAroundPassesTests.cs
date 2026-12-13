@@ -266,6 +266,47 @@ public class GoAroundPassesTests
         });
     }
 
+    [Test]
+    public void With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is()
+    {
+        // The planner goes round an obstacle on an open pass with a turn of its own (the rest of the
+        // pass, the same way), so a bend steered beside it fought it: after its way round a Go around
+        // tree the guidance aimed at the bend on the tree's other side and turned the wheels to full
+        // lock. With it, no open pass is bent, round a tree or a corner of a hard fence; a boundary
+        // curve's laps have no U-turns, so the planner never goes round anything on them, and they are
+        // still bent (fork only).
+        var (passes, field, track) = Setup();
+        var (d12, p12) = PassOf(track, 12);
+        Assert.That(passes.For(track, d12, p12, field.Boundary)?.GoneRound, Does.Contain(Tree18), "without the planner");
+        passes.ByThePlanner = true;
+
+        var boundary = new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new[] { (-100.0, -100.0), (-100.0, 100.0), (100.0, 100.0), (100.0, -100.0) }
+                    .Select(p => new BoundaryPoint(p.Item1, p.Item2, 0)).ToList(),
+            },
+        };
+        var tree = new BoundaryPolygon { AtObstacle = ObstacleAction.GoRound };
+        tree.SetCircle(new ObstacleCircle(-50, 0, 4));
+        boundary.InnerBoundaries.Add(tree);
+        var ring = new List<Vec3> { new(-50, -50, 0), new(-50, 50, 0), new(50, 50, 0), new(50, -50, 0) };
+        var lap = new Models.Track.Track
+        {
+            Name = "Boundary Curve", Points = CurveProcessing.DensifyLoop(ring), Type = Models.Track.TrackType.Curve, IsClosed = true,
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(passes.For(track, d12, p12, field.Boundary), Is.Null, "an open pass: the planner goes round");
+            Assert.That(passes.Bent(track, d12, p12, field.Boundary), Is.SameAs(p12), "walked as it is");
+            Assert.That(passes.BentAtFenceCorners(track, d12, p12, field.Boundary), Is.SameAs(p12), "its end found on it as it is");
+            Assert.That(passes.For(lap, 0, lap.Points, boundary, GoAroundPasses.Lap.Whole)?.GoneRound,
+                Is.EqualTo(new[] { 0 }), "a boundary curve's lap");
+        });
+    }
+
     // ── A pin after its obstacle is passed (fork only) ──────────────────────────────────────────
 
     private const int East = -1, West = 1; // of a pass driven north: right and left
@@ -475,6 +516,36 @@ public class GoAroundPassesTests
         // The tractor is still beside the long obstacle: pinned again, at its new place.
         passes.Steered(track, d6, after, EastingAt(after.Points, 0), 0, travelHeading: 0);
         Assert.That((passes.PinnedSide(0), passes.PinnedSide(1)), Is.EqualTo((0, East)));
+    }
+
+    [Test]
+    public void A_pin_of_an_obstacle_no_longer_in_the_field_does_not_keep_the_tractor_steered_round_it()
+    {
+        // The pipeline keeps the bend, U-turns switched on with the search planner, while the tractor is steered round
+        // an obstacle beside it (SteeringRoundAnObstacle). A pin of an obstacle deleted or drawn again holds nothing:
+        // it is let go there, not only at the next bend asked for (Sourcery's second review of fork #677).
+        var (passes, field, track) = SpikeField();
+        var (d6, p6) = PassOf(track, 6);
+        var b6 = passes.For(track, d6, p6, field)!;
+        passes.Steered(track, d6, b6, EastingAt(b6.Points, 0), 0, travelHeading: 0);
+        Assert.That(passes.SteeringRoundAnObstacle(field), Is.True, "beside the obstacle, steered round it");
+
+        var redrawn = new BoundaryPolygon { AtObstacle = ObstacleAction.GoRound };
+        redrawn.SetCircle(new ObstacleCircle(39, 0, 2));
+        var without = field.InnerBoundaries[0];
+        field.InnerBoundaries[0] = redrawn;
+        Assert.Multiple(() =>
+        {
+            Assert.That(passes.SteeringRoundAnObstacle(field), Is.False, "drawn again: another obstacle");
+            Assert.That(passes.PinnedSide(0), Is.EqualTo(0), "its pin let go");
+        });
+
+        field.InnerBoundaries[0] = without;
+        passes.Steered(track, d6, passes.For(track, d6, p6, field), EastingAt(b6.Points, 0), 0, travelHeading: 0);
+        Assert.That(passes.SteeringRoundAnObstacle(field), Is.True, "pinned again");
+        field.InnerBoundaries.RemoveAt(0);
+        Assert.That(passes.SteeringRoundAnObstacle(field), Is.False, "deleted");
+        Assert.That(passes.SteeringRoundAnObstacle(null), Is.False, "no field");
     }
 
     [Test]

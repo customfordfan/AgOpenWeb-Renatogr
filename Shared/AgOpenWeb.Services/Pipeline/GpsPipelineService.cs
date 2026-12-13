@@ -148,6 +148,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     // The planner itself, for the fork's checks that ask it outside the U-turn step: the way
     // onto a pass, the end-of-pass, obstacle and outside-fence stops. Fork only.
     private readonly YouTurnStateMachine _youTurnStateMachine;
+    private List<Vec3>? _plannerStampedPath; // cycle thread: the turn path whose obstacles were last stamped (fork only)
     // The guidance: its working state, the steering's memory and the lines shown, its own (GuidanceStep).
     private readonly GuidanceStep _guidance;
 
@@ -556,6 +557,16 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <summary>The drive with the search planner (UTurnStep), for tests that read its state; null with the planner off.</summary>
     internal YouTurn.PlannedDrive? PlannerDrive => _uTurnStep.Drive;
 
+    // GoAroundPasses.ByThePlanner, on the cycle's thread: off at once, on only once the tractor is not being steered
+    // round an obstacle beside it (a pin not yet passed, of an obstacle still in the field as it was), so the line
+    // under it never jumps back across the obstacle. Fork only.
+    private void SetGoAroundByThePlanner(bool byThePlanner, Boundary? boundary)
+    {
+        if (byThePlanner == _goAround.ByThePlanner) return;
+        if (byThePlanner && _goAround.SteeringRoundAnObstacle(boundary)) return;
+        _goAround.ByThePlanner = byThePlanner;
+    }
+
     /// <summary>The U-turn's working state, for tests that set a turn up (UTurnStep).</summary>
     internal YouTurnWorkingState YouTurnWorking => _uTurnStep.Working;
     /// <summary>The guidance step, for tests that read its working state or steering memory.</summary>
@@ -858,6 +869,20 @@ public sealed class GpsPipelineService : IGpsPipelineService
             out bool noPassOffset, out List<Vec3>? turnLine, out List<Vec3>? workHeadland);
 
         _uTurnStep.Mirror(youTurnEnabled, nextUTurnDirectionOverride);
+        // With the search planner and automatic U-turns on, the planner goes round an obstacle on an open pass itself,
+        // and no open pass is bent (GoAroundPasses.ByThePlanner). Only while the planner can make the turn: it has its
+        // inputs and is made (not still being made, or refused), and there is a turn line for its automatic turns, as
+        // UTurnStep hands the cycle's turns to it. Otherwise (U-turns off, no planner yet) it makes no turn, and the Go
+        // around bend steers round the obstacle as with the method before it: with neither, the tractor was steered
+        // straight on into a soft obstacle (Sourcery on fork #677). A turn of the planner being driven keeps it to its
+        // end. Switched on while the tractor is steered round an obstacle beside it, the bend is kept until the
+        // obstacle is passed, so the line under the tractor never jumps back across it (fork only). Set here for what
+        // asks before the U-turn step (the way onto a line), and again from what the step did once it has ticked
+        // (UTurnStep.PlannerMakesTheTurns): its tick may start the planner again after an edit, or drop its turn, and
+        // the guidance below must bend the pass when the planner made no turn this fix (Sourcery on fork #677).
+        SetGoAroundByThePlanner(_uTurnStep.Drive is { Turning: true }
+            || (youTurnEnabled && turnLine is { Count: >= 3 } && _uTurnStep.Planner is { HasInputs: true, Planner: not null }),
+            boundary);
         bool isYouTurnTriggered = _uTurnStep.IsTriggered;
         bool isInYouTurn = _uTurnStep.IsExecuting;
         List<Vec3>? youTurnPath = _uTurnStep.TurnPath;
@@ -915,6 +940,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             headlandLine, _planningBudget, _simulatorTimeLapse ? SimulatorTimeLapse.Scale : 1.0,
             _lineEntryPath != null || _sideStepPath != null,
             out bool hasValidHeadlandLine, out bool hasTickableTrack, out var tickCtx);
+        SetGoAroundByThePlanner(_uTurnStep.PlannerMakesTheTurns, boundary); // fork only: as the step left it
 
         // Refresh the locals the downstream guidance branch reads — the tick
         // (or a drained intent above) may have updated them. CompleteTurn
@@ -998,6 +1024,20 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // the planner ends a stretch at an obstacle and its turn is not this method's, so the look
         // stopped its own tests on Tapada da Casa; which of the fork's guards stay on top of the
         // planner is decided when the planner is switched on for everyone (Renato, 7 Dec 2026).
+        // A turn of the search planner is stamped with the obstacles as it is planned (its path first seen, the cycle
+        // the planner's answer is taken), so (5b''') judges an obstacle changed after that, also before the turn starts:
+        // as the turn starts, the rest of its path is held to the obstacles as they are then
+        // (YouTurnStateMachine.PlannerTurnPlanned). Stamped as it started, an obstacle edited between the two was
+        // taken as part of the plan (Sourcery on fork #677; fork only). Only a path the planner's drive left
+        // (UTurnStep.TurnsByTheDrive): a turn the method before it made stamps its own obstacles as it is built, and
+        // was stamped again here when first seen (Sourcery's third review of fork #677).
+        if (_uTurnStep.TurnsByTheDrive && _uTurnStep.Working.TurnPath is { } plannerPath
+            && !ReferenceEquals(plannerPath, _plannerStampedPath))
+        {
+            _youTurnStateMachine.PlannerTurnPlanned(boundary);
+            _plannerStampedPath = plannerPath;
+        }
+        else if (_uTurnStep.Working.TurnPath == null) _plannerStampedPath = null;
         if (autoSteerEngaged && hasTickableTrack && boundary != null && boundary.InnerBoundaries.Count > 0 && !headlandWayDriven)
         {
             double reach = ObstacleStopDistance + ObstacleStopSeconds * Math.Abs(pos.Speed);
@@ -1315,7 +1355,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
             {
                 var inner = boundary.InnerBoundaries[i];
                 if (!inner.IsHardForImplement(implementOverLow) || inner.IsDriveThrough || !inner.IsValid) continue;
-                bool turnedAt = inner.AtObstacle == ObstacleAction.Turn || noRoom.Contains(i);
+                // With the search planner and U-turns on a Go around obstacle is turned at too: the planner goes
+                // round it with a turn of its own (GoAroundPasses.ByThePlanner), and with no such turn planned (too
+                // late for one) the tractor is steered straight on into it; the look stops where a turn planned ahead
+                // starts, as for any. Not on a closed track's lap, which is still bent round it.
+                bool turnedAt = inner.AtObstacle == ObstacleAction.Turn || noRoom.Contains(i)
+                    || (_goAround.ByThePlanner && track is { IsClosed: false } && inner.AtObstacle == ObstacleAction.GoRound);
                 bool inIt = HardFenceGuard.In(inner, toolPos, toolHeading, reach) > HardFenceGuard.ObstacleMargin;
                 if (!inIt && (turning || (!offLine && !turnedAt))) continue;
                 if (!inIt && HardFenceGuard.HeadingIn(inner, toolPos, toolHeading, reach, offLine ? lookOffLine : lookOnLine,

@@ -199,6 +199,26 @@ public class FenceCornersTests
     }
 
     [Test]
+    public void With_the_search_planner_a_corner_of_the_fence_is_not_gone_round()
+    {
+        // The planner turns where the pass ends at a spike of a hard fence the rig does not fit past (PassTable.Cut), and
+        // the rest of the pass is a stretch of its own: no open pass is bent there either (GoAroundPasses.ByThePlanner).
+        // The same spike as above, so a corner the pass would be bent round without the planner (Sourcery on fork #677).
+        var (passes, track) = Setup();
+        var straight = EveryTwoMetres();
+        var boundary = Field(Fence());
+        Assert.That(passes.BentAtFenceCorners(track, 0, straight, boundary), Is.Not.SameAs(straight), "bent without the planner");
+
+        passes.ByThePlanner = true;
+        Assert.Multiple(() =>
+        {
+            Assert.That(passes.For(track, 0, track.Points, boundary), Is.Null, "no bend round the corner");
+            Assert.That(passes.BentAtFenceCorners(track, 0, straight, boundary), Is.SameAs(straight), "its end found on it as it is");
+            Assert.That(passes.Bent(track, 0, straight, boundary), Is.SameAs(straight), "walked as it is");
+        });
+    }
+
+    [Test]
     public void A_soft_fence_or_Go_around_switched_off_leaves_the_pass_as_it_is()
     {
         var (passes, track) = Setup();

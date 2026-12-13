@@ -50,7 +50,7 @@ const FORK_EXTRAS = [
     on: tr('Each field keeps its own U-turn skip mode and rows, also after AgOpenWeb is closed; a field with none opens in Normal.'),
     off: tr('The choice is kept until AgOpenWeb closes, and the next field opened gets the last one used.') },
   { key: 'uTurnPlanner', bit: FX.UTURN_PLANNER, group: 'uTurns', name: tr('U-turns by the search planner'),
-    on: tr('The official app\'s search planner makes the automatic and manual U-turns, as in the official app. Two AutoSteer guards stand aside with it (an obstacle ahead with no turn before it, a line joined in the headland that runs out of the field), and a Go around obstacle on the pass gets a U-turn before it.'),
+    on: tr('The official app\'s search planner makes the automatic and manual U-turns, as in the official app. Two AutoSteer guards stand aside with it (an obstacle ahead with no turn before it, a line joined in the headland that runs out of the field), and with automatic U-turns on it drives round an obstacle on the pass itself, Go around or not: the pass is not bent round it then (with U-turns off, and on a boundary curve\'s laps, it still is).'),
     off: tr('The U-turn method before the planner makes them, with its turn style, Smoothing and the U-turn tab\'s extras (all but joining a new line, which works with both).'), atNextStart: true,
     runs: () => !document.body.classList.contains('fs-no-planner') },
   { key: 'obstacles', bit: FX.OBSTACLES, group: 'field', name: tr('Go around, low obstacles and the obstacle tools'),

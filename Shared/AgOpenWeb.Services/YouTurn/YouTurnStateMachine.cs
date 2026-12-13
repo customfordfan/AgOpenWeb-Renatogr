@@ -1043,6 +1043,21 @@ public sealed partial class YouTurnStateMachine
     }
 
     /// <summary>
+    /// A turn the U-turn search planner made has been planned (fork only; the pipeline calls it the cycle its path is
+    /// first seen): the obstacles as they are now are the ones it was made with, for <see cref="ObstacleChangedUnderTurn"/>,
+    /// which judges an obstacle changed after that once the turn is driven, also one changed before it started. The
+    /// planner's turns are not this method's and never set the stamp, so the first of them after a field opened, or
+    /// after an obstacle was edited, was judged as one an obstacle had changed under, by this method's rules: with a
+    /// hard obstacle on the pass, AutoSteer went off with "Inner 1 changed under the turn" as the planner's way round
+    /// it began (13 Dec 2026). Stamped as it started, an obstacle edited after the turn was planned and before it
+    /// started was taken as one it was made with (Sourcery on fork #677).
+    /// </summary>
+    public void PlannerTurnPlanned(Boundary? boundary)
+    {
+        if (boundary != null) _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(boundary);
+    }
+
+    /// <summary>
     /// An obstacle given another choice, made hard, added or moved while a turn is being driven,
     /// with the rest of the path, or the first metres of the next pass, no longer clear of the
     /// obstacles: a turn being driven is not planned again (that could whip the steering in the
