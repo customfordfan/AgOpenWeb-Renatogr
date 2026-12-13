@@ -23,7 +23,8 @@ namespace AgOpenWeb.Services.Extras;
 /// simulator's 10x is off, the same way: the 10x in force is put in place when it is pressed. It also keeps the buttons
 /// hidden from the map's bars on the *Bar Buttons* page (<see cref="SetButton"/>, <see cref="BarButtons"/>). The search
 /// U-turn planner (<see cref="ForkExtra.UTurnPlanner"/>) is the one the GPS pipeline was given when it was made: it is
-/// given to this service too (null with it off), and the Hello frame's planner bit says that one.
+/// given to this service too (null with it off), and the Hello frame's old-method bit says when there is none
+/// (<see cref="SwitchedFeature.OldUTurn"/>, as the official app sets it with <c>AGOPENWEB_FEATURES=oldturn</c>).
 ///
 /// <para><b>Thread.</b> The host loop owns the choice (<see cref="ConfigurationStore.ForkExtras"/>, the buttons hidden
 /// too): the page's command comes there from the web wiring and <see cref="Start"/> runs there, called by the backend
@@ -104,9 +105,10 @@ public sealed class ForkExtrasService
     {
         var atNextStart = ForkExtras.FeaturesOff(ForkExtra.VirtualTerminal);
         var offNow = (ForkExtras.FeaturesOff(off) & ~atNextStart) | (ForkExtras.FeaturesOff(_offAtStart) & atNextStart);
-        // The planner bit is the pipeline's: it plans with the planner it was given, whatever the page says now.
-        var planner = _plannerRuns ? SwitchedFeature.UTurnPlanner : SwitchedFeature.None;
-        FeatureSwitches.Enabled = (_built & ~offNow & ~SwitchedFeature.UTurnPlanner) | planner;
+        // The old method's bit is the pipeline's: it plans with the planner it was given (none: the method before it),
+        // whatever the page says now.
+        var oldTurn = _plannerRuns ? SwitchedFeature.None : SwitchedFeature.OldUTurn;
+        FeatureSwitches.Enabled = (_built & ~offNow & ~SwitchedFeature.OldUTurn) | oldTurn;
     }
 
     /// <summary>Whether <paramref name="extra"/> is on now.</summary>
@@ -145,7 +147,8 @@ public sealed class ForkExtrasService
         }
         _config.ForkExtras.Off = now;
         _configService.SaveAppSettings();
-        _logger.LogInformation("[Fork extras] {Name}: {State}", extra.Name, on ? "on" : "off (as official)");
+        _logger.LogInformation("[Fork extras] {Name}: {State}", extra.Name,
+            on ? "on" : extra.Extra == ForkExtra.UTurnPlanner ? "off (the U-turn method before the planner)" : "off (as official)");
 
         if (extra.AtNextStart)
         {
@@ -153,12 +156,12 @@ public sealed class ForkExtrasService
             bool willRun = on;
             if (extra.Extra == ForkExtra.UTurnPlanner)
             {
-                // AGOPENWEB_FEATURES=planner on this computer keeps it on, whatever the page says.
+                // AGOPENWEB_FEATURES=oldturn on this computer keeps it off, whatever the page says.
                 runs = _plannerRuns;
                 willRun = ForkExtras.PlannerAtStart(now,
                     System.Environment.GetEnvironmentVariable(FeatureSwitches.EnvironmentVariable));
-                if (!on && willRun)
-                    return $"{extra.Name}: stays on, AGOPENWEB_FEATURES=planner is set on this computer";
+                if (on && !willRun)
+                    return $"{extra.Name}: stays off, AGOPENWEB_FEATURES=oldturn is set on this computer";
             }
             return runs == willRun
                 ? null // back to what runs now

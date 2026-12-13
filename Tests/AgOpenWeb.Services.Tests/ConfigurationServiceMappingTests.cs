@@ -185,28 +185,32 @@ public class ConfigurationServiceMappingTests
     public void ForkExtras_LoadAndSave_NameOnlyTheExtrasSwitchedAwayFromTheirDefault()
     {
         // The Fork Extras page (fork): this computer's choice, in AppSettings by key: the extras on by default switched
-        // off, and those off by default (the diagnostics line, the U-turn planner) switched on.
+        // off, and those off by default (the diagnostics line) switched on.
         _settings.ForkExtrasOff = new System.Collections.Generic.List<string> { "kmh", "vt" };
         _service.LoadAppSettings();
         Assert.That(_service.Store.ForkExtras.Off,
-            Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal | ForkExtra.DiagnosticsLine | ForkExtra.UTurnPlanner),
-            "load: the diagnostics line and the U-turn planner off, as by default");
+            Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal | ForkExtra.DiagnosticsLine),
+            "load: the diagnostics line off, as by default, and the U-turn planner on");
 
-        _settings.ForkExtrasOn = new System.Collections.Generic.List<string> { "diagLine" };
+        _settings.ForkExtrasOn = new System.Collections.Generic.List<string> { "diagLine", "uTurnPlanner" };
         _service.LoadAppSettings();
-        Assert.That(_service.Store.ForkExtras.Off, Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal | ForkExtra.UTurnPlanner),
-            "load: switched on");
+        Assert.That(_service.Store.ForkExtras.Off, Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal),
+            "load: switched on (the planner named on, from when it was off by default, stays on)");
 
-        _service.Store.ForkExtras.Off = ForkExtra.RateBySectionsOn | ForkExtra.DiagnosticsLine | ForkExtra.UTurnPlanner;
+        _service.Store.ForkExtras.Off = ForkExtra.RateBySectionsOn | ForkExtra.DiagnosticsLine;
         _service.SaveAppSettings();
         Assert.Multiple(() =>
         {
             Assert.That(_settings.ForkExtrasOff, Is.EqualTo(new[] { "rate" }), "save");
-            Assert.That(_settings.ForkExtrasOn, Is.Empty, "save: the diagnostics line and the U-turn planner as by default");
+            Assert.That(_settings.ForkExtrasOn, Is.Empty, "save: the diagnostics line as by default");
         });
-        _service.Store.ForkExtras.Off = ForkExtra.None;
+        _service.Store.ForkExtras.Off = ForkExtra.UTurnPlanner;
         _service.SaveAppSettings();
-        Assert.That(_settings.ForkExtrasOn, Is.EqualTo(new[] { "uTurnPlanner", "diagLine" }), "save: switched on, in the page's order");
+        Assert.Multiple(() =>
+        {
+            Assert.That(_settings.ForkExtrasOff, Is.EqualTo(new[] { "uTurnPlanner" }), "save: the planner switched off");
+            Assert.That(_settings.ForkExtrasOn, Is.EqualTo(new[] { "diagLine" }), "save: switched on");
+        });
     }
 
     [Test]

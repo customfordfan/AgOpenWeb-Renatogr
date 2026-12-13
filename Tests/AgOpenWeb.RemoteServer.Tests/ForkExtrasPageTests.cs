@@ -100,8 +100,8 @@ public class ForkExtrasPageTests
     }
 
     // A group's header says how many of its extras are on, "!" here where some are off (orange on the page).
-    [TestCase("null", "steering all on|uTurns 3 of 4 on!|field all on|fieldCard all on|map all on|simulator all on|reports 2 of 3 on!|cards all on",
-        TestName = "Before the first Config frame: as by default, the planner and the diagnostics line off")]
+    [TestCase("null", "steering all on|uTurns all on|field all on|fieldCard all on|map all on|simulator all on|reports 2 of 3 on!|cards all on",
+        TestName = "Before the first Config frame: as by default, the diagnostics line off")]
     [TestCase("{ forkExtrasOff: 0 }", "steering all on|uTurns all on|field all on|fieldCard all on|map all on|simulator all on|reports all on|cards all on",
         TestName = "Every extra on")]
     [TestCase("{ forkExtrasOff: FX.MAP_DRAWINGS | FX.KMH | FX.FRONT_BENDS | FX.SIDE_STEP | FX.STEER_TESTS | FX.STEER_TRIM }",

@@ -639,7 +639,7 @@ internal sealed class GuidanceStep
                 // YouTurn guidance — steer along turn path
                 // Use drifted local coordinates (not pos which has raw E=0,N=0)
                 var ytPos = pos with { Easting = driftedEasting, Northing = driftedNorthing };
-                var ytResult = CalculateYouTurnGuidance(ytPos, youTurnPath, isReverse);
+                var ytResult = CalculateYouTurnGuidance(ytPos, youTurnPath, isReverse, uTurn.PlannerTurning);
                 if (ytResult != null)
                 {
                     steerAngle = ytResult.Value.steerAngle;
@@ -740,7 +740,8 @@ internal sealed class GuidanceStep
             // Fork only; switched off on the Fork Extras page, as official.
             if (autoSteerEngaged && youTurnEnabled && !isYouTurnTriggered && youTurnPath is { Count: > 2 } && !isReverse
                 && _configStore.ForkExtras.IsOn(Models.ForkExtra.UTurnSlowDownWarning))
-                CheckUTurnSpeed(track!, passNumber, youTurnPath, Math.Abs(pos.Speed) * 3.6, driftedEasting, driftedNorthing, headingRad);
+                CheckUTurnSpeed(track!, passNumber, youTurnPath, Math.Abs(pos.Speed) * 3.6, driftedEasting, driftedNorthing, headingRad,
+                    plannerTurn: uTurn.Planner != null);
             else
                 _uTurnSpeed.Reset();
             // Stanley has no look-ahead target, so no goal marker (#99).
@@ -1631,7 +1632,8 @@ internal sealed class GuidanceStep
         out (double steerAngle, double xte, double goalE, double goalN) steer)
     {
         steer = default;
-        if (way is { } path && CalculateYouTurnGuidance(pivot, path, isReverse) is { turnComplete: false } g)
+        // Not a planner turn: a way is dropped when the tractor reverses, so the style's K-turn end never acts on it.
+        if (way is { } path && CalculateYouTurnGuidance(pivot, path, isReverse, plannerTurn: false) is { turnComplete: false } g)
         {
             steer = (g.steerAngle, g.xte, g.goalE, g.goalN);
             return true;
@@ -1642,12 +1644,13 @@ internal sealed class GuidanceStep
 
     // The U-turn planned ahead driven in a model at the tractor's speed (UTurnSpeedWarning): too fast,
     // the operator is told the speed to slow down to. The steering as the U-turn's own
-    // (CalculateYouTurnGuidance): the operator's look-ahead and gains, not a tuning run's. Fork only.
+    // (CalculateYouTurnGuidance): the operator's look-ahead and gains, not a tuning run's, and no style for a turn
+    // the search planner made (the automatic turns, with a planner). Fork only.
     private void CheckUTurnSpeed(Models.Track.Track track, int pass, List<Vec3> path, double kmh,
-        double e, double n, double headingRad)
+        double e, double n, double headingRad, bool plannerTurn)
     {
         var c = _configStore;
-        var tractor = UTurnSpeed.TractorOf(c);
+        var tractor = UTurnSpeed.TractorOf(c, plannerTurn);
         if (_uTurnSpeed.Check(track, pass, _guidanceWorking.IsHeadingSameWay, path, e, n, headingRad, kmh, tractor,
                 c.Guidance.UTurnDistanceFromBoundary) is { } slow)
             AddSlowDown(slow.Notice, "[U-turn] " + slow.LogLine);
@@ -1655,7 +1658,7 @@ internal sealed class GuidanceStep
 
     private (double steerAngle, double xte, double goalE, double goalN, bool turnComplete,
              int pointA, int pointB, int pathPointCount, bool antiTangentGuardFired)?
-        CalculateYouTurnGuidance(Position currentPosition, List<Vec3> turnPath, bool isReverse)
+        CalculateYouTurnGuidance(Position currentPosition, List<Vec3> turnPath, bool isReverse, bool plannerTurn)
     {
         if (turnPath.Count == 0) return null;
         // Another turn's path: followed from its start.
@@ -1692,7 +1695,9 @@ internal sealed class GuidanceStep
             FixHeading = headingRad,
             AvgSpeed = speedKmh,
             IsReverse = isReverse,
-            UTurnStyle = config.Guidance.UTurnStyle,
+            // The style is the present method's: a planner turn has none (a K-turn ends when the tractor reverses),
+            // whatever the profile still holds.
+            UTurnStyle = plannerTurn ? 0 : config.Guidance.UTurnStyle,
             Progress = _turnProgress
         };
 

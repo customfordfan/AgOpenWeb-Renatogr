@@ -1680,25 +1680,33 @@ are built but switched off (`FeatureSwitches` in `AgOpenWeb.Models`, `Default` n
 the VT service (no terminal, no gateway browsing) and refuses `vt.*`, `webcard.*`, `agshare.*` and the
 `conn.agShare*` settings; the page starts with them hidden (`fs-no-*` classes on the body, `css/base.css`)
 and the Hello frame's feature byte shows the ones the host runs. Settings made for them are kept.
-`AGOPENWEB_FEATURES=vt,webcards,agshare` (or `all`) turns them on for development. `planner` (not in `all`)
-switches the U-turn to the search planner being wired in (`Plans/UTURN_PLANNER_BUILD_PLAN.md`, Phase 2). An AgShare
+`AGOPENWEB_FEATURES=vt,webcards,agshare` (or `all`) turns them on for development. The U-turns are the search
+planner's (`Plans/UTURN_PLANNER_BUILD_PLAN.md`, Phase 2; official #1078, 12 Dec 2026); `oldturn` (not in `all`) goes back to
+the method before it, with its settings (turn style, Smoothing), until that code is removed (`SwitchedFeature.OldUTurn`,
+the Hello frame's bit 8: the page hides the old method's settings, `fs-oldturn`, unless it runs). An AgShare
 re-download keeps what the operator chose for a hole that is still where the field has one (`FieldFileWriter.SameHole`;
 AgShare stores outlines only, and a hole it brings new is drive-through; fork only). The ISOBUS task
 controller's section control (#312) is not hidden.
-**In this fork they are on** (`FeatureSwitches.Default` is `All`, which leaves the U-turn planner off, as official): the sprayer and seed drill modules' own
+**In this fork they are on** (`FeatureSwitches.Default` is `All`, which leaves `oldturn` off, as official): the sprayer and seed drill modules' own
 pages are web cards. At a sync keep the fork's default and its test.
-With `planner` switched on, two of the fork's AutoSteer guards stand aside (Renato, 7 Dec 2026): the U-turn obstacle ahead
-with no turn before it (`ObstacleAheadWithoutTurn`) and the line joined in the headland that runs out of the field
-(`LineAheadLeavesField`), both in `GpsPipelineService` behind `_uTurnStep.Planner == null`: they judge this method's turns
-and crop, and stopped the planner's own tests (`PlannedTurnTests`, G08 and Tapada da Casa). Which fork guards stay on top
-of the planner is decided when official switches it on for everyone (its step 2.7): stop and ask Renato then.
-Fork Extras › *U-turns by the new planner (being built, for testing)* (`uTurnPlanner`, `ForkExtra.UTurnPlanner`, **off by
-default**, at the next start) switches it on too, without `AGOPENWEB_FEATURES` (Renato, 7 Dec 2026). `BackendServices`
-registers `TurnPlannerService` always, as none (null) unless `UTurnPlannerAtStart` says so: decided once, when the pipeline is
-made after the settings are loaded (`ForkExtras.PlannerAtStart`: the extra on, or `planner` in `AGOPENWEB_FEATURES`, read
-afresh). `ForkExtrasService` takes the same planner and sets the Hello frame's planner bit from it, so the page (`fs-no-planner`,
-the lines of official #1050 copied as they are) shows what the pipeline runs. At a sync keep the fork's registration in place
-of official's `if (FeatureSwitches.UTurnPlanner)`; when official switches the planner on for everyone (2.7) the extra goes.
+**The fork follows the official app: the planner makes the U-turns by definition** (Renato, 12 Dec 2026, when official #1078
+switched it on for everyone: "Sim, com volta atrás"). Fork Extras › *U-turns by the search planner* (`uTurnPlanner`,
+`ForkExtra.UTurnPlanner`, **on by default**, at the next start; its key and bit kept from when it was off by default, so a
+settings file that named it on keeps it on) switched off goes back to the method before it, as `oldturn` does, which also
+keeps it off. `BackendServices` registers `TurnPlannerService` always, as none (null) unless `UTurnPlannerAtStart` says so:
+decided once, when the pipeline is made after the settings are loaded (`ForkExtras.PlannerAtStart`: the extra on and no
+`oldturn` in `AGOPENWEB_FEATURES`, read afresh). `ForkExtrasService` takes the same planner and sets the Hello frame's
+old-method bit when there is none (`FeatureSwitches.Enabled`), so the page (`fs-no-planner`, `fs-no-oldturn`, official's
+lines in `js/core.js`) shows what the pipeline runs. At a sync keep the fork's registration in place of official's
+`if (FeatureSwitches.UTurnPlanner)`. The fork's U-turn settings that only the method before the planner reads (the headland
+gap, the dead end's way, U-turns planned for a front or trailed implement, the teardrop, U-turns near the crop) are hidden
+with it (`fs-oldturn` on their rows in the U-turn tab); joining a new line works with both and stays. With the planner, two
+of the fork's AutoSteer guards stand aside (Renato, 7 Dec 2026): the U-turn obstacle ahead with no turn before it
+(`ObstacleAheadWithoutTurn`) and the line joined in the headland that runs out of the field (`LineAheadLeavesField`), both in
+`GpsPipelineService` behind `_uTurnStep.Planner == null`: they judge the old method's turns and crop, and stopped the
+planner's own tests (`PlannedTurnTests`, G08 and Tapada da Casa). A Go around obstacle reaches the planner as an obstacle
+(`PlannerInputsFromApp`: every inner boundary not driven through), so it turns before one on the pass. Adapting the Go around
+obstacles and those two guards to the planner is the next step Renato chose (12 Dec 2026), not done yet.
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
@@ -1822,9 +1830,9 @@ a bug report's `system_info.txt` names them. **AutoSteer, the section buttons (m
 button and File / Application Menu are never in the list**: what starts or stops the machine stays on the screen, and so
 does the way back to the page. Off, every button shows, as official, and the choice is kept. A tester asked for it
 (his tram lines, 1 Dec 2026).
-*U-turns by the new planner (being built, for testing)* (`uTurnPlanner`, off by default, at the next start): the official
-search U-turn planner in place of the present method (*Features switched off*, above). Its row says when the host runs
-another choice than the page's (`runs`, from the Hello frame), as the virtual terminal's does.
+*U-turns by the search planner* (`uTurnPlanner`, on by default, at the next start): off, the U-turn method before the
+official search planner, with its settings and the U-turn tab's extras (*Features switched off*, above). Its row says when
+the host runs another choice than the page's (`runs`, from the Hello frame), as the virtual terminal's does.
 When the official app takes an extra, its switch goes at that sync. Tests: `ForkExtrasTests` (Models),
 `ForkExtrasServiceTests`, `GoAroundSpeedRigTests` (switched off: no warning, the same steering), `FrontToolCurveTests`
 and `SideStepPipelineTests` (switched off: the wheels of a rear implement on the same lap, and of a move where no S is
@@ -2012,6 +2020,9 @@ CI also runs `Tools/i18n-extract.py --check` so `en.json` stays current, `Tools/
 
 ## U-Turn System
 
+The search planner makes the turns (`Services/YouTurn/Planner`, `PlannedDrive`; `Plans/UTURN_PLANNER_BUILD_PLAN.md`;
+official #1078). What follows is the method before it, which runs with Fork Extras › *U-turns by the search planner* off,
+with `AGOPENWEB_FEATURES=oldturn`, and for a manual turn with no field to plan in (*Features switched off*, above).
 U-turns are planned by `YouTurnStateMachine` (automatic turns at the turn line, and manual
 turns from the on-screen buttons) with paths built by `YouTurnCreationService`:
 - **The turn line, not the headland**, as AgOpenGPS (`CYouTurn` uses only `turnLine`, `CTurn.BuildTurnLines`): the fence moved in by the U-turn distance from boundary. The automatic turn's trigger, zones and landing checks read it (`GpsPipelineService`: `turnLine`, the turn area of the out-of-bounds test too), with a headland or without, on or off. The headland is for the sections, the hydraulic lift and the drawing, and for the "Headland too narrow" warning (`TickContext.WorkHeadlandLine`). A pass inside the headland band turns like any other (#694: a boundary curve's outer passes).
@@ -2605,7 +2616,7 @@ measured, taken as 15°/s, the log says so), saved by Tune steering's *Use these
 Config frame's f64 after `SideMinExtra`. The model is a little wider than the rig (0.1 to 0.3 m past the turn), so it
 warns a little early; with wheels at 24-25°/s (the tester's tractors) it says nothing at any speed AutoSteer steers at.
 After Sourcery's review (3 Dec 2026): nothing is driven under 2 km/h (`UTurnSpeed.LowestKmh`: the model's time grows as
-the speed falls) nor for a K-turn (it backs up; the model drives forward); the safe speed is looked for from the speed
+the speed falls) nor for a K-turn (it backs up; the model drives forward; a turn the search planner made has no style, whatever the profile still holds, `UTurnSpeed.TractorOf`'s `plannerTurn`: with a K-turn kept in the profile a planner turn was never looked at, Sourcery on fork #675); the safe speed is looked for from the speed
 itself (from the speed less the tolerance, 10.4 km/h was told 9 with 10 driven well); the drives are made again when
 the look-ahead's settings change (`Tractor.LookAhead`); a turn planned again at an end already told is told again only
 when it asks for a slower speed; a bend and a U-turn told in one cycle are both told (`GuidanceStep.JoinNotices`); a

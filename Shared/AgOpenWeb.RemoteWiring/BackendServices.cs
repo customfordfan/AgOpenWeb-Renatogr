@@ -128,11 +128,11 @@ public static class BackendServices
         services.AddSingleton<YouTurnGuidanceService>();
         services.AddSingleton<YouTurnPathingService>();
         services.AddSingleton<YouTurnStateMachine>();
-        // The search planner (Plans/UTURN_PLANNER_BUILD_PLAN.md, Phase 2), only when it is switched on
-        // (AGOPENWEB_FEATURES=planner): the GPS pipeline takes it then, and plans as before without it.
-        // Fork: or by Fork Extras › U-turns by the new planner, saved in the settings, so it is decided when the pipeline
-        // is made, after the settings are loaded (WebBackend.StartAsync), not here: none (null) when off, and a change
-        // waits for the next start. Its worker is made only with its first question, so nothing runs before.
+        // The search planner (Plans/UTURN_PLANNER_BUILD_PLAN.md, Phase 2) makes the U-turns: the GPS pipeline takes it.
+        // With the method before it turned on (AGOPENWEB_FEATURES=oldturn) there is none, and the pipeline plans as before.
+        // Fork: or with Fork Extras › U-turns by the search planner switched off, saved in the settings, so it is decided
+        // when the pipeline is made, after the settings are loaded (WebBackend.StartAsync), not here: none (null) then,
+        // and a change waits for the next start. Its worker is made only with its first question, so nothing runs before.
         // The choice is made once (UTurnPlannerAtStart), as a planner of none is not kept by the container and is asked
         // for again by the Fork Extras service.
         services.AddSingleton(sp => new AgOpenWeb.Services.Extras.UTurnPlannerAtStart(ForkExtras.PlannerAtStart(
