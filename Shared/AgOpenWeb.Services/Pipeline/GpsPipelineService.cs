@@ -2042,9 +2042,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // looked (Sourcery's twelfth review of fork #678: no room either side of a lap and no turn before it, the
             // tractor drove on into the obstacle with the planner making the turns). A turn the planner lays out on
             // the lap is a turn before the obstacle for it, as this method's own is (insideOnly).
+            // Backing up, this method's look is not made either: it looks along the way the tractor faces, which it is
+            // going away from, as the planner's look and the fence and hard obstacle guards look only going forward
+            // (Sourcery's nineteenth review of fork #678: on a lap a tractor backing away from an obstacle in front of it
+            // was stopped).
             bool plannersLook = _goAround.ByThePlanner && track is { IsClosed: false };
             int inner = !plannersLook
-                ? _youTurnStateMachine.ObstacleAheadWithoutTurn(in tickCtx, _uTurnStep.Working, reach, _goAround.CurrentBlocked)
+                ? (_poseStep.IsReverse ? -1
+                    : _youTurnStateMachine.ObstacleAheadWithoutTurn(in tickCtx, _uTurnStep.Working, reach, _goAround.CurrentBlocked))
                 : PlannerObstacleWithoutTurn(boundary, track, reach, driftedEasting, driftedNorthing, headingRad, pos.Speed, config);
             if (!plannersLook) _plannerObstacleWaiting = false;
             if (inner >= 0)

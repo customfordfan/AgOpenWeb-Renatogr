@@ -1809,6 +1809,8 @@ waits together only), and the way not yet counted is looked at too, so a wait is
 the new question was waited for up to half a metre less than its answer time); and where the line steered crosses itself
 near the tractor, the branch walked is a piece clearly more along the tractor's heading, hardly further than the nearest
 (`ObstacleAlongLine`: the nearest piece, on the other branch, was walked, and an obstacle on the tractor's way missed).
+After its nineteenth review: backing up, the look laps keep (this method's own) is not made either, as the planner's
+(it looks along the way the tractor faces: on a lap a tractor backing away from an obstacle in front of it was stopped).
 Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
@@ -1827,7 +1829,7 @@ laid out at every other fix; a pass that ends on a point of the walk or between 
 speeds that change within each half metre, a line with its points at one place or its end repeated; a question asked or
 a turn laid out part way through a half metre, a line that crosses itself at the tractor),
 `PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
-`ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`).
+`ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`, `On_a_lap_backing_away_...`).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
