@@ -75,6 +75,14 @@ public class ImuRollTests
         return Encoding.ASCII.GetBytes($"${body}*{checksum:X2}");
     }
 
+    // Any NMEA sentence with its checksum.
+    private static byte[] Nmea(string body)
+    {
+        byte checksum = 0;
+        foreach (char c in body) checksum ^= (byte)c;
+        return Encoding.ASCII.GetBytes($"${body}*{checksum:X2}");
+    }
+
     private static byte[] Packet(byte pgn, short a, short b)
     {
         var p = new byte[14];
@@ -301,6 +309,35 @@ public class ImuRollTests
             Assert.That(silent.RollSent, Is.NaN);
             Assert.That(silent.Roll, Is.Zero);
             Assert.That(silent.RollAgeMs, Is.Zero, "no roll, no age");
+        });
+    }
+
+    [Test]
+    public void A_sentence_that_gives_no_fix_publishes_nothing_and_leaves_the_rolls_time_as_it_was()
+    {
+        // Sourcery's twenty-second review on fork #674 took every sentence parsed to be published, so the sentences a
+        // receiver sends after its last fix with a roll would keep that roll fresh. Only a fix is published (the parser
+        // takes a sentence that gives none for no fix: ProcessGpsDatagram goes on to the next), and every fix sets or
+        // clears its own roll (NmeaParserServiceFastTests.ParseIntoState_EverySentenceThatGivesAFixSetsOrClearsItsOwnRoll).
+        long now = 1_000_000;
+        _steer.RollClock = () => now;
+        _steer.ProcessGpsDatagram(Paogi("1.25"), GpsSource.ModulePort);
+        Assert.That(_rolls, Has.Count.EqualTo(1));
+
+        now += 800;
+        _steer.ProcessGpsDatagram(Nmea("GPGSA,A,3,04,05,09,12,,,,,,,,,2.5,1.3,2.1"), GpsSource.ModulePort);   // no fix sentence
+        _steer.ProcessGpsDatagram(Nmea("GNVTG,95.0,T,,M,0.0,N,0.0,K,D"), GpsSource.ModulePort);    // an epoch's member, no position
+        _steer.ProcessGpsDatagram(Nmea("GPZDA,123457.00,13,12,2026,00,00"), GpsSource.ModulePort);
+        Assert.That(_rolls, Has.Count.EqualTo(1), "nothing published for them");
+
+        now += 300;
+        SteerSwitches(0x01);
+        SteerSwitches(0x03);
+        var snapshot = _steer.LatestSnapshot!.Value;
+        Assert.Multiple(() =>
+        {
+            Assert.That(snapshot.RollRead, Is.False, "the fix's roll, 1.1 s old: the sentences after it did not make it fresh");
+            Assert.That(snapshot.RollSent, Is.NaN);
         });
     }
 

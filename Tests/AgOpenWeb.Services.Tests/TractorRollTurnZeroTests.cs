@@ -1127,6 +1127,37 @@ public class TractorRollTurnZeroTests
     }
 
     [Test]
+    public void No_roll_a_second_old_or_more_is_in_the_level_wherever_the_look_falls_in_a_stretch()
+    {
+        // Sourcery's twenty-second review on fork #674 took a stretch that starts under a second before the look to hold
+        // rolls over a second old. A roll goes into the stretch it was measured in (KeepRollSent), so every roll in a
+        // stretch was measured at or after its start, under a second before the look; the stretch costs the other way:
+        // at most a stretch of rolls under a second old left out at the second's old end. A roll every millisecond over
+        // 1.1 s, those a second old or more at the look at 50, the others at 0; the look at each millisecond of a stretch.
+        _step.IsActive = false;
+        long stretch = TractorRollTurnZeroService.LevelRollStretchMs;
+        for (int lookAfter = 0; lookAfter < stretch; lookAfter++)
+        {
+            _now += 3_001;   // the rolls before out of the second, and these a millisecond further on in their stretches
+            for (int age = 0; age < 1_100; age++)
+            {
+                var fix = Fix(0, 0, 95, age + lookAfter >= TractorRollTurnZeroService.LevelRollWindowMs ? 50 : 0);
+                fix.RollSentAgeMs = age;
+                _gps.GpsDataUpdated += Raise.Event<EventHandler<GpsData>>(_gps, fix);
+            }
+            _now += lookAfter;
+            Assert.That(_service.TryLevelRoll(out double sent, out int readings), Is.True);
+            long underASecond = TractorRollTurnZeroService.LevelRollWindowMs - lookAfter;
+            Assert.Multiple(() =>
+            {
+                Assert.That(sent, Is.Zero, $"no roll a second old or more, {lookAfter} ms after the rolls");
+                Assert.That(readings, Is.InRange(underASecond - (stretch - 1), underASecond),
+                    "every roll under a second old but at most a stretch's at the old end");
+            });
+        }
+    }
+
+    [Test]
     public void Zero_Roll_in_the_steer_wizard_takes_the_level_from_the_rolls_as_sent_too()
     {
         // Sourcery on fork #674: the step's Zero Roll added the roll the gauge showed, as Zero Now did
