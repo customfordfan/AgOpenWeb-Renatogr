@@ -1755,14 +1755,21 @@ piece is left out before its edges are looked at (`BoundaryPolygon.BoxOverlaps`)
 and headland waits tell a new question by the end asked for too, not by the planner alone (`PlannerQuestion`: the planner
 and the end of the stretch ahead as a place along the pass, as the obstacle wait had it: the same planner asked for another
 end kept the time waited for the last one); and a position that is no number counts nothing and leaves the last place as it
-was (it made the way and the time waited no number, and the wait was never over). Tests:
+was (it made the way and the time waited no number, and the wait was never over). After its eighth review: a measure of the
+rig that is no number is none in the keep-outs (`PlannerKeepOuts`: a tool offset that was no number made them no number,
+and no obstacle was ever near); at a point of the line steered the walk takes the piece on either side more along the
+tractor's heading (at a sharp bend the piece behind was taken); a tractor past the line's end is looked ahead of from where
+it is, not from the end behind it; the pass ahead is looked at a run at a time, the pieces within 1 cm of one straight line
+(`RunAhead`: a big obstacle's outline was walked for every 0.5 m piece; a run that meets one is walked piece by piece, so
+the first along the pass is named); and leaving the headland lets the fence's wait go. Tests:
 `PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
 turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
 pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
 across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it, before or past a stretch too; a new question's own
 answer time, the waits together bounded; a low obstacle beside the pass the implement passes over; a turn laid out and
 dropped again and again, a tractor creeping, a speed read wrong, the walk held to its most; a position that is no number,
-the same planner asked for another end).
+the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
+one run).
 Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page

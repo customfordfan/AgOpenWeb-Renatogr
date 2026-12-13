@@ -708,4 +708,94 @@ public class PlannedGuardsTests
         Assert.That(GpsPipelineService.ObstacleOnPassAhead(With(0, 13), shortPass, 0, 8, Along.WithTrack, 0, 8, 15, hard, soft, false),
             Is.EqualTo(0), "straight on past the line's end");
     }
+
+    // Soft squares of 0.4 m, centred where given, in a field 200 m across; the outline given last, if any.
+    private static Boundary Squares(IReadOnlyList<(double E, double N)> centres, List<BoundaryPoint>? outline = null)
+    {
+        var inner = centres.Select(c => new BoundaryPolygon
+        {
+            Points = new List<BoundaryPoint>
+            {
+                new(c.E - 0.2, c.N - 0.2, 0), new(c.E + 0.2, c.N - 0.2, 0), new(c.E + 0.2, c.N + 0.2, 0), new(c.E - 0.2, c.N + 0.2, 0),
+            },
+            AtObstacle = ObstacleAction.Turn, IsHard = false,
+        }).ToList();
+        if (outline != null) inner.Add(new BoundaryPolygon { Points = outline, AtObstacle = ObstacleAction.Turn, IsHard = false });
+        return new Boundary
+        {
+            OuterBoundary = new BoundaryPolygon
+            {
+                Points = new List<BoundaryPoint> { new(-100, -100, 0), new(100, -100, 0), new(100, 200, 0), new(-100, 200, 0) },
+            },
+            InnerBoundaries = inner,
+        };
+    }
+
+    [Test]
+    public void A_measure_that_is_no_number_still_keeps_the_rig_off_obstacles()
+    {
+        // Sourcery's eighth review of fork #678: a tool offset that was no number made every keep-out no number, and
+        // no obstacle's box was ever near a piece, so the guard never stopped AutoSteer.
+        var (hard, soft) = GpsPipelineService.PlannerKeepOuts(6, double.NaN, 1.9);
+        Assert.That(hard, Is.EqualTo(3).Within(1e-9), "half the implement, its offset none");
+        Assert.That(soft, Is.EqualTo(1.25).Within(1e-9), "half the track and 0.3 m");
+        var (hardNone, softNone) = GpsPipelineService.PlannerKeepOuts(double.NaN, double.PositiveInfinity, double.NaN);
+        Assert.That(double.IsFinite(hardNone) && double.IsFinite(softNone), Is.True, "every measure no number: still a keep-out");
+        var line = new List<Vec3> { new(0, 0, 0), new(0, 50, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 5.0) }), line, 0, 0, 0, 15, double.NaN, double.NaN, false),
+            Is.EqualTo(0), "keep-outs that are no number: an obstacle on the line is still met");
+    }
+
+    [Test]
+    public void At_a_sharp_bend_the_line_steered_is_walked_the_way_the_tractor_faces()
+    {
+        // Sourcery's eighth review of fork #678: at a point of the line both pieces beside it are nearest the tractor,
+        // and the first one alone decided the way: at a bend of 135 degrees, the piece behind it, and the walk went back
+        // along the line. The line goes north to (0, 0), then south-east; the tractor just outside the bend, heading
+        // south-east; an obstacle 5 m on along the second piece.
+        var line = new List<Vec3> { new(0, -20, 0), new(0, 0, 0), new(10, -10, 0) };
+        double southEast = 3 * Math.PI / 4;
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (3.5, -3.5) }), line, -0.1, 0.1, southEast, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "met on the piece ahead");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, -8.0) }), line, -0.1, 0.1, southEast, 15, 3.95, 1.25, false),
+            Is.EqualTo(-1), "the piece behind the bend is not walked");
+    }
+
+    [Test]
+    public void A_tractor_past_the_lines_end_looks_ahead_from_where_it_is()
+    {
+        // Sourcery's eighth review of fork #678: past the end of the line steered the rest of the reach was looked at
+        // from the line's end, behind the tractor: an obstacle it had passed stopped it, and the reach ahead of it was
+        // short by as much. The line ends at N 10; the tractor at N 16 heading north, a reach of 15 m.
+        var line = new List<Vec3> { new(0, 0, 0), new(0, 10, 0) };
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 13.0) }), line, 0, 16, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(-1), "an obstacle the tractor has passed");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (0.0, 29.0) }), line, 0, 16, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "13 m ahead of the tractor, within its reach");
+        Assert.That(GpsPipelineService.ObstacleAlongLine(Squares(new[] { (1.0, 21.0) }), line, 3, 16, 0, 15, 3.95, 1.25, false),
+            Is.EqualTo(0), "3 m beside the line's run-on: on its way onto it");
+    }
+
+    [Test]
+    public void A_straight_pass_is_looked_at_in_one_run_and_the_first_obstacle_along_it_is_named()
+    {
+        // Sourcery's eighth review of fork #678: every 0.5 m piece of the walk ahead walked the whole outline of an
+        // obstacle near it, 200 times for a long obstacle beside a pass. A straight pass is one run now. A strip 100 m
+        // long, 2.5 m beside the pass (clear of the wheels), its sides of 400 points each.
+        var planner = Substitute.For<ITurnPlanner>();
+        planner.PointOn(Arg.Any<int>(), Arg.Any<double>(), Arg.Any<Along>())
+            .Returns(ci => new Vec3(0, ci.ArgAt<double>(1), 0));
+        var strip = Enumerable.Range(0, 400).Select(i => new BoundaryPoint(2.5, i * 0.25, 0))
+            .Concat(Enumerable.Range(0, 400).Select(i => new BoundaryPoint(3.0, 100 - i * 0.25, 0))).ToList();
+        var before = WorkCounters.Take();
+        int hit = GpsPipelineService.ObstacleOnPassAhead(Squares(Array.Empty<(double, double)>(), strip), planner, 0, 0,
+            Along.WithTrack, 0, 0, 100, 3.95, 1.25, false);
+        long edges = (WorkCounters.Take() - before).PolygonEdges;
+        Assert.That(hit, Is.EqualTo(-1), "clear of the wheels");
+        Assert.That(edges, Is.LessThanOrEqualTo(2 * strip.Count), "the outline walked once, not for every piece");
+
+        // Two obstacles on the pass, the second in the list nearer: the first met along the pass is the one named.
+        Assert.That(GpsPipelineService.ObstacleOnPassAhead(Squares(new[] { (0.0, 12.0), (0.0, 5.0) }), planner, 0, 0,
+            Along.WithTrack, 0, 0, 15, 3.95, 1.25, false), Is.EqualTo(1));
+    }
 }

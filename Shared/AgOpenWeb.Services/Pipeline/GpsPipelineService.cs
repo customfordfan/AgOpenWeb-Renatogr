@@ -814,8 +814,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         int pass = _guidance.Working.HowManyPathsAway;
         var way = _guidance.Working.IsHeadingSameWay ? Along.WithTrack : Along.AgainstTrack;
         bool passesOverLow = config.Tool.MayPassOverLowObstacles;
-        double hardKeepOut = AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(config.ActualToolWidth, config.Tool.Offset, config.Vehicle.TrackWidth, 0);
-        double softKeepOut = Math.Max(0, config.Vehicle.TrackWidth) / 2 + PlannerObstacleWheelRoom;
+        var (hardKeepOut, softKeepOut) = PlannerKeepOuts(config.ActualToolWidth, config.Tool.Offset, config.Vehicle.TrackWidth);
         if (!PlannerSaysNoTurn)
             return PlannerObstacleStillAsked(track, here, planner, pass, way, reach, easting, northing, speedMps, boundary,
                 hardKeepOut, softKeepOut, passesOverLow);
@@ -914,6 +913,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// to the pass's point <see cref="ApproachAlong"/> ahead (the steering brings it onto the pass within about that,
     /// <see cref="ObstacleAlongLine"/>'s estimate): the walk started on the pass, and an obstacle between an off-line
     /// tractor and the pass was never looked at (Sourcery's fourth review of fork #678). Nothing allocated.
+    /// After its eighth review (13 Dec 2026): the pieces are looked at a run at a time, as many as lie within
+    /// <see cref="PlannerRunTolerance"/> of one straight line (<see cref="RunAhead"/>), so a big obstacle's outline is
+    /// walked once for a straight pass, not once for each of its 0.5 m pieces.
     /// </summary>
     internal static int ObstacleOnPassAhead(Boundary boundary, ITurnPlanner planner, int pass, double s, Along way,
         double easting, double northing, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
@@ -939,23 +941,92 @@ public sealed class GpsPipelineService : IGpsPipelineService
             int hitOnto = ObstacleNearSegment(boundary, easting, northing, ontoE, ontoN, hardKeepOut, softKeepOut, passesOverLow);
             if (hitOnto >= 0) return hitOnto;
         }
+        // The pieces walked are looked at a run at a time: pieces that stay within PlannerRunTolerance of one straight
+        // line are one segment, the keep-outs that much wider (twice: the run's chord and the pass each within it), so
+        // a straight pass is one look and a big obstacle's outline is not walked again for every 0.5 m of it
+        // (Sourcery's eighth review of fork #678). A run that meets an obstacle is walked piece by piece again, so
+        // the obstacle named is the first along the pass, as before.
+        double runHard = hardKeepOut + 2 * PlannerRunTolerance, runSoft = softKeepOut + 2 * PlannerRunTolerance;
+        var run = from;
+        int runK = 0;
+        double uE = 0, uN = 0, runAlong = 0;
+        bool runHasWay = false;
         for (int k = 1; k <= steps; k++)
         {
             var to = planner.PointOn(pass, s + dir * step * k, way);
             if (GeometryMath.Distance(new Vec2(from.Easting, from.Northing), new Vec2(to.Easting, to.Northing)) < step * 0.5)
             {
+                // The pass's line ends at the point before: the run so far, then straight on along its last heading.
+                int hitRun = RunAhead(boundary, planner, pass, s, way, step, runK, k - 1, run, from,
+                    hardKeepOut, softKeepOut, runHard, runSoft, passesOverLow);
+                if (hitRun >= 0) return hitRun;
                 double left = reach - step * (k - 1);
                 return ObstacleNearSegment(boundary, from.Easting, from.Northing,
                     from.Easting + left * Math.Sin(from.Heading), from.Northing + left * Math.Cos(from.Heading),
                     hardKeepOut, softKeepOut, passesOverLow);
             }
-            int hit = ObstacleNearSegment(boundary, from.Easting, from.Northing, to.Easting, to.Northing,
-                hardKeepOut, softKeepOut, passesOverLow);
-            if (hit >= 0) return hit;
+            double re = to.Easting - run.Easting, rn = to.Northing - run.Northing;
+            if (!runHasWay)
+            {
+                double len = Math.Sqrt(re * re + rn * rn);
+                uE = re / len;
+                uN = rn / len;
+                runAlong = len;
+                runHasWay = true;
+            }
+            else
+            {
+                double along = re * uE + rn * uN, across = Math.Abs(re * uN - rn * uE);
+                if (across <= PlannerRunTolerance && along > runAlong) runAlong = along;
+                else
+                {
+                    // Off the run's line: the run up to the point before is looked at, and a new run starts there.
+                    int hitRun = RunAhead(boundary, planner, pass, s, way, step, runK, k - 1, run, from,
+                        hardKeepOut, softKeepOut, runHard, runSoft, passesOverLow);
+                    if (hitRun >= 0) return hitRun;
+                    run = from;
+                    runK = k - 1;
+                    double ne = to.Easting - from.Easting, nn = to.Northing - from.Northing, len = Math.Sqrt(ne * ne + nn * nn);
+                    uE = ne / len;
+                    uN = nn / len;
+                    runAlong = len;
+                }
+            }
             from = to;
         }
-        return -1;
+        return RunAhead(boundary, planner, pass, s, way, step, runK, steps, run, from,
+            hardKeepOut, softKeepOut, runHard, runSoft, passesOverLow);
     }
+
+    /// <summary>
+    /// One run of <see cref="ObstacleOnPassAhead"/>'s walk, from its point <paramref name="kFrom"/> (<paramref name="a"/>)
+    /// to its point <paramref name="kTo"/> (<paramref name="b"/>), looked at as one segment with the keep-outs widened by
+    /// the run's tolerance; one that meets an obstacle is walked again piece by piece with the keep-outs as given, the
+    /// first obstacle met along it returned (the run's own when no piece meets one: it is within the tolerance). -1 for
+    /// none. Nothing allocated.
+    /// </summary>
+    private static int RunAhead(Boundary boundary, ITurnPlanner planner, int pass, double s, Along way, double step,
+        int kFrom, int kTo, Vec3 a, Vec3 b, double hardKeepOut, double softKeepOut, double runHard, double runSoft,
+        bool passesOverLow)
+    {
+        if (kTo <= kFrom) return -1;
+        int hit = ObstacleNearSegment(boundary, a.Easting, a.Northing, b.Easting, b.Northing, runHard, runSoft, passesOverLow);
+        if (hit < 0 || kTo == kFrom + 1) return hit;
+        var p = a;
+        for (int k = kFrom + 1; k <= kTo; k++)
+        {
+            var q = planner.PointOn(pass, s + (int)way * step * k, way);
+            int first = ObstacleNearSegment(boundary, p.Easting, p.Northing, q.Easting, q.Northing,
+                hardKeepOut, softKeepOut, passesOverLow);
+            if (first >= 0) return first;
+            p = q;
+        }
+        return hit;
+    }
+
+    /// <summary>How far a piece of the pass may lie off the straight line of its run in
+    /// <see cref="ObstacleOnPassAhead"/>'s walk and still be looked at in it, metres.</summary>
+    private const double PlannerRunTolerance = 0.01;
 
     /// <summary>The step the pass is walked ahead in by <see cref="PlannerObstacleWithoutTurn"/>, metres: as this
     /// method's own look (<c>YouTurnCreationService.TurnObstacleAhead</c>).</summary>
@@ -967,6 +1038,23 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// GPS cycle in it (Sourcery's sixth review of fork #678).
     /// </summary>
     internal const double PlannerObstacleMostReachM = 100.0;
+
+    /// <summary>
+    /// How far <see cref="PlannerObstacleWithoutTurn"/> keeps the rig from an obstacle beside the pass, metres: from one
+    /// hard for the implement half the implement and its offset, or half the track and 0.3 m if wider (the bend's
+    /// keep-out with no margin); from one it may go over the wheels', half the track and 0.3 m. A measure that is no
+    /// number is none (Sourcery's eighth review of fork #678: a tool offset that was no number made every keep-out no
+    /// number, and no obstacle was ever near).
+    /// </summary>
+    internal static (double Hard, double Soft) PlannerKeepOuts(double toolWidth, double toolOffset, double trackWidth)
+    {
+        double track = FiniteOrZero(trackWidth);
+        return (AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(FiniteOrZero(toolWidth), FiniteOrZero(toolOffset), track, 0),
+            Math.Max(0, track) / 2 + PlannerObstacleWheelRoom);
+    }
+
+    /// <summary>A measure from the settings, or none (0) when it is no number.</summary>
+    private static double FiniteOrZero(double value) => double.IsFinite(value) ? value : 0;
 
     /// <summary>The reach walked, held to <see cref="PlannerObstacleMostReachM"/>; a reach that is no number is the
     /// guard's least, <see cref="ObstacleStopDistance"/>.</summary>
@@ -993,7 +1081,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double headingRad, double reach, double hardKeepOut, double softKeepOut, bool passesOverLow)
     {
         int nearest = -1;
-        double nearestD = double.MaxValue, nearestE = 0, nearestN = 0;
+        double nearestD = double.MaxValue, nearestE = 0, nearestN = 0, nearestT = 0;
         for (int i = 0; i + 1 < line.Count; i++)
         {
             double ax = line[i].Easting, ay = line[i].Northing, bx = line[i + 1].Easting, by = line[i + 1].Northing;
@@ -1001,19 +1089,37 @@ public sealed class GpsPipelineService : IGpsPipelineService
             double t = len2 > 0 ? Math.Clamp(((easting - ax) * dx + (northing - ay) * dy) / len2, 0, 1) : 0;
             double pe = ax + t * dx, pn = ay + t * dy;
             double d = (easting - pe) * (easting - pe) + (northing - pn) * (northing - pn);
-            if (d < nearestD) { nearestD = d; nearest = i; nearestE = pe; nearestN = pn; }
+            if (d < nearestD) { nearestD = d; nearest = i; nearestE = pe; nearestN = pn; nearestT = t; }
         }
         if (nearest < 0) return -1;
         reach = HeldReach(reach);
-        // The way along the line the tractor faces: its piece's direction against the tractor's heading.
-        double se = line[nearest + 1].Easting - line[nearest].Easting, sn = line[nearest + 1].Northing - line[nearest].Northing;
-        int step = se * Math.Sin(headingRad) + sn * Math.Cos(headingRad) >= 0 ? 1 : -1;
+        double hE = Math.Sin(headingRad), hN = Math.Cos(headingRad);
+        int step, next;
+        double dirE, dirN;
+        int vertex = nearestT >= 1 ? nearest + 1 : nearestT <= 0 ? nearest : -1;
+        if (vertex >= 0)
+        {
+            // The tractor's nearest point is a point of the line: the way it faces from there is the piece on either
+            // side more along its heading (past an end, straight on). Its nearest piece alone, at a sharp bend the piece
+            // behind it, sent the walk back along the line (Sourcery's eighth review of fork #678).
+            var (fE, fN) = vertex + 1 < line.Count ? UnitFrom(line[vertex], line[vertex + 1]) : UnitFrom(line[vertex - 1], line[vertex]);
+            var (bE, bN) = vertex > 0 ? UnitFrom(line[vertex], line[vertex - 1]) : UnitFrom(line[vertex + 1], line[vertex]);
+            bool forward = fE * hE + fN * hN >= bE * hE + bN * hN;
+            step = forward ? 1 : -1;
+            next = vertex + step;
+            (dirE, dirN) = forward ? (fE, fN) : (bE, bN);
+        }
+        else
+        {
+            // The way along the line the tractor faces: its piece's direction against the tractor's heading.
+            var (se, sn) = UnitFrom(line[nearest], line[nearest + 1]);
+            step = se * hE + sn * hN >= 0 ? 1 : -1;
+            next = step > 0 ? nearest + 1 : nearest;
+            (dirE, dirN) = (step * se, step * sn);
+        }
         double off = Math.Sqrt(nearestD);
         double approach = off > PlannerApproachFromM ? Math.Min(reach, ApproachAlong(off)) : double.NaN;
-        int next = step > 0 ? nearest + 1 : nearest;
         double left = reach, fromE = nearestE, fromN = nearestN;
-        double dirE = step * se, dirN = step * sn, dirLen = Math.Sqrt(dirE * dirE + dirN * dirN);
-        if (dirLen > 0) { dirE /= dirLen; dirN /= dirLen; }
         while (left > 0 && next >= 0 && next < line.Count)
         {
             double toE = line[next].Easting, toN = line[next].Northing;
@@ -1043,7 +1149,18 @@ public sealed class GpsPipelineService : IGpsPipelineService
             next += step;
         }
         if (left <= 1e-9) return -1;
-        // The line ends within the reach: the rest straight on along its last heading.
+        // The line ends within the reach: the rest straight on along its last heading. A tractor already past its end
+        // is looked ahead of from where it is along that heading, never from the line's end behind it, and its way
+        // onto the line's run-on judged from there (Sourcery's eighth review of fork #678: from the end, an obstacle
+        // the tractor had passed stopped it).
+        double past = (easting - fromE) * dirE + (northing - fromN) * dirN;
+        if (past > 0)
+        {
+            fromE += dirE * past;
+            fromN += dirN * past;
+            double across = Math.Abs((easting - fromE) * dirN - (northing - fromN) * dirE);
+            approach = across > PlannerApproachFromM ? reach - left + Math.Min(left, ApproachAlong(across)) : double.NaN;
+        }
         double endE = fromE + dirE * left, endN = fromN + dirN * left;
         if (!double.IsNaN(approach))
         {
@@ -1053,6 +1170,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
             if (onto >= 0) return onto;
         }
         return ObstacleNearSegment(boundary, fromE, fromN, endE, endN, hardKeepOut, softKeepOut, passesOverLow);
+    }
+
+    /// <summary>The unit vector from <paramref name="a"/> to <paramref name="b"/>; none (0, 0) for two points at one
+    /// place.</summary>
+    private static (double E, double N) UnitFrom(Vec3 a, Vec3 b)
+    {
+        double e = b.Easting - a.Easting, n = b.Northing - a.Northing, len = Math.Sqrt(e * e + n * n);
+        return len > 0 ? (e / len, n / len) : (0, 0);
     }
 
     /// <summary>How far off the line steered the tractor's way onto it is looked at by <see cref="ObstacleAlongLine"/>,
@@ -1083,12 +1208,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
             var inner = boundary.InnerBoundaries[i];
             if (inner.IsDriveThrough || !inner.IsValid) continue;
             double keep = inner.IsHardForImplement(passesOverLow) ? hardKeepOut : softKeepOut;
+            if (!(keep >= 0)) keep = 0; // no number: the piece itself (Sourcery's eighth review of fork #678)
             double minE = Math.Min(ax, bx) - keep, maxE = Math.Max(ax, bx) + keep;
             double minN = Math.Min(ay, by) - keep, maxN = Math.Max(ay, by) + keep;
             // An outline whose box is nowhere near: none of its edges looked at (Sourcery's sixth review of fork #678).
             if (!inner.BoxOverlaps(minE, maxE, minN, maxN)) continue;
             if (inner.IsPointInside(ax, ay) || inner.IsPointInside(bx, by)) return i;
             var pts = inner.Points;
+            WorkCounters.PolygonEdges += pts.Count;
             for (int k = 0; k < pts.Count; k++)
             {
                 var p = pts[k];
@@ -1835,6 +1962,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 _headlandPassWatch = false;
             else if (!InHeadland(boundary, headlandLine!, driftedEasting, driftedNorthing))
             {
+                // Out of the headland the fence's wait is let go: back in it before the watch ends, the planner gets a
+                // wait of its own from there (Sourcery's eighth review of fork #678: the way driven in the crop counted
+                // towards the old one, and the first fix back in could end it).
+                _headlandPassWaiting = false;
                 if (GeometryMath.IsPointInPolygon(headlandLine!, driftedEasting, driftedNorthing))
                 {
                     var from = _headlandPassCropFrom ??= new Vec2(driftedEasting, driftedNorthing);
