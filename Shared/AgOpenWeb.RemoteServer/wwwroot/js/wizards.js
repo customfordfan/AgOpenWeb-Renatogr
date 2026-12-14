@@ -508,10 +508,18 @@ function refreshHub(keepPick) {
   HUB.curTool.textContent = 'Current: ' + profiles.activeTool;
   fillHubList(HUB.vehList, profiles.vehicles, profiles.activeVehicle, keepVeh);
   fillHubList(HUB.toolList, profiles.tools, profiles.activeTool, keepTool);
+  hubNameFollows(HUB.vehName, HUB.vehList.value);
+  hubNameFollows(HUB.toolName, HUB.toolList.value);
   hubUpdatePreviews();
 }
-HUB.vehList.addEventListener('change', () => { HUB.vehName.value = HUB.vehList.value; hubUpdatePreviews(); });
-HUB.toolList.addEventListener('change', () => { HUB.toolName.value = HUB.toolList.value; hubUpdatePreviews(); });
+// A name box filled by a pick follows the list when the list moves, as New and Rename read it; once
+// the operator types in it, what is there is theirs and is left as it is, even the same name.
+const hubNameFromList = new Set();
+function hubNameFollows(box, now) { if (hubNameFromList.has(box)) box.value = now; }
+function hubNameFromPick(box, list) { box.value = list.value; hubNameFromList.add(box); hubUpdatePreviews(); }
+HUB.vehList.addEventListener('change', () => hubNameFromPick(HUB.vehName, HUB.vehList));
+HUB.toolList.addEventListener('change', () => hubNameFromPick(HUB.toolName, HUB.toolList));
+for (const box of [HUB.vehName, HUB.toolName]) box.addEventListener('input', () => hubNameFromList.delete(box));
 for (const b of document.querySelectorAll('#vehtoolhub .hub-cbtn'))
   b.addEventListener('pointerdown', e => {
     e.stopPropagation();

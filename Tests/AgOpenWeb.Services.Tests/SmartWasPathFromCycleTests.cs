@@ -160,6 +160,10 @@ public class SmartWasPathFromCycleTests
         // The Offset Fix, as its panel sets it.
         public void Drift(double east, double north) => _pipeline.SetDriftCompensation(east, north);
 
+        // Another plane, its origin this far north of the first one's (a field opened or closed).
+        public void Plane(double northMetres) => _pipeline.SetLocalPlane(
+            new LocalPlane(new Wgs84(43.7128 + northMetres / 111_132.0, -74.006), new SharedFieldProperties()));
+
         public bool[] MeasuredBy() => Argument(2);
 
         // The fix itself turned down (Sourcery on fork #660): Smart WAS says those readings apart.
@@ -258,5 +262,22 @@ public class SmartWasPathFromCycleTests
 
         Assert.That(cycle.MeasuredBy(), Is.EqualTo(new[] { true, true, false, true, true, false }));
         Assert.That(cycle.PoorFix(), Is.All.False, "moved by the Offset Fix, not a poor fix");
+    }
+
+    // Another plane puts every place in another frame, which may be under the 1 m a gap is taken from (a field opened
+    // with its origin near the last one); it is not the tractor driving, so the path is not judged across it.
+    [Test]
+    public void A_change_of_the_plane_is_no_place_to_measure_by()
+    {
+        using var cycle = new Cycle();
+        cycle.Config.Connections.MinFixQuality = 1;
+
+        cycle.Fix(4);
+        cycle.Fix(4);
+        cycle.Plane(0.3);   // the origin 30 cm north
+        cycle.Fix(4);
+        cycle.Fix(4);
+
+        Assert.That(cycle.MeasuredBy(), Is.EqualTo(new[] { true, true, false, true }));
     }
 }

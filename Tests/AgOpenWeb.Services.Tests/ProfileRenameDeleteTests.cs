@@ -344,6 +344,40 @@ public class ProfileRenameDeleteTests
     }
 
     [Test]
+    public void RenameVehicleProfile_OntoADeletedVehiclesName_DoesNotTakeItsAutoSteerSettings()
+    {
+        // A deleted vehicle's AutoSteer file stays behind (DeleteVehicleProfile removes the .json only).
+        var store = _configService.Store;
+        store.ActiveVehicleProfileName = "Old Puma";
+        store.AutoSteer.WasOffset = 999;
+        _configService.SaveProfiles("Old Puma", "Tool");
+        store.ActiveVehicleProfileName = "Tractor";
+        store.AutoSteer.ResetToDefaults();
+        _configService.SaveProfiles("Tractor", "Tool");
+        Assert.That(_configService.DeleteVehicleProfile("Old Puma"), Is.True);
+        Assert.That(File.Exists(Path.Combine(_vehiclesDir, "Old Puma.AutoSteer.json")), Is.True, "left behind by the delete");
+
+        // The renamed vehicle's own file takes the place of the stray one.
+        store.AutoSteer.WasOffset = 12;
+        _configService.SaveProfiles("Tractor", "Tool");
+        Assert.That(_configService.RenameVehicleProfile("Tractor", "Old Puma"), Is.True);
+        store.AutoSteer.ResetToDefaults();
+        Assert.That(_configService.LoadProfiles("Old Puma", "Tool"), Is.True);
+        Assert.That(store.AutoSteer.WasOffset, Is.EqualTo(12));
+
+        // A vehicle with no AutoSteer file of its own loads the defaults after the rename, as before it.
+        store.ActiveVehicleProfileName = "Spare";
+        _configService.SaveProfiles("Spare", "Tool");
+        File.Delete(Path.Combine(_vehiclesDir, "Spare.AutoSteer.json"));
+        store.ActiveVehicleProfileName = "Other";
+        Assert.That(_configService.DeleteVehicleProfile("Old Puma"), Is.True);
+        Assert.That(_configService.RenameVehicleProfile("Spare", "Old Puma"), Is.True);
+        store.AutoSteer.WasOffset = 55;
+        Assert.That(_configService.LoadProfiles("Old Puma", "Tool"), Is.True);
+        Assert.That(store.AutoSteer.WasOffset, Is.EqualTo(new AutoSteerConfig().WasOffset), "the defaults, not the deleted vehicle's 12");
+    }
+
+    [Test]
     public void RenameToolProfile_UpdatesActivePointerWhenActive()
     {
         WriteToolFile("OldTool");
