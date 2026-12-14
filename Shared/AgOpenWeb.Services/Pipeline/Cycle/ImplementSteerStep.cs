@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Text;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.GPS;
 using AgOpenWeb.Models.ImplementSteer;
 using AgOpenWeb.Services.Implement;
 
@@ -129,10 +130,12 @@ public sealed class ImplementSteerStep : IImplementLineSteering
     /// RTK loss. <paramref name="dualHeadingDeg"/>: the dual antennas' heading with its offset (NaN: no dual heading).
     /// The tractor's heading given to the model is the body's (<see cref="BodyHeading"/>): the dual heading, else the
     /// IMU's with an offset learned from the antenna's travel with the turn taken out, else the fused one.
+    /// <paramref name="anySectionOn"/> and <paramref name="workSwitchActiveLow"/> say whether the implement is in its
+    /// working position (<see cref="InWorkingPosition"/>): nothing is learned while it is lifted.
     /// </summary>
     public void OnFix(GpsData data, Position pos, double antennaE, double antennaN, double driftE, double driftN,
         double rollDeg, LocalPlane? plane, bool autoSteerEngaged, bool isReverse, double wheelDeg, bool rtkHeld,
-        double dualHeadingDeg = double.NaN)
+        double dualHeadingDeg = double.NaN, bool anySectionOn = true, bool workSwitchActiveLow = false)
     {
         _stop = SteerStop.None; _stopDetail = null;
         bool steeredLine = _steered && !_planned;
@@ -218,7 +221,8 @@ public sealed class ImplementSteerStep : IImplementLineSteering
             : pos.Heading;
         double heading = double.IsFinite(dualHeadingDeg) ? dualHeadingDeg : eased;
         _fix = new SteerTractorFix(t, antennaE - driftE, antennaN - driftN, pos.Altitude, Math.Abs(pos.Speed) * (isReverse ? -1 : 1),
-            heading, roll, pitch, yawRate, wheelDeg, data.FixQuality == 4);
+            heading, roll, pitch, yawRate, wheelDeg, data.FixQuality == 4,
+            InWorkingPosition(t, _workInput, _workInputT, anySectionOn, workSwitchActiveLow));
 
         var core = _core!;
         if (_link.Map is { } map) core.Map = map();
@@ -231,6 +235,20 @@ public sealed class ImplementSteerStep : IImplementLineSteering
         _haveFix = double.IsFinite(_fix.HeadingDeg);
         _lastCmd = core.LastCommand;
     }
+
+    /// <summary>The implement is in its working position (fork only, 12 Dec 2026: nothing is learned while it is lifted).
+    /// The implement board's WORK input says so when the board has sent it within <see cref="ImplementWorkSwitch.SilentMs"/>
+    /// (a sensor on the implement itself: closed or open as Tool › Switches › Work switch says, never in work when it
+    /// is not known). With no such input, a section on is the implement at work: sections go off when it is lifted
+    /// (the work switch, the headland) and are never on for one that is.</summary>
+    internal static bool InWorkingPosition(double t, ImplementWorkInput input, double inputT, bool anySectionOn, bool activeLow)
+    {
+        bool known = input != ImplementWorkInput.Unknown && t - inputT <= ImplementWorkSwitch.SilentMs / 1000.0;
+        return known ? ImplementWorkSwitch.InWork(input, activeLow) : anySectionOn;
+    }
+
+    private ImplementWorkInput _workInput;
+    private double _workInputT = double.NegativeInfinity;
 
     private HeardImplementFix _pending;
     private bool _hasPending;
@@ -262,6 +280,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
             _hasPending = false;
             _lastImplementCs = f.TimeCentiseconds;
             _implementRtk = f.FixQuality == 4;
+            _workInput = f.WorkInput; _workInputT = t;
             if (f.FixQuality != 4) continue;
             var g = plane.ConvertWgs84ToGeoCoord(new Wgs84(f.Latitude, f.Longitude));
             double roll = double.IsNaN(f.Roll) ? double.NaN : (s.RollInvert ? -f.Roll : f.Roll) - s.RollZero;
@@ -396,6 +415,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
         _implementRollFitted = false; _rollBorrowed = false; _implementRtk = true;
         _lastImplementT = double.NaN; _lastImplementCs = -1;
         _hasPending = false;
+        _workInput = ImplementWorkInput.Unknown; _workInputT = double.NegativeInfinity;
         _wheels.Reset();
         _measured = double.NaN; _predicted = double.NaN; _averageAbs = double.NaN;
         _workHint = 0;
