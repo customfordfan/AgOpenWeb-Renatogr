@@ -128,10 +128,17 @@ internal sealed class GuidanceStep
     internal UTurnSpeedWarning UTurnSpeedWarning => _uTurnSpeed;
     // The pivot's distance from the line last cycle: the line steered with AutoSteer on, else the line shown.
     private double _lastLineXte;
+    // The line that distance was measured from (its points, replaced whole, never edited). Fork only.
+    private List<Vec3>? _lastLine;
 
     /// <summary>The pivot's distance from the line last cycle (the line steered with AutoSteer on,
     /// else the line shown, bent round Go around obstacles): the cycle's Go around net reads it. Fork only.</summary>
     public double LastLineXte => _lastLineXte;
+
+    /// <summary>The line <see cref="LastLineXte"/> was measured from last cycle (the line steered with
+    /// AutoSteer on, bent round Go around obstacles or moved for a front implement; else the line shown):
+    /// the guards ask whether a planned turn starts on it. Null before any. Fork only.</summary>
+    public List<Vec3>? LastLine => _lastLine;
 
     /// <summary>The operator's note of a Go around obstacle with no room on this pass, once. Fork only.</summary>
     public string? TakeObstacleNotice() => Interlocked.Exchange(ref _obstacleNotice, null);
@@ -1169,6 +1176,7 @@ internal sealed class GuidanceStep
             _trackGuidanceState.CurrentLocationIndex = output.CurrentLocationIndex;
 
         _lastLineXte = output.CrossTrackError; // from the bent line: the Go around net (5b'') reads it
+        _lastLine = currentTrack.Points;
 
         // A bend round a Go around obstacle a few seconds ahead and the tractor too fast for it: the
         // speed to slow down to, with a sound (only a warning: nothing steers or slows). Pure Pursuit
@@ -1607,6 +1615,7 @@ internal sealed class GuidanceStep
             : CalculatePerpendicularDistance(track, pivotEasting, pivotNorthing) - distAway;
         if (!_guidanceWorking.IsHeadingSameWay) xte = -xte; // set for this cycle before any line (#172, #446)
         _lastLineXte = xte;
+        _lastLine = resultTrack.Points;
 
         _autoSteerService.UpdateGuidanceResults(0, xte);
         return (nearestPass, resultTrack, xte, onReference);

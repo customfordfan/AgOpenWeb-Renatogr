@@ -69,8 +69,10 @@ public static class HardFenceGuard
 
     /// <summary>
     /// How far <paramref name="point"/> lies ahead of (<paramref name="easting"/>, <paramref name="northing"/>)
-    /// along <paramref name="heading"/> (radians, 0 = north); negative behind. The look-ahead stops at the
-    /// start of a U-turn planned ahead, which keeps the implement off the fence from there.
+    /// along <paramref name="heading"/> (radians, 0 = north); negative behind. The pipeline stops the look-ahead
+    /// at the start of a U-turn planned ahead, which keeps the implement off the fence from there, only while the
+    /// tractor can still join that turn (on the line, going its way, its start ahead and on the line); any other
+    /// turn leaves the look whole (GpsPipelineService.LookToTurnToJoin).
     /// </summary>
     public static double AheadOf(Vec3 point, double easting, double northing, double heading)
         => (point.Easting - easting) * Math.Sin(heading) + (point.Northing - northing) * Math.Cos(heading);
