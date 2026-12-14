@@ -3073,7 +3073,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// tractor is driving into), and the pivot within <see cref="GoAroundOffLine"/> of the turn's way in, the line
     /// through its start the way it sets off (a turn is joined only within 1.5 m of its path, and a turn leaves its
     /// pass along it, so a start further beside the tractor is on another pass, or beside it, and is never reached
-    /// by driving on). Only the turn is asked, as it
+    /// by driving on), and the start within as much of the tractor's way ahead, the line along its heading (going
+    /// away from the turn's way in, even within 45° of it and starting within 1.5 m of it, the tractor passes the
+    /// start further off than a turn is joined; Sourcery's fifth review). The look is never stopped under
+    /// <see cref="HardFenceGuard.MinLookAhead"/> while the whole look reaches it: under that the guards look at
+    /// nothing, and the last metre before a turn's start was not looked at (Sourcery's fifth review; the turn takes
+    /// over before then, about 1.3 m from its start). Only the turn is asked, as it
     /// is this cycle: no line kept from the last cycle, which another track, pass, nudge, way along the pass,
     /// radius or an edit can make out of date before the guards run. Only such a turn keeps the implement off a
     /// hard fence or out of a hard obstacle from where it starts; with any other the look is left whole, and so it
@@ -3114,7 +3119,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (!(ahead >= 0) || ahead >= look)
             return look;
         double across = (easting - start.Easting) * dn - (northing - start.Northing) * de;
-        return Math.Abs(across) <= GoAroundOffLine ? ahead : look;
+        double beside = (start.Easting - easting) * Math.Cos(heading) - (start.Northing - northing) * Math.Sin(heading);
+        if (!(Math.Abs(across) <= GoAroundOffLine) || !(Math.Abs(beside) <= GoAroundOffLine))
+            return look;
+        return Math.Max(ahead, Math.Min(look, HardFenceGuard.MinLookAhead));
     }
 
     /// <summary>How far on from a turn's first point the way it sets off is measured from (<see

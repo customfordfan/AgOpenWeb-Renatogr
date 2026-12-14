@@ -19,7 +19,8 @@ namespace AgOpenWeb.Services.Tests.Pipeline;
 /// (the beta robot, 13 Dec 2026). Sourcery on fork #681: a start behind the tractor or beside its way, a tractor and
 /// a start on two sides of a line, (its third review) every way a line kept from the last cycle could be out of
 /// date, which the turn's own way in does away with, and (its fourth) a tractor past the start along the way in or
-/// crossing it at a large angle, and a point that is no number on the way the turn sets off. Fork only.
+/// crossing it at a large angle, and a point that is no number on the way the turn sets off, and (its fifth) a
+/// tractor going away from the turn's way in, and a turn starting under the guards' least look ahead. Fork only.
 /// </summary>
 [TestFixture]
 public class TurnToJoinLookTests
@@ -80,13 +81,15 @@ public class TurnToJoinLookTests
     [Test]
     public void The_way_along_is_judged_within_45_degrees()
     {
-        // A turn setting off north from 4 m ahead of the tractor, the tractor turned 40° and 50° from north: its look
-        // measured along its own heading. At 50° (80° too) the start is still a little ahead, but the tractor's way
-        // crosses the turn's way in and runs on past it.
+        // A turn setting off north from (0, 4), the tractor 1 m left of its way in and 1 m before the start, turned
+        // 40° and 50° from north towards it: its look measured along its own heading. At 50° (80° too) the start is
+        // still a little ahead and near the tractor's way, but the tractor's way crosses the turn's way in and runs
+        // on past it.
         var turn = TurnFrom(0, 4);
-        Assert.That(LookFor(turn, heading: 40 * Math.PI / 180), Is.EqualTo(4 * Math.Cos(40 * Math.PI / 180)).Within(1e-9));
-        Assert.That(LookFor(turn, heading: 50 * Math.PI / 180), Is.EqualTo(Look));
-        Assert.That(LookFor(turn, heading: 80 * Math.PI / 180), Is.EqualTo(Look));
+        double a40 = 40 * Math.PI / 180;
+        Assert.That(LookFor(turn, e: -1, n: 3, heading: a40), Is.EqualTo(Math.Sin(a40) + Math.Cos(a40)).Within(1e-9));
+        Assert.That(LookFor(turn, e: -1, n: 3, heading: 50 * Math.PI / 180), Is.EqualTo(Look));
+        Assert.That(LookFor(turn, e: -1, n: 3, heading: 80 * Math.PI / 180), Is.EqualTo(Look));
     }
 
     [Test]
@@ -98,6 +101,29 @@ public class TurnToJoinLookTests
         // 0.5 m before it, the same: joined.
         Assert.That(LookFor(TurnFrom(0, 4), e: -1.4, n: 3.5, heading: 44 * Math.PI / 180),
             Is.EqualTo(1.4 * Math.Sin(44 * Math.PI / 180) + 0.5 * Math.Cos(44 * Math.PI / 180)).Within(1e-9));
+    }
+
+    [Test]
+    public void A_tractor_going_away_from_the_turns_way_in_leaves_the_look_whole()
+    {
+        // 1 m right of the turn's way in, 4 m before its start, turned 30° further right: within 45° of the turn's way
+        // and within 1.5 m of its way in now, but driving on it passes the start 2.9 m away, further than a turn is
+        // joined.
+        double a30 = 30 * Math.PI / 180;
+        Assert.That(LookFor(TurnFrom(0, 4), e: 1, heading: a30), Is.EqualTo(Look));
+        // Turned 30° towards the way in instead: the start is 1.1 m beside its way, and the look stops there.
+        Assert.That(LookFor(TurnFrom(0, 4), e: 1, heading: -a30),
+            Is.EqualTo(0.5 + 4 * Math.Cos(a30)).Within(1e-9));
+    }
+
+    [Test]
+    public void A_turn_starting_under_the_guards_least_look_stops_the_look_at_that_least()
+    {
+        // Under HardFenceGuard.MinLookAhead the guards look at nothing: a turn 0.6 m ahead stopped the look there, and
+        // the last metre before the turn's start was not looked at while the tractor went on at working speed.
+        Assert.That(LookFor(TurnFrom(0, 0.6)), Is.EqualTo(HardFenceGuard.MinLookAhead).Within(1e-9));
+        // At walking pace, the whole look under that least, the look is the whole look, as without a turn.
+        Assert.That(GpsPipelineService.LookToTurnToJoin(0.8, TurnFrom(0, 0.6), 0, 0, 0), Is.EqualTo(0.8).Within(1e-9));
     }
 
     [Test]
