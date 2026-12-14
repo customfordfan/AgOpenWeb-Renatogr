@@ -2407,6 +2407,13 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // pass, and the pass, driven through a stretch outside the turn line (PassEnds.Find), took
         // a 12 m boom's end 1.1 m over a spike of the fence (the beta robot on Quinta Torta,
         // simulator). Fork only.
+        // The look stops there only for a turn the tractor can still join (TurnToJoinAhead): with the
+        // search planner a turn driven wide (wheels slower than the turn asks) was handed back up to 17 m
+        // off the next pass, or facing back the way the tractor came, and the planner laid the next turn
+        // out at once; the look stopped at that turn's start, behind the tractor or far beside it, looked
+        // nowhere, and the tractor was steered back towards its pass, or along it the wrong way, across the
+        // fence, the implement up to 3.3 m over it before the tractor itself was outside (the beta robot on
+        // 7ed828ed, the night of 13 Dec 2026: 71 cases; PlannedTurnFenceTests). Fork only.
         if (autoSteerEngaged && !_poseStep.IsReverse && !_uTurnStep.IsExecuting
             && _guidance.LastLineSteerAngle is double lastSteer
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } hardOuter
@@ -2414,7 +2421,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             && hardOuter.IsPointInside(driftedEasting, driftedNorthing))
         {
             double lookAhead = HardFenceGuard.LookAheadSeconds * Math.Abs(pos.Speed);
-            if (_uTurnStep.TurnPath is { Count: > 0 } plannedTurn)
+            if (TurnToJoinAhead(headingRad) is { } plannedTurn)
                 lookAhead = Math.Min(lookAhead, Math.Max(0, HardFenceGuard.AheadOf(plannedTurn[0],
                     driftedEasting, driftedNorthing, headingRad)));
             // The implement's ends: half its width either side of its own centre, the offset (+ = right)
@@ -2482,7 +2489,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
             var noRoom = _goAround.CurrentBlocked;
             double lookAhead = HardFenceGuard.LookAheadSeconds * Math.Abs(pos.Speed);
             double lookOnLine = lookAhead;
-            if (_uTurnStep.TurnPath is { Count: > 0 } turnAhead)
+            if (TurnToJoinAhead(headingRad) is { } turnAhead)
                 lookOnLine = Math.Min(lookOnLine, Math.Max(0, HardFenceGuard.AheadOf(turnAhead[0],
                     driftedEasting, driftedNorthing, headingRad)));
             double lookOffLine = Math.Abs(pos.Speed) > HardFenceGuard.MovingSpeed
@@ -3061,6 +3068,19 @@ public sealed class GpsPipelineService : IGpsPipelineService
     public const string PassDoesNotFitReason = "AutoSteer off: the field ahead is too narrow for this pass. Take another pass or steer by hand.";
     /// <summary>Why AutoSteer went off on a pass with no line (the offset left nothing of it). Fork only.</summary>
     public const string NoLineReason = "AutoSteer off: this pass has no line to steer on. Take another pass or steer by hand.";
+
+    /// <summary>
+    /// The turn planned ahead, while the tractor can still join it: on the line (within
+    /// <see cref="GoAroundOffLine"/>; a turn is joined only within 1.5 m of its path) and going the way the turn
+    /// sets off (within 90°: a tractor going back down the pass never joins a turn planned at the far end). Only
+    /// such a turn keeps the implement off a hard fence or out of a hard obstacle from where it starts, so the
+    /// guards' look stops there; any other leaves the look whole. Null with no such turn. Fork only.
+    /// </summary>
+    private List<Vec3>? TurnToJoinAhead(double heading) =>
+        _uTurnStep.TurnPath is { Count: > 1 } path
+        && Math.Abs(_guidance.LastLineXte) <= GoAroundOffLine
+        && YouTurnStateMachine.IsHeadingAlong(path, heading)
+            ? path : null;
 
     /// <summary>A trailed or TBT implement for the guards' look-ahead to pull along the curve steered
     /// (<see cref="HardFenceGuard.Trail"/>), with the tank's heading now; null for a fixed one.</summary>
