@@ -2960,9 +2960,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
         !data.IsValid && GpsFixQualityValidator.TurnedDownOnlyForCorrectionsAge(
             data.FixQuality, data.SatellitesInUse, data.Hdop, data.DifferentialAge, _configStore);
 
-    // The Offset Fix the last cycle placed the pivot with (fork, Smart WAS; the cycle's thread): a change moves every
-    // place by its step, which is not the tractor driving.
+    // The Offset Fix and the plane the last cycle placed the pivot with (fork, Smart WAS; the cycle's thread): a change
+    // of the Offset Fix moves every place by its step, and another plane (a field opened or closed, the origin moved)
+    // puts it in another frame, neither of which is the tractor driving. No plane seen yet before the first fix.
     private double _pathDriftE, _pathDriftN;
+    private LocalPlane? _pathPlane;
+    private bool _pathPlaneSeen;
 
     /// <summary>Step 13, the fix's PGNs: AutoSteer's (254), the GPS data (214), the corrected position (100) and the loopback copies.</summary>
     private void SendPgns(GpsData data, Position pos, LocalPlane? headingPlane,
@@ -2973,19 +2976,23 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // Whether the place can be measured by (fork, Smart WAS: Sourcery on fork #657): a fix the fix checks turned down
         // for its quality or its HDOP (the cycle goes on with it) or one the RTK hold moves is not where the receiver puts
         // the tractor, so nothing is judged straight on it; nor is the first fix after the Offset Fix changed, which moved
-        // the place by its step, under the 2 m a gap is otherwise taken from. A fix turned down only for its corrections'
-        // age is (9 Dec 2026): the receiver still gives its fix as good as the checks ask, the app steers by it, and a
-        // path is judged over 20 m driven in a few seconds, where a fix held without fresh corrections moves by
-        // millimetres. Left out, a tester's NTRIP link lost 11 s before AutoSteer went on left out every reading of the
+        // the place by its step, or after the plane changed, which put it in another frame (the plane is the one the
+        // place is in, PoseStep's, which starts the heading again on a change the same way), either under the 2 m a gap
+        // is otherwise taken from. A fix turned down only for its corrections' age is (9 Dec 2026): the receiver still
+        // gives its fix as good as the checks ask, the app steers by it, and a path is judged over 20 m driven in a few
+        // seconds, where a fix held without fresh corrections moves by millimetres. Left out, a tester's NTRIP link lost 11 s before AutoSteer went on left out every reading of the
         // next 90 s, the receiver RTK fixed and the tractor straight.
         bool driftSame = driftE == _pathDriftE && driftN == _pathDriftN;
         _pathDriftE = driftE;
         _pathDriftN = driftN;
+        bool planeSame = !_pathPlaneSeen || ReferenceEquals(headingPlane, _pathPlane);
+        _pathPlane = headingPlane;
+        _pathPlaneSeen = true;
         // A fix that is poor itself (its quality, its HDOP, its satellites) is told apart from a place moved by the RTK
         // hold or the Offset Fix: Smart WAS counts the readings it leaves out for it as for the GPS fix (Sourcery on fork
         // #660: the others were counted so too).
         bool fixGood = data.IsValid || TurnedDownOnlyForCorrectionsAge(data);
-        bool measuredBy = fixGood && Math.Abs(_poseStep.RtkHold.OffsetM) <= HeldNotMovedM && driftSame;
+        bool measuredBy = fixGood && Math.Abs(_poseStep.RtkHold.OffsetM) <= HeldNotMovedM && driftSame && planeSame;
         _autoSteerService.ProcessSimulatedPosition(
             pos.Latitude, pos.Longitude, pos.Altitude,
             pos.Heading, pos.Speed, data.FixQuality,

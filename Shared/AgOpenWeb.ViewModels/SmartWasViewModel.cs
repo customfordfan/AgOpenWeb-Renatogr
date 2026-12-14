@@ -272,19 +272,21 @@ public partial class SmartWasViewModel : ObservableObject
         // The new zero must be one PGN 252 can carry (a signed 16-bit number). Checked before the calibration is taken
         // with the largest correction a valid one gives, either way, so one refused is still there (Sourcery on fork
         // #657); the take refuses a set-up whose zero or scale changed since these were read.
-        double reach = SmartWasCalibrationService.LargestOffsetDeg * cpdInUse;
+        double reach = SmartWasCalibrationService.LargestOffsetDeg * PgnBuilder.SentCountsPerDegree(cpdInUse);
         if (!FitsPgn(before - reach) || !FitsPgn(before + reach)) return;
         // Taken and let go in one step (fork): a second press finds nothing, and one of another set-up is not applied.
         if (!_smartWas.TakeForApply(out var snap)) return;
         // Turned into counts by the set-up the samples were taken in, which the take checked is the one in use, not by
-        // a value read before it (Sourcery on fork #657). Checked again as a guard: the checks above hold for it.
+        // a value read before it (Sourcery on fork #657). Checked again as a guard: the checks above hold for it. The
+        // module measured the angles with the counts per degree PGN 252 carries (a whole number, 1 to 255), not the
+        // setting as it is, so they are turned back into counts by that one.
         double cpd = snap.CountsPerDegree;
         if (!UsableScale(cpd)) return;
         // The tractor's zero is valid in what was taken, and the implement's angle in work comes with it when that is valid
         // too (fork): never the angle alone, measured against a zero only assumed right (Sourcery on fork #662).
         bool zero = snap.HasValidCalibration;
         if (!zero) return;
-        double after = before + Math.Round(snap.RecommendedOffset * cpd);
+        double after = before + Math.Round(snap.RecommendedOffset * PgnBuilder.SentCountsPerDegree(cpd));
         if (!FitsPgn(after)) return;
         var toolConfig = _configService.Store.Tool;
         double trimBefore = toolConfig.SteerTrimInWork;
