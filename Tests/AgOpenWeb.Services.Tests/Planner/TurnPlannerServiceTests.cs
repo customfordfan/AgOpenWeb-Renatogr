@@ -67,6 +67,7 @@ public class TurnPlannerServiceTests
     // ── The builder ─────────────────────────────────────────────────────────────────────────────
 
     [Test]
+    [Category("Corpus")] // a whole field of the corpus: nightly, not in PR CI (Docs/CI.md)
     public void The_app_gives_the_planner_the_same_passes_as_the_corpus_has()
     {
         // One case in forty of the corpus: every family of field, AB lines and curves, every rig, hard and soft.
@@ -291,6 +292,7 @@ public class TurnPlannerServiceTests
     }
 
     [Test]
+    [Category("Corpus")] // a whole field of the corpus: nightly, not in PR CI (Docs/CI.md)
     public void The_table_is_filled_ahead_and_answers_as_the_search_does()
     {
         // As the pipeline walk has it: the worker with nothing asked fills the table, some poses a fix.
@@ -405,6 +407,22 @@ public class TurnPlannerServiceTests
         Assert.That(question.IsDropped, Is.True);
     }
 
+    /// <summary>The working day harness (2026-12-12): with no field open the heap still held the last field's
+    /// distances to its fence (`AllowedArea`). The service kept the planner it made last, to make the next one of the
+    /// same field from, after the field was closed.</summary>
+    [Test]
+    public void The_field_closed_nothing_of_its_planner_is_kept()
+    {
+        using var service = new TurnPlannerService(NullLogger<TurnPlannerService>.Instance);
+        service.Use(FromApp(Open()));
+        Until(() => service.Planner);
+        Assert.That(service.KeptForTheNext, Is.Not.Null, "kept while the field is open: the next planner is made from it");
+
+        service.Use(null);
+        service.WaitIdle();
+        Assert.That(service.KeptForTheNext, Is.Null);
+    }
+
     [Test]
     public void Inputs_no_planner_can_be_made_for_are_reported_and_answer_nothing()
     {
@@ -431,6 +449,7 @@ public class TurnPlannerServiceTests
     }
 
     [Test]
+    [Category("Corpus")] // a whole field of the corpus: nightly, not in PR CI (Docs/CI.md)
     public void An_end_refused_for_want_of_poses_is_searched_deeper_by_the_filling()
     {
         // The answer time allowed is for a tractor waiting on its answer; nothing waits on the filling. Asked, the
@@ -461,6 +480,7 @@ public class TurnPlannerServiceTests
     }
 
     [Test]
+    [Category("Corpus")] // a whole field of the corpus: nightly, not in PR CI (Docs/CI.md)
     public void An_end_with_no_turn_is_asked_again_with_each_of_the_operators_settings_changed()
     {
         // The operator is told what would give the end a turn (the maintainer, 2026-12-09). The big sprayer at a hard
@@ -492,5 +512,11 @@ public class TurnPlannerServiceTests
                     }
         Console.WriteLine($"{none} ends with no turn, {withSoft} with one at a soft fence");
         Assert.That(withSoft, Is.GreaterThan(0));
+        // The working day harness (2026-12-12): parked with a field open the heap grew 6.7 MB. The planners with one
+        // setting changed each worked out the field's distances to its fence again, three more copies of the largest
+        // thing a planner has. The field is the same: they share the planner's.
+        Assert.That(planner.Turns.ChangedPlanners, Is.Not.Empty);
+        Assert.That(planner.Turns.ChangedPlanners.All(p => p.Area.FenceKept && p.Area.ObstaclesKept), Is.True,
+            "the planners with a setting changed keep the field's distances");
     }
 }

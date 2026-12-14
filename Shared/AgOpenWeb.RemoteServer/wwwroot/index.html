@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="/css/cards.css">
   <link rel="stylesheet" href="/css/tool-panels.css">
 </head>
-<body class="fs-no-vt fs-no-webcards fs-no-agshare fs-no-planner"><!-- features switched off (FeatureSwitches): cleared by the Hello frame (onHello) for those the host runs -->
+<body class="fs-no-vt fs-no-webcards fs-no-agshare fs-no-oldturn"><!-- features switched off (FeatureSwitches): cleared by the Hello frame (onHello) for those the host runs -->
   <!-- Contents, top to bottom (each panel's look is in css/, its code in js/):
        - the map (#ck) and what sits on it: status bar, light bar (#hud-top), Ref Nudge,
          map-tap hints, draw toolbar, on-screen buttons, U-turn indicator;
@@ -90,7 +90,7 @@
       <!-- Field data card (#321): toggled by the rotating field line. AgOpenGPS FormFieldData.
            The fc-bnd rows need a boundary. -->
       <div id="sb-fieldcard">
-        <div class="gc-ll" id="fc-name">—</div>
+        <div class="gc-ll" id="fc-name" translate="no">—</div>
         <div class="gc-rule"></div>
         <div class="gc-row fc-bnd"><span class="gc-k">Total:</span><span class="gc-v" id="fc-total">—</span></div>
         <div class="gc-row"><span class="gc-k">Worked:</span><span class="gc-v" id="fc-worked">—</span></div>
@@ -605,15 +605,16 @@
     </div>
     <!-- ===== U-TURN ===== -->
     <div id="tc-uturn" class="cfg-body" data-strip="tc-top" hidden>
-      <div class="cfg-label">Turn style</div>
-      <div class="ln-seg cfg-seg-full">
+      <!-- The turn style and Smoothing are the U-turn method's before the planner (fs-oldturn): hidden unless the host runs it. -->
+      <div class="cfg-label fs-oldturn">Turn style</div>
+      <div class="ln-seg cfg-seg-full fs-oldturn">
         <button class="cfg-typebtn" data-key="uturn.style" data-val="0">Sagitta</button>
         <button class="cfg-typebtn" data-key="uturn.style" data-val="1">K-turn</button>
         <button class="cfg-typebtn" data-key="uturn.style" data-val="2">Keyhole</button>
       </div>
       <div class="cfg-diaggrid">
         <div class="vc-diagrow"><img src="/icons/ConU_UturnLength.png" class="vc-diag" alt=""><div class="vc-fieldcol"><label>Extension (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="uturn.extension" type="number" step="0.1"></div></div>
-        <div class="vc-diagrow"><img src="/icons/ConU_UturnSmooth.png" class="vc-diag" alt=""><div class="vc-fieldcol"><label>Smoothing</label><input class="cfg-num" data-key="uturn.smoothing" type="number" step="1"></div></div>
+        <div class="vc-diagrow fs-oldturn"><img src="/icons/ConU_UturnSmooth.png" class="vc-diag" alt=""><div class="vc-fieldcol"><label>Smoothing</label><input class="cfg-num" data-key="uturn.smoothing" type="number" step="1"></div></div>
         <div class="vc-diagrow"><img src="/icons/ConU_UturnRadius.png" class="vc-diag" alt=""><div class="vc-fieldcol"><label>Radius (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="uturn.radius" type="number" step="0.1"></div></div>
         <div class="vc-diagrow"><img src="/icons/ConU_UturnDistance.png" class="vc-diag" alt=""><div class="vc-fieldcol"><label>Distance from boundary (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="uturn.distanceFromBoundary" type="number" min="0" step="0.1"></div></div>
         <div class="vc-diagrow fs-planner"><img src="/icons/ConU_UturnLength.png" class="vc-diag" alt=""><div class="vc-fieldcol"><label>Max Turn Length (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="uturn.maxTurnLength" type="number" min="10" step="10"></div></div>
@@ -1649,7 +1650,7 @@
       <div class="sw-row"><span class="k">Offset</span><span class="v" id="sw-offset"></span></div>
       <div class="sw-row"><span class="k">Confidence</span><span class="v" id="sw-confidence">0%</span></div>
     </div>
-    <div class="sw-info">Drive at &gt;2 kph with autosteer engaged. Keep the cross-track error within ±0.5 m. Click Apply once confidence reaches 40%+.</div>
+    <div class="sw-info">Run it while you work: implement in work, working speed, long straight passes (the angle the wheels need to go straight changes with the implement's load). Drive at &gt;2 kph with autosteer engaged. Keep the cross-track error within ±0.5 m. A sample counts only where the tractor drives straight 10 m before and after it, so curves, U-turns and the way back onto the line are left out. Click Apply once confidence reaches 40%+. Apply starts again with no samples: wait for 200 new ones before applying again.</div>
     <div class="sw-btns">
       <button id="sw-reset" class="sw-b sw-grey rn-gated" data-cmd="smartwas.reset">Reset</button>
       <button id="sw-start" class="sw-b sw-green rn-gated" data-cmd="smartwas.start">Start</button>
