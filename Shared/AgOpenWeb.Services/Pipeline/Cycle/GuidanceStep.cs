@@ -128,47 +128,10 @@ internal sealed class GuidanceStep
     internal UTurnSpeedWarning UTurnSpeedWarning => _uTurnSpeed;
     // The pivot's distance from the line last cycle: the line steered with AutoSteer on, else the line shown.
     private double _lastLineXte;
-    // The line steered or shown last cycle (its points, replaced whole, never edited), with the track, its
-    // points and the pass offset it was made for: the guards take it only while those are still the
-    // cycle's (LastLineNow). Fork only.
-    private SteeredLine? _lastLine;
-    private (Models.Track.Track? Track, List<Vec3>? TrackPoints, double DistAway) _lastLineKey;
 
     /// <summary>The pivot's distance from the line last cycle (the line steered with AutoSteer on,
     /// else the line shown, bent round Go around obstacles): the cycle's Go around net reads it. Fork only.</summary>
     public double LastLineXte => _lastLineXte;
-
-    /// <summary>A line steered or shown: its points, whether it is an AB line's pass (steered as a line
-    /// without ends, its two points maybe 100 m apart in a field 500 m long) and whether it is closed (a lap,
-    /// its last point joined back to its first). Fork only.</summary>
-    public readonly record struct SteeredLine(List<Vec3> Points, bool IsABLine, bool IsClosed);
-
-    /// <summary>The line last cycle steered (AutoSteer on: bent round Go around obstacles or moved for a
-    /// front implement) or showed, while it is still the line of this cycle's track, its points and its pass
-    /// (the pass, the nudge and the implement's side shift: the offset, as <see cref="SteeredLineNow"/> asks);
-    /// else null: a cycle with no line, another track, the track's points replaced by an edit, a lateral move
-    /// or a nudge since, or none yet. The guards ask whether a planned turn starts on it (they run before this
-    /// cycle's guidance). Fork only.</summary>
-    public SteeredLine? LastLineNow(Models.Track.Track? track, ConfigurationStore config)
-    {
-        var key = _lastLineKey;
-        if (_lastLine is not { } line || track == null || !ReferenceEquals(track, key.Track)
-            || !ReferenceEquals(track.Points, key.TrackPoints))
-            return null;
-        double distAway = Models.Track.PassGeometry.Offset(track, _guidanceWorking.HowManyPathsAway,
-            config.ActualToolWidth - config.Tool.Overlap, _guidanceWorking.NudgeOffset,
-            Models.Track.PassGeometry.ToolShift(config.Tool.Offset, _guidanceWorking.IsHeadingSameWay));
-        return Math.Abs(distAway - key.DistAway) < 1e-6 ? line : null;
-    }
-
-    /// <summary>The line this cycle steers or shows (<paramref name="line"/>), kept with the track it is a pass
-    /// of, that track's points and the pass offset (<paramref name="distAway"/>) it is made for
-    /// (<see cref="LastLineNow"/>). Internal for the tests. Fork only.</summary>
-    internal void KeepLine(Models.Track.Track line, Models.Track.Track track, double distAway)
-    {
-        _lastLine = new SteeredLine(line.Points, line.IsABLine, line.IsClosed);
-        _lastLineKey = (track, track.Points, distAway);
-    }
 
     /// <summary>The operator's note of a Go around obstacle with no room on this pass, once. Fork only.</summary>
     public string? TakeObstacleNotice() => Interlocked.Exchange(ref _obstacleNotice, null);
@@ -486,8 +449,6 @@ internal sealed class GuidanceStep
         // ── (6) Guidance calculation ────────────────────────────────────
         // A tuning run's gains for this cycle, taken once (see _cycleGains).
         _cycleGains = _gainsOverride;
-        // The line this cycle steers or shows, kept below (KeepLine); a cycle with none leaves none.
-        _lastLine = null;
         steerAngle = 0;
         crossTrackError = 0;
         goalE = 0; goalN = 0;
@@ -1208,7 +1169,6 @@ internal sealed class GuidanceStep
             _trackGuidanceState.CurrentLocationIndex = output.CurrentLocationIndex;
 
         _lastLineXte = output.CrossTrackError; // from the bent line: the Go around net (5b'') reads it
-        KeepLine(currentTrack, track, distAway);
 
         // A bend round a Go around obstacle a few seconds ahead and the tractor too fast for it: the
         // speed to slow down to, with a sound (only a warning: nothing steers or slows). Pure Pursuit
@@ -1647,7 +1607,6 @@ internal sealed class GuidanceStep
             : CalculatePerpendicularDistance(track, pivotEasting, pivotNorthing) - distAway;
         if (!_guidanceWorking.IsHeadingSameWay) xte = -xte; // set for this cycle before any line (#172, #446)
         _lastLineXte = xte;
-        KeepLine(resultTrack, track, distAway);
 
         _autoSteerService.UpdateGuidanceResults(0, xte);
         return (nearestPass, resultTrack, xte, onReference);
