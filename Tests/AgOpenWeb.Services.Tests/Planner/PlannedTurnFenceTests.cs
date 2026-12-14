@@ -33,9 +33,14 @@ public class PlannedTurnFenceTests
         ?? throw new InvalidOperationException($"PlannedTurnRig has no {name}: the tractor's pose is kept elsewhere now");
 
     // A farm field of the corpus, its first track, the 6 m implement 1 m behind the pivot, a hard fence, the turns in
-    // order; wheels turning at most 15°/s and 10°/s.
-    [TestCase("Baetas", 15.0), TestCase("Tapada da Casa", 10.0), TestCase("Olival", 10.0), TestCase("Quinta Torta", 15.0), TestCase("Quinta Torta", 10.0)]
-    public void With_slow_wheels_the_implement_never_goes_over_a_hard_fence(string fieldName, double rate)
+    // order; wheels turning at most 15°/s and 10°/s. Each case also says how its run ends, so a stop for another
+    // reason before the turns that went over the fence (Sourcery on fork #681) fails it: on Baetas, Tapada da Casa and
+    // Olival the fence guard takes AutoSteer off with the implement inside the fence, where without the fix the
+    // implement was 3.86, 1.95 and 1.70 m over it first; on Quinta Torta the turns go on (at 10°/s until the planner
+    // has no turn before an obstacle).
+    [TestCase("Baetas", 15.0, FenceStop), TestCase("Tapada da Casa", 10.0, FenceStop), TestCase("Olival", 10.0, FenceStop),
+     TestCase("Quinta Torta", 15.0, NoStop), TestCase("Quinta Torta", 10.0, "no U-turn before it")]
+    public void With_slow_wheels_the_implement_never_goes_over_a_hard_fence(string fieldName, double rate, string end)
     {
         var field = PlannerCorpus.Farm.Single(f => f.Name == fieldName);
         var rigCase = new CorpusCase(field, 0, PlannerCorpus.Rigs.Single(r => r.Name == "6m-r6"), true, new TurnMode(TurnOrder.Normal), "normal");
@@ -55,7 +60,15 @@ public class PlannedTurnFenceTests
 
         Assert.That(worst, Is.LessThanOrEqualTo(GuardAllowance),
             $"an end of the implement {worst:F2} m over the fence ({worstWhen}); AutoSteer off at {off}");
+        string why = $"the run ended otherwise than this case's turns end; worst {worst:F2} m ({worstWhen})";
+        if (end == NoStop)
+            Assert.That(off, Is.EqualTo("never"), why);
+        else
+            Assert.That(off, Does.Contain(end), why);
     }
+
+    /// <summary>The hard fence guard's stop (GpsPipelineService), and a run of every fix with AutoSteer on.</summary>
+    private const string FenceStop = "the implement is heading across the hard boundary", NoStop = "";
 
     // One fix of the rig, then the tractor's step made again with the wheels turned towards the app's angle by at most
     // rate degrees a second: the rig steps the pose at the app's angle itself, so the step is made again from where the

@@ -3066,12 +3066,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
 
     /// <summary>
     /// The guards' look-ahead, <paramref name="look"/> metres, stopped at the start of the turn planned ahead
-    /// while the tractor can still join it: going the way the turn sets off (within 90°: a tractor going back down
-    /// the pass never joins a turn planned at the far end), the turn's start ahead of the pivot (passed without
-    /// being joined, the turn is not the one the tractor is driving into), and the pivot within
-    /// <see cref="GoAroundOffLine"/> of the turn's way in, the line through its start the way it sets off (a turn
-    /// is joined only within 1.5 m of its path, and a turn leaves its pass along it, so a start further beside the
-    /// tractor is on another pass, or beside it, and is never reached by driving on). Only the turn is asked, as it
+    /// while the tractor can still join it by driving on: going the way the turn sets off (within
+    /// <see cref="JoinWithinDeg"/>: a tractor going back down the pass never joins a turn planned at the far end,
+    /// and one crossing the turn's way in at a large angle drives on past it), the pivot before the start along
+    /// the turn's way in and the start ahead of it (passed without being joined, the turn is not the one the
+    /// tractor is driving into), and the pivot within <see cref="GoAroundOffLine"/> of the turn's way in, the line
+    /// through its start the way it sets off (a turn is joined only within 1.5 m of its path, and a turn leaves its
+    /// pass along it, so a start further beside the tractor is on another pass, or beside it, and is never reached
+    /// by driving on). Only the turn is asked, as it
     /// is this cycle: no line kept from the last cycle, which another track, pass, nudge, way along the pass,
     /// radius or an edit can make out of date before the guards run. Only such a turn keeps the implement off a
     /// hard fence or out of a hard obstacle from where it starts; with any other the look is left whole, and so it
@@ -3083,8 +3085,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
 
     /// <summary>As <see cref="LookToTurnToJoin(double, double, double, double)"/>, given the turn planned
     /// (<paramref name="turn"/>). The way the turn sets off is from its first point to the first one
-    /// <see cref="TurnSetOffM"/> or more from it (points at one place give none: the look is left whole).
-    /// Pure; allocates nothing. Fork only.</summary>
+    /// <see cref="TurnSetOffM"/> or more from it (points at one place give none, and a point on the way that is no
+    /// number leaves the look whole). Pure; allocates nothing. Fork only.</summary>
     internal static double LookToTurnToJoin(double look, List<Vec3>? turn, double easting, double northing, double heading)
     {
         if (turn is not { Count: > 1 } path)
@@ -3096,12 +3098,17 @@ public sealed class GpsPipelineService : IGpsPipelineService
             de = path[i].Easting - start.Easting;
             dn = path[i].Northing - start.Northing;
             len = Math.Sqrt(de * de + dn * dn);
+            if (!double.IsFinite(len))
+                return look;
         }
-        if (!(len >= TurnSetOffM) || !double.IsFinite(len))
+        if (!(len >= TurnSetOffM))
             return look;
         de /= len;
         dn /= len;
-        if (!(Math.Sin(heading) * de + Math.Cos(heading) * dn > 0))
+        if (!(Math.Sin(heading) * de + Math.Cos(heading) * dn >= JoinWithinCos))
+            return look;
+        double before = (start.Easting - easting) * de + (start.Northing - northing) * dn;
+        if (!(before >= 0))
             return look;
         double ahead = HardFenceGuard.AheadOf(start, easting, northing, heading);
         if (!(ahead >= 0) || ahead >= look)
@@ -3115,6 +3122,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// enough that a turn that bends at once is still measured along its pass (0.1 m into an arc of 4.3 m turns
     /// 0.7°). Fork only.</summary>
     internal const double TurnSetOffM = 0.1;
+
+    /// <summary>The largest angle between the tractor's heading and the way a turn sets off at which the tractor
+    /// still joins the turn by driving on (<see cref="LookToTurnToJoin(double, List{Vec3}, double, double,
+    /// double)"/>): further round, its way crosses the turn's way in within the 1.5 m it may be beside it and runs
+    /// on past it. A turn joined from its pass sets off along it, a degree or two off. Fork only.</summary>
+    internal const double JoinWithinDeg = 45;
+
+    private static readonly double JoinWithinCos = Math.Cos(JoinWithinDeg * Math.PI / 180.0);
 
     /// <summary>A trailed or TBT implement for the guards' look-ahead to pull along the curve steered
     /// (<see cref="HardFenceGuard.Trail"/>), with the tank's heading now; null for a fixed one.</summary>

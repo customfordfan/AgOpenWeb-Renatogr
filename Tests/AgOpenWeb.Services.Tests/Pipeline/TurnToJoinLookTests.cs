@@ -17,8 +17,9 @@ namespace AgOpenWeb.Services.Tests.Pipeline;
 /// the way it sets off). With the search planner a turn driven wide was handed back far off the next pass or facing
 /// back, the next turn's start was behind the tractor or beside it, and the look stopped there and looked nowhere
 /// (the beta robot, 13 Dec 2026). Sourcery on fork #681: a start behind the tractor or beside its way, a tractor and
-/// a start on two sides of a line, and (its third review) every way a line kept from the last cycle could be out
-/// of date, which the turn's own way in does away with. Fork only.
+/// a start on two sides of a line, (its third review) every way a line kept from the last cycle could be out of
+/// date, which the turn's own way in does away with, and (its fourth) a tractor past the start along the way in or
+/// crossing it at a large angle, and a point that is no number on the way the turn sets off. Fork only.
 /// </summary>
 [TestFixture]
 public class TurnToJoinLookTests
@@ -77,13 +78,26 @@ public class TurnToJoinLookTests
             "going back down the pass, the tractor never joins the turn planned at the far end");
 
     [Test]
-    public void The_way_along_is_judged_within_a_right_angle()
+    public void The_way_along_is_judged_within_45_degrees()
     {
-        // A turn setting off north from 4 m ahead of the tractor, the tractor turned 80° and 100° from north: its
-        // look measured along its own heading, so the start is ahead of it only a little.
+        // A turn setting off north from 4 m ahead of the tractor, the tractor turned 40° and 50° from north: its look
+        // measured along its own heading. At 50° (80° too) the start is still a little ahead, but the tractor's way
+        // crosses the turn's way in and runs on past it.
         var turn = TurnFrom(0, 4);
-        Assert.That(LookFor(turn, heading: 80 * Math.PI / 180), Is.EqualTo(4 * Math.Cos(80 * Math.PI / 180)).Within(1e-9));
-        Assert.That(LookFor(turn, heading: 100 * Math.PI / 180), Is.EqualTo(Look));
+        Assert.That(LookFor(turn, heading: 40 * Math.PI / 180), Is.EqualTo(4 * Math.Cos(40 * Math.PI / 180)).Within(1e-9));
+        Assert.That(LookFor(turn, heading: 50 * Math.PI / 180), Is.EqualTo(Look));
+        Assert.That(LookFor(turn, heading: 80 * Math.PI / 180), Is.EqualTo(Look));
+    }
+
+    [Test]
+    public void A_tractor_past_the_start_along_its_way_in_leaves_the_look_whole()
+    {
+        // 0.5 m past the start along the turn's way in and 1.4 m beside it, turned 44° towards it: the start is 0.6 m
+        // ahead along the tractor's heading, but the tractor has gone by the turn's start.
+        Assert.That(LookFor(TurnFrom(0, 4), e: -1.4, n: 4.5, heading: 44 * Math.PI / 180), Is.EqualTo(Look));
+        // 0.5 m before it, the same: joined.
+        Assert.That(LookFor(TurnFrom(0, 4), e: -1.4, n: 3.5, heading: 44 * Math.PI / 180),
+            Is.EqualTo(1.4 * Math.Sin(44 * Math.PI / 180) + 0.5 * Math.Cos(44 * Math.PI / 180)).Within(1e-9));
     }
 
     [Test]
@@ -128,5 +142,10 @@ public class TurnToJoinLookTests
         Assert.That(LookFor(TurnFrom(0, 4), heading: double.NaN), Is.EqualTo(Look));
         Assert.That(LookFor(new List<Vec3> { new(0, 4, 0), new(double.NaN, 6, 0) }), Is.EqualTo(Look));
         Assert.That(LookFor(new List<Vec3> { new(0, 4, 0), new(0, double.PositiveInfinity, 0) }), Is.EqualTo(Look));
+        // A point that is no number on the way the turn sets off, before a good one: the turn is not trusted.
+        Assert.That(LookFor(new List<Vec3> { new(0, 4, 0), new(double.NaN, 4.05, 0), new(0, 6, 0), new(2, 8, 0) }),
+            Is.EqualTo(Look));
+        Assert.That(LookFor(new List<Vec3> { new(0, 4, 0), new(double.PositiveInfinity, 4.05, 0), new(0, 6, 0) }),
+            Is.EqualTo(Look));
     }
 }
