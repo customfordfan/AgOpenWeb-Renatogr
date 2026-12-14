@@ -2458,7 +2458,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // no turn there and nothing ahead of the tractor (5b'). A 6 m implement was driven 50 m
         // with its end 2 m inside a hard obstacle a metre beside the pass (the beta robot on Quinta
         // Torta, simulator). There an implement already in the obstacle counts too, and a turn
-        // planned ahead keeps the implement out from where it starts, as at the fence. Fork only.
+        // planned ahead keeps the implement out from where it starts, so the look on the line stops
+        // at its start, as at the fence, but only while the tractor can join that turn
+        // (LookToTurnToJoin); for any other turn the whole look is taken. Fork only.
         // Off the line an implement already in a hard obstacle counts whatever was chosen at it (no
         // bend keeps it out of a Go around one there), and a tractor pulling away looks at least
         // HardFenceGuard.MinLookAhead ahead: two seconds of travel at 1 km/h are 0.56 m, under the
