@@ -3184,7 +3184,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// the cycle AutoSteer joins a new line, whatever the mode (<see cref="_lineEntryPath"/> is the
     /// way, if one is driven). With the U-turn skip mode "Ignore worked tracks"
     /// (<paramref name="skipWorked"/>), AutoSteer engaged in the headland joins the nearest pass
-    /// still to do that it can drive onto straight, whatever the mode (<see cref="NearestOpenPassEntry"/>).
+    /// still to do that it can drive onto straight, whatever the mode (<see cref="NearestOpenPassEntry"/>),
+    /// unless the tractor is lined up on the pass shown (<see cref="LinedUpOnPass"/>).
     /// </summary>
     private bool UpdateLineEntry(in PipelineIntentBatch intents, ConfigurationStore config, bool autoSteerEngaged,
         Models.Track.Track? track, int passNumber, double nudgeOffset, List<Vec3>? headlandLine, Boundary? boundary,
@@ -3249,8 +3250,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // way through the headland reaches straight, not the pass under the tractor. Renato on Tapada
         // da Casa: "go to the nearest clean pass you can get onto the line well; if it means going in
         // very crooked, avoid that one". A lateral move or another track is the operator's own
-        // choice of pass and is left alone. Fork only.
-        if (forkWays && engagedNow && !snapped && skipWorked && canPlan && InHeadland(boundary!, headlandLine!, e, n))
+        // choice of pass and is left alone, and so is the pass the operator has lined the tractor up
+        // on (LinedUpOnPass), worked or not: the rest of this goes on as without the skip mode.
+        // Fork only.
+        if (forkWays && engagedNow && !snapped && skipWorked && canPlan && InHeadland(boundary!, headlandLine!, e, n)
+            && !LinedUpOnPass(config, track!, passNumber, nudgeOffset, headlandLine!, e, n, headingRad))
         {
             // The snake's view of the field (its tests, on the turn line and the crop as a turn has them).
             var snakeView = new YouTurnStateMachine.TickContext(
@@ -3329,6 +3333,27 @@ public sealed class GpsPipelineService : IGpsPipelineService
             _lineEntryOffer = null;
         }
         return joined;
+    }
+
+    /// <summary>
+    /// The operator has lined the tractor up on pass <paramref name="passNumber"/>, the one shown, to
+    /// drive into the crop (<see cref="YouTurnCreationService.IsLinedUpOn"/>): within a pass width of
+    /// it, heading within <see cref="YouTurnCreationService.LineEntryLinedUpDeg"/> of it, the crop
+    /// ahead. Engaged in the headland with "Ignore worked tracks", AutoSteer then keeps that pass,
+    /// worked or not, instead of joining the nearest one still to do (<see cref="NearestOpenPassEntry"/>).
+    /// Renato on Tapada da Casa (15 Dec 2026): engaged 23 to 36 degrees off the pass he had turned
+    /// onto, 6 to 10 m before the crop, no way in fitted at the U-turn radius, so AutoSteer joined a
+    /// pass 1 to 6 over; he steered it back and engaged again, several times. Lined up on a pass
+    /// already sown, it went to the next pass still to do too. Fork only.
+    /// </summary>
+    private bool LinedUpOnPass(ConfigurationStore config, Models.Track.Track track, int passNumber, double nudgeOffset,
+        List<Vec3> headlandLine, double e, double n, double headingRad)
+    {
+        double width = config.ActualToolWidth - config.Tool.Overlap;
+        double passRunOn = track.IsABLine || track.IsClosed ? 0 : LineEntryExtension;
+        return _youTurnStateMachine.IsLinedUpOn(new Vec3(e, n, headingRad),
+            sameWay => EntryPassLine(config, track, passNumber, nudgeOffset, sameWay),
+            headlandLine, Math.Max(LineEntryOnLineMin, width), passRunOn);
     }
 
     /// <summary>Passes looked at either side of the one under the tractor for one still to do.</summary>

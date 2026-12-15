@@ -1082,6 +1082,14 @@ public sealed partial class YouTurnStateMachine
         _creation.PlanLineEntry(pivot, passFor, headlandLine, boundary, onLineWithin, passRunOn);
 
     /// <summary>
+    /// Is the tractor lined up on the pass, to drive into the cultivated area along it (fork only):
+    /// <see cref="YouTurnCreationService.IsLinedUpOn"/>.
+    /// </summary>
+    public bool IsLinedUpOn(Vec3 pivot, Func<bool, IReadOnlyList<Vec3>?> passFor, IReadOnlyList<Vec3> headlandLine,
+        double within, double passRunOn = 0) =>
+        _creation.IsLinedUpOn(pivot, passFor, headlandLine, within, passRunOn);
+
+    /// <summary>
     /// No U-turn was made at the end of the pass ahead, the last time one was tried (fork only; not
     /// <c>NoTurnAtThisEnd</c>, the planner's message in YouTurnStateMachine.Planned.cs): the
     /// way through the headland is looked for then (<see cref="YouTurnCreationService.PrepareHeadlandWay"/>).
