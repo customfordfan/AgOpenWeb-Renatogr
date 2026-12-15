@@ -448,9 +448,10 @@ public class NearestOpenPassEntryTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(_passBefore, Is.AnyOf(0, 1), "a worked pass");
-            Assert.That(first.Guidance!.HowManyPathsAway, Is.Not.AnyOf(-1, 0, 1), "a pass still to do");
-            Assert.That(first.PassNotice, Does.Contain("the nearest one still to do"));
+            Assert.That(_passBefore, Is.EqualTo(0), "the worked pass 1R");
+            // 2L and 3R are both two passes over; the search takes 2L here, as it did before lined up was looked at.
+            Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(-2), "2L, the nearest still to do");
+            Assert.That(first.PassNotice, Does.Contain("2L, the nearest one still to do"));
         });
     }
 
