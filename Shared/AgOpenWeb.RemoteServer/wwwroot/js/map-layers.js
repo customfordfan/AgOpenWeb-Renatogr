@@ -120,9 +120,10 @@ function drawSatelliteSk(canvas) {
   for (const [img, tx, ty] of ready) drawSatTileSk(canvas, img, tx, ty, z);
 }
 // Coverage offscreen → SkImage, re-snapshotted only when the cell grid changed
-// (cov.dirty). The world blit uses Linear (bilinear) sampling so the cell-grid edge
-// reads smooth instead of stair-stepped; see the blit call below for the mip-free
-// rationale. The snapshot lives on the cov object so a new coverage-init naturally
+// (cov.dirty). The world blit uses Linear (bilinear) sampling, cut where half painted
+// (drawCoverageSharpSk), so the cell-grid edge reads smooth and sharp instead of
+// stair-stepped; see the blit call below for the mip-free rationale. The snapshot
+// lives on the cov object so a new coverage-init naturally
 // starts with a fresh (null) image.
 // Fallback-path throttle (2D canvas → full re-upload): cap the expensive whole-texture
 // rebuild at ~4 Hz. The GPU render-target path below has no such cost.
@@ -295,9 +296,10 @@ function drawCoverageSk(canvas) {
   const maxE = cov.originE + cov.width * cs, maxN = cov.originN + cov.height * cs;
   if (drawCoverageWorkSk(canvas, minE, minN, maxE, maxN)) return;
   if (drawCoverageSharpSk(canvas, minE, minN, maxE, maxN)) return;
-  // Bilinear (Linear), mip-free: smooths the cell-grid stair-step at the worked-area edge
-  // without the per-update mip-regen cost. The surface is cleared to premultiplied
-  // TRANSPARENT, so the boundary fades cleanly to transparent (no dark fringe).
+  // A screen that draws on the CPU, or no shader: bilinear (Linear), mip-free: smooths the
+  // cell-grid stair-step at the worked-area edge without the per-update mip-regen cost. The
+  // surface is cleared to premultiplied TRANSPARENT, so the boundary fades cleanly to
+  // transparent (no dark fringe).
   drawImageWorldSk(canvas, cov.skImg, minE, minN, maxE, maxN, CK.FilterMode.Linear, CK.MipmapMode.None);
 }
 
@@ -318,33 +320,46 @@ function covEdgeSoftness() {
   const pxPerCell = cov.cellSize * pxPerM * dpr;
   return Math.min(1 - COV_HALF, Math.max(0.005, 0.5 / Math.max(pxPerCell, 1e-6)));
 }
-let covPlainPaint = null, covNoTex = null;
-// The painted area in its plain colour, cut sharp (mode 2 of COV_WORK_SKSL). False when the screen draws on the CPU or
-// the shader is not there: then the image is drawn with bilinear sampling, as before.
+let covPlainPaint = null, covNoTex = null, covShaderFailed = false;
+// A shader draw of the painted area that failed (made or drawn) is said once: a failure that stays would say it every
+// frame. The frame then draws the image as before.
+function covShaderFailure(e) {
+  if (covShaderFailed) return;
+  covShaderFailed = true;
+  console.warn('painted area: the shader failed, drawn as before: ' + (e && e.message || e));
+}
+// The painted area in its plain colour, cut sharp (mode 2 of COV_WORK_SKSL). False when the screen draws on the CPU,
+// the shader is not there, or making or drawing it fails this frame: then the image is drawn with bilinear sampling,
+// as before.
 function drawCoverageSharpSk(canvas, minE, minN, maxE, maxN) {
   if (drawnByCpu() || !covWorkEffect()) return false;
   const img = cov.skImg, w = img.width(), h = img.height();
   if (!covNoTex) covNoTex = CK.Shader.MakeColor(CK.Color(0, 0, 0, 0), CK.ColorSpace.SRGB);
   if (!covPlainPaint) { covPlainPaint = new CK.Paint(); covPlainPaint.setAntiAlias(false); }
-  // The canvas, the paint and the shaders are put back whatever happens: skFrame catches a throw and draws the next
-  // frame on the same canvas (as drawCoverageEdgeSk), and a shader not deleted stays in CanvasKit's memory.
+  // The canvas, the paint and the shaders are put back whatever happens: a throw that left this draw would end the
+  // frame with renderSkia's own save still on the canvas, and skFrame draws the next frame on the same canvas (as
+  // drawCoverageEdgeSk); a shader not deleted stays in CanvasKit's memory.
   const saves = canvas.getSaveCount();
   let covSh = null, sh = null;
   try {
     covSh = img.makeShaderOptions(CK.TileMode.Decal, CK.TileMode.Decal, CK.FilterMode.Linear, CK.MipmapMode.None);
-    sh = covWorkFx.makeShaderWithChildren([2, 1, covEdgeSoftness()], [covSh, covNoTex]);
+    sh = covSh && covNoTex && covWorkFx.makeShaderWithChildren([2, 1, covEdgeSoftness()], [covSh, covNoTex]);
+    if (!sh) return false; // no shader this frame: a paint without one would fill the whole image
     covPlainPaint.setShader(sh);
     canvas.save();
     canvas.concat(perspM);
     canvas.concat([(maxE - minE) / w, 0, minE - camE, 0, -(maxN - minN) / h, maxN - camN, 0, 0, 1]);
     canvas.drawRect(CK.LTRBRect(0, 0, w, h), covPlainPaint);
+    return true;
+  } catch (e) {
+    covShaderFailure(e);
+    return false;
   } finally {
     canvas.restoreToCount(saves);
     covPlainPaint.setShader(null);
     if (sh) sh.delete();
     if (covSh) covSh.delete();
   }
-  return true;
 }
 
 // ---- The painted area's texture (Tool > Type > Painted area; fork only) ----
@@ -498,17 +513,26 @@ function drawCoverageWorkSk(canvas, minE, minN, maxE, maxN) {
   const s = 1 / (ppm * cs);
   const lm = [nE * s, f.dE * s, (oE - minE) / cs, -nN * s, -f.dN * s, (maxN - oN) / cs, 0, 0, 1];
   if (!covWorkPaint) { covWorkPaint = new CK.Paint(); covWorkPaint.setAntiAlias(false); }
-  const saves = canvas.getSaveCount(); // put back whatever happens, as in drawCoverageSharpSk
+  // Put back whatever happens, and false when the shader is not made or the draw throws this frame, as in
+  // drawCoverageSharpSk (the frame then tries the plain colour cut sharp, then the image as before).
+  const saves = canvas.getSaveCount();
   let covSh = null, texSh = null, sh = null;
   try {
     covSh = img.makeShaderOptions(CK.TileMode.Decal, CK.TileMode.Decal, CK.FilterMode.Linear, CK.MipmapMode.None);
     texSh = t.skImg.makeShaderOptions(CK.TileMode.Repeat, CK.TileMode.Repeat, CK.FilterMode.Linear, CK.MipmapMode.Linear, lm);
-    sh = covWorkFx.makeShaderWithChildren([look.mode, t.luma, covEdgeSoftness()], [covSh, texSh]);
+    sh = covSh && texSh && covWorkFx.makeShaderWithChildren([look.mode, t.luma, covEdgeSoftness()], [covSh, texSh]);
+    if (!sh) return false; // no shader this frame: a paint without one would fill the whole image
     covWorkPaint.setShader(sh);
     canvas.save();
     canvas.concat(perspM);
     canvas.concat([(maxE - minE) / w, 0, minE - camE, 0, -(maxN - minN) / h, maxN - camN, 0, 0, 1]);
     canvas.drawRect(CK.LTRBRect(0, 0, w, h), covWorkPaint);
+    covEdgeWork = { mode: look.mode, luma: t.luma, img: t.skImg,
+                    lm: [nE / ppm, f.dE / ppm, oE - camE, nN / ppm, f.dN / ppm, oN - camN, 0, 0, 1] };
+    return true;
+  } catch (e) {
+    covShaderFailure(e);
+    return false;
   } finally {
     canvas.restoreToCount(saves);
     covWorkPaint.setShader(null);
@@ -516,9 +540,6 @@ function drawCoverageWorkSk(canvas, minE, minN, maxE, maxN) {
     if (texSh) texSh.delete();
     if (covSh) covSh.delete();
   }
-  covEdgeWork = { mode: look.mode, luma: t.luma, img: t.skImg,
-                  lm: [nE / ppm, f.dE / ppm, oE - camE, nN / ppm, f.dN / ppm, oN - camN, 0, 0, 1] };
-  return true;
 }
 // Crisp worked-area edge — the server-fed vector perimeter (only segments that don't adjoin
 // another pass), drawn in the coverage colour over the raster so the soft alpha-AA feather
@@ -526,7 +547,7 @@ function drawCoverageWorkSk(canvas, minE, minN, maxE, maxN) {
 // sends the line 0.3 m inside the swept edge (EDGE_STROKE_WIDTH in CoverageMapService), so the
 // band ends at the edge of the tool, and its ends are square so it doesn't run past the ends of
 // a pass either (#325). Lines are cut at the near plane (see below). Reloaded fields have no
-// perimeter (graceful fall back to feather).
+// perimeter: the painted area's own cut (drawCoverageSharpSk) keeps their edge sharp, a CPU screen's feathers.
 // One mesh, not a stroke per line (fork only): Skia strokes an anti-aliased path through a CPU
 // mask the size of its box on the screen, every frame, and the edge of a job painted live
 // grows with the job: a tester's sprayer in an olive grove had 7 to 3 frames a second with
