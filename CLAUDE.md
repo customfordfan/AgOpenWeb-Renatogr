@@ -184,6 +184,25 @@ installs at AgOpenGPS's 1.0 s on / 0.5 s off (`ToolConfig.DefaultLookAheadOn/Off
 assumes a sprayer's valves take; saved profiles keep their own.
 The control loop sends the PGNs at 100 Hz, PGN 229 every tick whatever the section count (the
 ISOBUS task controller reads sections from 229 only).
+**PGN 229's tip speeds** (fork only): bytes 13 and 14 (Lspeed, Rspeed) are the implement's left and right tips' speed in
+tenths of m/s, as AgOpenGPS's `tool.farLeftSpeed` / `farRightSpeed`, for a rate controller's or planter drive's turn
+compensation. `ControlTick` samples the left edge of section 1 and the right edge of the last section where the tick
+placed the sections (`ToolTipSpeeds`, Models/Sections: the way over 0.1 s of the motion clock, at most 1.62 times the
+tractor's speed, backwards or under 0.1 m/s told as 0.1, 0.3 of each sample taken in, a gap over 1 s started afresh) and
+hands them to AutoSteer (`SetToolTipSpeeds`). Both bytes were the
+tractor's speed in km/h × 10: the same on both sides in a bend and 3.6 times AgOpenGPS's figure (a tester's turn
+compensation, 16 Dec 2026; official develop the same). After Sourcery's review of fork #689 (16 Dec 2026): the tips are
+given as their distances across the implement (section 1's left edge and the last one's right edge plus `WorkSideShift`),
+and a distance changed (a plough changing side, the widths or the offset changed) starts again from there, never read as
+speed; a look that is no number, or no sections, tells 0 (`Reset`); the speed told is never under 0.1 m/s once a sample
+is taken (AgOpenGPS's average starts at 0, so its first seconds standing send 0); and the two bytes are one `ushort`,
+written and read once, so the GPS cycle's loopback copy never sends one tick's left with another's right. After its second
+review: the `ushort` is AutoSteer's own field (`_toolTipSpeedTenths`, given to `PgnBuilder.BuildSection64Pgn`), not in
+`VehicleState`, which a receiver's sentence parsed aside while the simulator is the source copies and puts back whole (it
+put back the pair from before a tick written in between); the first sample after a start again (a gap, a tip moved across,
+the first of all) is taken whole, nothing of the speeds before blended in; a tick with no pose resets them; and a sample is
+due a microsecond early (looks 0.1 s apart read 0.3 - 0.2 as under 0.1 s and put every other sample off a look). Tests:
+`ToolTipSpeedsTests` (Models), `ToolTipSpeedPgnTests`.
 A section away from the fence is "all inside" without the edge tests: `PolygonClearGrid` (10 m cells,
 built with the polygon's index) holds, for each cell inside the polygon, how many whole cells lie
 between it and the nearest cell an edge runs through, and the quick answer of

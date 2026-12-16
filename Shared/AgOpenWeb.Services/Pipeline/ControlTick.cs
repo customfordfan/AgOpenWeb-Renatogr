@@ -5,6 +5,8 @@
 using System;
 using System.Threading;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Sections;
+using AgOpenWeb.Models.Timing;
 using AgOpenWeb.Services.Interfaces;
 
 namespace AgOpenWeb.Services.Pipeline;
@@ -82,6 +84,8 @@ public sealed class ControlTick
     private readonly IAutoSteerService _autoSteerService;
     private readonly IPositionEstimator? _positionEstimator;
     private readonly Implement.ImplementSectionHeading? _implementHeading;
+    // The implement's two tips' speed for PGN 229 (fork only): the tick's own, one tick at a time.
+    private readonly ToolTipSpeeds _tipSpeeds = new();
 
     /// <param name="implementHeading">A trailed implement's sections placed where its own GPS puts it (fork only; none:
     /// always the model's). The container gives the one registered in <c>BackendServices</c>, the
@@ -154,11 +158,36 @@ public sealed class ControlTick
                 toolHeading,
                 p.Heading,
                 p.SpeedMps);
+            SampleTipSpeeds(toolPosition, toolHeading, p.SpeedMps, timestampTicks);
+        }
+        else
+        {
+            // No pose: no tips, so the speeds measured before are not sent on (Sourcery on fork #689).
+            _tipSpeeds.Reset();
         }
         // Hand this tick's section bits to the sender (#311). The GPS cycle writes them
         // too, but only once per fix; an edge decided here, or a section button tapped
         // between fixes, must not wait for the next one.
         _autoSteerService.SetSectionBits(_sectionControlService.GetSectionBits64());
+        _autoSteerService.SetToolTipSpeeds(_tipSpeeds.LeftMps, _tipSpeeds.RightMps);
         _autoSteerService.SendPgnsForControlTick();
+    }
+
+    // The implement's left and right tips' speed (PGN 229 bytes 13 and 14, as AgOpenGPS; fork only): the left edge of
+    // section 1 and the right edge of the last section where this tick put the sections (a trailed implement's own GPS,
+    // the side a plough works, the tool offset all in), timed on the motion clock the tick runs on. No sections: none.
+    private void SampleTipSpeeds(Vec3 toolPosition, double toolHeading, double speedMps, long timestampTicks)
+    {
+        var sections = _sectionControlService.SectionStates;
+        int last = Math.Min(_sectionControlService.NumSections, sections?.Count ?? 0) - 1;
+        if (sections is null || last < 0)
+        {
+            _tipSpeeds.Reset();
+            return;
+        }
+        double shift = _sectionControlService.WorkSideShift;
+        _tipSpeeds.Sample(new Vec2(toolPosition.Easting, toolPosition.Northing), toolHeading,
+            sections[0].PositionLeft + shift, sections[last].PositionRight + shift, speedMps,
+            _sectionControlService.IsReversing, timestampTicks / (double)Clock.Current.Frequency);
     }
 }
