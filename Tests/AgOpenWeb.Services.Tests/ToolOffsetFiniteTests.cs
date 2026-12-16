@@ -16,9 +16,9 @@ namespace AgOpenWeb.Services.Tests;
 /// The tool offset (<see cref="ToolConfig.Offset"/>) is always a number. A profile file may hold NaN and the
 /// infinities (the profile readers take named floating-point literals, and an AgOpenGPS file is parsed as text), and a
 /// screen sends finite numbers only, so only a file edited by hand gave one. Read, it made every GPS cycle throw (the
-/// offset curve's bend test) or held the cycle in a loop of int.MaxValue points (the hard obstacle guard). Now each
-/// profile reader holds it to the settings page's range, 0 for one that is no number, and the setting itself never
-/// keeps one. Fork only.
+/// offset curve's bend test) or held the cycle in a loop of int.MaxValue points (the hard obstacle guard), as a huge
+/// finite one did too. Now each profile reader holds it to the settings page's range, 0 for one that is no number, and
+/// the setting itself keeps nothing else, whoever sets it. Fork only.
 /// </summary>
 [TestFixture]
 public class ToolOffsetFiniteTests
@@ -46,6 +46,32 @@ public class ToolOffsetFiniteTests
 
         tool.Offset = -2.5;
         Assert.That(tool.Offset, Is.EqualTo(-2.5), "a number is kept as it is");
+    }
+
+    // Set by code, not through a screen or a profile reader: a huge offset held the hard obstacle guard in a loop of
+    // int.MaxValue points as an infinite one did (Sourcery on fork #688).
+    [TestCase(double.MaxValue, 25.0)]
+    [TestCase(-double.MaxValue, -25.0)]
+    [TestCase(1e6, 25.0)]
+    [TestCase(30.0, 25.0)]
+    [TestCase(-30.0, -25.0)]
+    [TestCase(25.0, 25.0)]
+    [TestCase(-25.0, -25.0)]
+    [TestCase(24.5, 24.5)]
+    public void The_setting_holds_an_offset_to_the_settings_range_whoever_sets_it(double offset, double kept)
+    {
+        var tool = new ToolConfig { Offset = offset };
+        Assert.That(tool.Offset, Is.EqualTo(kept));
+    }
+
+    [Test]
+    public void The_settings_page_refuses_what_the_setting_would_not_keep()
+    {
+        var store = new ConfigurationStore();
+        Assert.That(VehicleToolLimits.Check("tool.offset", "25", store), Is.Null, "the furthest kept is taken");
+        Assert.That(VehicleToolLimits.Check("tool.offset", "-25", store), Is.Null);
+        Assert.That(VehicleToolLimits.Check("tool.offset", "25.01", store), Is.Not.Null, "further is refused");
+        Assert.That(VehicleToolLimits.Check("tool.offset", "-25.01", store), Is.Not.Null);
     }
 
     [TestCase("NaN", 0.0)]
