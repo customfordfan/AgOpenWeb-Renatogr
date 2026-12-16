@@ -97,6 +97,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private readonly object _stateLock = new();
 
     private bool _autoSteerEngaged;
+    // How many times AutoSteer has come on (off to on in SetAutoSteerEngaged): the in-turn fence check measures a turn
+    // AutoSteer came on again in from then, also after a guard of the cycle switched it off (it writes the field, so
+    // no reset is pending) and a screen switched it on again before the next cycle (fork only).
+    private long _engagements;
     private Models.Track.Track? _activeTrack;
 
     // Going round obstacles chosen as Go around: the pass bent round them (GoAroundPasses), one
@@ -186,12 +190,28 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private double _sideStepNudge;
     private Models.Track.Track? _sideStepTrack;
 
+    // ── A hard fence while a U-turn is driven (fork only) ───────────────
+    // How far each point of the implement was over the hard outer fence when the U-turn now driven
+    // started with AutoSteer on (FenceInTurnWatch); forgotten with no turn driven, AutoSteer off
+    // (also off and on again between two cycles: TakeHostChanges) or no hard fence. Cycle-owned.
+    private readonly FenceInTurnWatch _fenceInTurn = new();
+
     // ── The way through the headland at a dead end (fork only) ──────────
     // No U-turn at the end of the pass ahead: a way on through the headland to a pass still to do,
     // looked for in the background, offered or driven (HeadlandWayStep). Driven, it is the way onto
     // a line above (_lineEntryPath). Cycle-owned.
     private readonly HeadlandWayStep _headlandWay;
     private readonly Func<HeadlandWayInput?> _prepareHeadlandWay;
+
+    /// <summary>AutoSteer off when a U-turn driven wide of its path takes the implement more than
+    /// <see cref="HardFenceGuard.Margin"/> further over a hard fence than it was at the turn's start.</summary>
+    public const string FenceInTurnReason =
+        "AutoSteer off: the U-turn is taking the implement over the hard boundary. Steer by hand.";
+
+    /// <summary>AutoSteer off when, in a U-turn beside a hard fence, how far the implement is over it can't be measured
+    /// (a fence corner, a place or a heading that is no number).</summary>
+    public const string FenceInTurnUnreadReason =
+        "AutoSteer off: the implement's place against the hard boundary can't be read in this U-turn. Steer by hand.";
 
     /// <summary>AutoSteer off when it joins a line beside a hard fence and no S onto it keeps the implement inside.</summary>
     public const string SideStepNoRoomReason =
@@ -583,6 +603,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
     {
         lock (_stateLock)
         {
+            if (engaged && !_autoSteerEngaged) _engagements++;
             _autoSteerEngaged = engaged;
             // Reset guidance state when disengaging so we do global search on next engage.
             // The cycle's own state: the cycle resets it at its next start (TakeHostChanges).
@@ -702,6 +723,17 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // Copy to our own list so caller can mutate theirs safely
             _headlandLine = headlandLine != null ? new List<Vec3>(headlandLine) : null;
         }
+    }
+
+    /// <summary>
+    /// The alarm of a stop the cycle has already put in its result, best-effort: the audio service raises its sound to
+    /// its listeners on this thread, and one that threw ended the cycle before its result was published, so the screens
+    /// never heard that AutoSteer went off or why (Sourcery on fork #686). The failure is logged. Fork only.
+    /// </summary>
+    private void PlayStopAlarm(SoundEffect sound)
+    {
+        try { _audioService.Play(sound); }
+        catch (Exception ex) { _logger.LogWarning(ex, "[AutoSteer] The alarm {Sound} could not be played", sound); }
     }
 
     public void SetBoundary(Boundary? boundary)
@@ -1789,6 +1821,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
 
         // ── Step 3: the inputs, under the state lock ─────────────────────
         bool autoSteerEngaged;
+        long engagement;
         Models.Track.Track? track;
         int passNumber;
         double nudgeOffset;
@@ -1811,6 +1844,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         lock (_stateLock)
         {
             autoSteerEngaged = _autoSteerEngaged;
+            engagement = _engagements;
             track = _cycleTrack;
             // Stamp which track this cycle's pass number / nudge belong to, so the VM can
             // tell a mirror of the current track's values from a stale one right after a
@@ -1971,9 +2005,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // loop fed dead-reckoned pose at 100 Hz, causing the trailing-tool
         // atan2 baseline to thrash. Single writer now; we just read the
         // latest snapshot (lock-free, at most ~10 ms stale).
-        var toolPos = _toolPositionService.ToolPosition;
+        // Fork: the place, the heading and whether there is one are read once, from one update
+        // (IToolPositionService.Pose), and every check of the cycle goes by that read: read one after the
+        // other, or again by each check, the control loop could publish between them, and the checks would
+        // judge two places (Sourcery on fork #686).
+        var toolPose = _toolPositionService.Pose;
+        var toolPos = toolPose.Position;
         var hitchPos = _toolPositionService.HitchPosition;
-        double toolHeading = _toolPositionService.ToolHeading;
+        double toolHeading = toolPose.Heading;
         bool isToolReady = _toolPositionService.IsToolPositionReady;
         double toolWidth = config.ActualToolWidth;
 
@@ -2148,7 +2187,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // (Couto da Ribeira, 20 Nov 2026). The fence guard keeps watching the implement.
                 if (atLook && !youTurnEnabled && turnLine is { Count: >= 3 })
                     atLook = !_headlandEntryTurnLineIndex.Contains(turnLine, driftedEasting, driftedNorthing)
-                        || (_toolPositionService.HasPosition && !_headlandEntryTurnLineIndex.Contains(turnLine, toolPos.Easting, toolPos.Northing));
+                        || (toolPose.HasPosition && !_headlandEntryTurnLineIndex.Contains(turnLine, toolPos.Easting, toolPos.Northing));
                 if (atLook && !turnHere
                     && (!_headlandEntryTurnSeen || _headlandEntryNoTurnCycles > HeadlandEntryTurnWait))
                 {
@@ -2417,7 +2456,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (autoSteerEngaged && !_poseStep.IsReverse && !_uTurnStep.IsExecuting
             && _guidance.LastLineSteerAngle is double lastSteer
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } hardOuter
-            && _toolPositionService.HasPosition
+            && toolPose.HasPosition
             && hardOuter.IsPointInside(driftedEasting, driftedNorthing))
         {
             double lookAhead = HardFenceGuard.LookAheadSeconds * Math.Abs(pos.Speed);
@@ -2443,6 +2482,77 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 _audioService.Play(SoundEffect.UTurnTooClose);
             }
         }
+
+        // (5b'''') While a U-turn is driven the guard above is off: the turn was planned to keep the
+        // implement the U-turn distance inside a hard fence. A turn driven wide of its path (wheels
+        // slower than the turn asks, a slope, a turn started off its path) had nothing to stop it: the
+        // beta robot (Tapada da Casa, simulator, the night of 15 Dec 2026, an 8 m front boom) had a
+        // planner turn driven wide take the boom 2.3 m over the fence with AutoSteer on, until the turn
+        // was handed back and the guard above stopped it. Now a point of the implement more than
+        // HardFenceGuard.Margin further over the fence than it was when the turn started takes AutoSteer
+        // off with the alarm, and so does an implement whose place against the fence can't be measured
+        // (FenceInTurnWatch: each point held to its own start, the start measured afresh when the fence
+        // changes or AutoSteer has come on again; nothing looked at ahead, as the hard obstacle check below
+        // does in a turn, Sourcery on fork #317). Not measured while reversing (the start kept). With no
+        // tool position yet (before the tool's first update) nothing is measured, as by every guard here.
+        // The tool's place and heading are the cycle's one read of them (toolPose, step 8): read one after
+        // the other, the 100 Hz control loop could publish between them, one update's centre turned by the
+        // next one's heading (Sourcery on fork #686). Fork only.
+        if (autoSteerEngaged && _uTurnStep.IsExecuting
+            && boundary?.OuterBoundary is { IsHard: true, IsValid: true } turnFence
+            && toolPose is { HasPosition: true } turnTool)
+        {
+            if (!_poseStep.IsReverse)
+            {
+                // An offset that is not a finite number is not taken as 0 here: the centre is then not a finite number,
+                // which the watch reads as a place it can't read, and AutoSteer goes off (Sourcery on fork #686).
+                // The place carries no offset (ToolPositionService adds none: the section spans carry it, #446), so
+                // the centre is this one offset's, read once here for the centre and the key alike, whatever offset
+                // the update that worked the place out read; the stamp it publishes holds that one, so an offset
+                // changed between the two gives a start measured afresh now and once more at the next update, never a
+                // point placed by two offsets (Sourcery on fork #686).
+                double offset = config.Tool.Offset;
+                double turnHeading = turnTool.Heading;
+                var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,
+                    turnTool.Position.Northing - Math.Sin(turnHeading) * offset, turnTool.Position.Heading);
+                // The settings the centre was worked out with key the start too: the stamp the control loop
+                // published with the place, and the offset added here (an offset or a hitch changed in a turn moves
+                // every point at once, and the place takes the change only at the loop's next update; Sourcery on
+                // fork #686).
+                var verdict = _fenceInTurn.Look(turnFence, toolCentre, turnHeading, toolWidth / 2, engagement,
+                    HashCode.Combine(turnTool.Rig, offset));
+                // A point further over is measured against the start kept for the time AutoSteer was on when the
+                // cycle began (engagement). Switched off and on again since, by a screen while the cycle ran, it is
+                // another time on, and the operator's new engagement is not undone: the next cycle measures it from
+                // its own start (the watch forgot this one). A place that can't be read is no start's: it stops
+                // whatever (Sourcery on fork #686). Asked and switched off in one step, so no off and on again can
+                // come between the two. Switched off by a screen while the cycle ran and not on again, it is the
+                // operator's own stop: nothing is said for it, no reason and no alarm (Sourcery on fork #686).
+                bool stop = false;
+                if (verdict != FenceInTurnWatch.Verdict.Fine)
+                    lock (_stateLock)
+                    {
+                        stop = _autoSteerEngaged
+                            && (verdict == FenceInTurnWatch.Verdict.Unread || _engagements == engagement);
+                        if (stop) _autoSteerEngaged = false;
+                    }
+                if (stop)
+                {
+                    if (verdict == FenceInTurnWatch.Verdict.FurtherOver)
+                        _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m at that point when it started): AutoSteer off",
+                            _fenceInTurn.OverNow, _fenceInTurn.OverAtStart);
+                    else
+                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place, a heading or a tool offset that is not a finite number, a fence too big to copy or of more corners than one look measures, or an implement width of {Width} m): AutoSteer off",
+                            toolWidth);
+                    autoSteerEngaged = false;
+                    autoSteerDisengaged = true;
+                    disengageReason = verdict == FenceInTurnWatch.Verdict.FurtherOver ? FenceInTurnReason : FenceInTurnUnreadReason;
+                    PlayStopAlarm(SoundEffect.UTurnTooClose);
+                }
+            }
+        }
+        else
+            _fenceInTurn.Forget();
 
         // (5b'''') The same for a hard obstacle while AutoSteer is bringing the tractor onto a
         // line from the side (engaged off it, a lateral move, another track): on the line the pass
@@ -2482,7 +2592,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (autoSteerEngaged && !_poseStep.IsReverse
             && (turning || _guidance.LastLineSteerAngle is double)
             && boundary is { InnerBoundaries.Count: > 0 }
-            && _toolPositionService.HasPosition)
+            && toolPose.HasPosition)
         {
             double steerNow = _guidance.LastLineSteerAngle ?? 0;
             bool offLine = Math.Abs(_guidance.LastLineXte) > GoAroundOffLine;
@@ -2532,7 +2642,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // beyond it. Fork only.
         if (autoSteerEngaged && !_poseStep.IsReverse && hasTickableTrack
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } fenceAround
-            && _toolPositionService.HasPosition
+            && toolPose.HasPosition
             && HardFenceGuard.OutsideBy(fenceAround, driftedEasting, driftedNorthing) > OutsideFenceMargin
             && HardFenceGuard.OutsideBy(fenceAround,
                 toolPos.Easting + Math.Cos(toolHeading) * config.Tool.Offset,
