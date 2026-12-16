@@ -113,8 +113,10 @@ public class PlannedGoAroundTests
     }
 
     // From 5 m into pass 0 for as many turns, the tree's choice given: every fix's place, and whether a pass was
-    // bent for it.
-    private static (List<Vec2> Track, int BentFixes, List<(int From, int To)> Turns, List<string> Notices) DriveTrees(
+    // bent for it. AutoSteer stays on, but where the planner itself told the operator no turn fits at the tree ahead
+    // and the obstacle ahead with no turn before it takes AutoSteer off there (the fork's guard doing its work): the
+    // drive ends at that stop, which is returned.
+    private static (List<Vec2> Track, int BentFixes, List<(int From, int To)> Turns, List<string> Notices, string? Stop) DriveTrees(
         string rigName, ObstacleAction at, int turns)
     {
         using var rig = new PlannedTurnRig(Trees(rigName));
@@ -122,18 +124,29 @@ public class PlannedGoAroundTests
         rig.PutOn(0, rig.Planner!.Stretches(0)[0].Entry(Along.WithTrack) + 5, Along.WithTrack);
         var track = new List<Vec2>();
         int bent = 0;
+        string? stop = null;
         for (int i = 0; i < 6000; i++)
         {
             var r = rig.Fix();
             track.Add(rig.Position);
             if (!rig.Pipeline.GoAround.ByThePlanner) bent++;
-            Assert.That(rig.AutoSteerOn, Is.True, $"{at}: AutoSteer on at fix {i}: {r.DisengageReason}");
+            if (!rig.AutoSteerOn)
+            {
+                stop = r.DisengageReason;
+                Assert.That(stop, Does.EndWith("ahead and no U-turn before it. Steer by hand."), $"{at}: AutoSteer on at fix {i}: {stop}");
+                Assert.That(rig.Notices.Select(n => n.Text), Has.Some.Contains("No turn fits"),
+                    $"{at}: AutoSteer off at fix {i} only where the planner said no turn fits: {stop}");
+                break;
+            }
             if (rig.Turns.Count >= turns && r.YouTurn?.IsExecuting != true) break;
         }
-        Assert.That(rig.Turns, Has.Count.GreaterThanOrEqualTo(turns), $"{at}: {turns} turns driven");
-        return (track, bent, rig.Turns.Select(t => (t.From, t.To)).ToList(), rig.Notices.Select(n => n.Text).Distinct().ToList());
+        Assert.That(rig.Turns, Has.Count.GreaterThanOrEqualTo(stop == null ? turns : 1), $"{at}: {turns} turns driven, or the way round before a stop");
+        return (track, bent, rig.Turns.Select(t => (t.From, t.To)).ToList(), rig.Notices.Select(n => n.Text).Distinct().ToList(), stop);
     }
 
+    // Since official #1090 (16 Dec 2026: the way round an obstacle has no loop and works the pass up to it) the 12 m rig
+    // goes round the first tree onto the rest of pass 0, where the planner finds no turn at the next tree and says so;
+    // before, it turned onto pass -1 at the first tree. The drive is compared up to that stop.
     [TestCase("6m-r6", 8)]
     [TestCase("12m-r8", 6)]
     public void Each_planner_turn_s_last_fix_leaves_the_passes_unbent(string rigName, int turns)
@@ -155,6 +168,7 @@ public class PlannedGoAroundTests
             double apart = goRound.Track.Zip(uTurn.Track, (a, b) => Math.Sqrt(Math.Pow(a.Easting - b.Easting, 2) + Math.Pow(a.Northing - b.Northing, 2))).Max();
             Assert.That(apart, Is.LessThan(0.01), "the tractor's track is the same, fix for fix");
             Assert.That(goRound.Notices, Is.EqualTo(uTurn.Notices), "the operator is told the same");
+            Assert.That(goRound.Stop, Is.EqualTo(uTurn.Stop), "and stopped at the same place for the same reason, if at all");
             Assert.That(goRound.Notices.Where(n => n.Contains("No room to go around")), Is.Empty,
                 "no \"No room to go around\" with the planner going round the trees");
         });

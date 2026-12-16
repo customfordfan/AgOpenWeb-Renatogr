@@ -153,6 +153,9 @@ public sealed partial class YouTurnStateMachine
     // planned up to 2 km ahead, so one is nearly always planned: an obstacle changed to U-turn
     // or added after that was driven through, and one changed to drive through still turned.
     private long _plannedObstacleStamp;
+    // Each obstacle's own fingerprint then (ObstacleStamps), to tell the obstacles changed under the turn from the ones
+    // it was made with (ObstacleChangedUnderTurn). Fork only.
+    private long[] _plannedObstacles = Array.Empty<long>();
 
     // The steering the planned turn was made for: the U-turn radius, and the wheelbase and Max Steer Angle that
     // give the tightest turn AutoSteer steers (RadiusTighterThanSteered). A turn is planned up to 2 km ahead,
@@ -690,7 +693,7 @@ public sealed partial class YouTurnStateMachine
                 else if (fromHere.Count > 2 && !YouTurnCreationService.LeavesField(fromHere, ctx.Boundary))
                 {
                     turn.TurnPath = fromHere;
-                    _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
+                    StampObstacles(ctx.Boundary);
                     _plannedSteering = _cycleSteering;
                     turn.ArcStart = null;
                     turn.YouTurnCounter = 0;
@@ -1054,7 +1057,14 @@ public sealed partial class YouTurnStateMachine
     /// </summary>
     public void PlannerTurnPlanned(Boundary? boundary)
     {
-        if (boundary != null) _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(boundary);
+        if (boundary != null) StampObstacles(boundary);
+    }
+
+    // The obstacles as they are now are the ones the planned turn was made with: their fingerprint, and each one's.
+    private void StampObstacles(Boundary? boundary)
+    {
+        _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(boundary);
+        _plannedObstacles = YouTurnCreationService.ObstacleStamps(boundary);
     }
 
     /// <summary>
@@ -1063,14 +1073,24 @@ public sealed partial class YouTurnStateMachine
     /// obstacles: a turn being driven is not planned again (that could whip the steering in the
     /// arc), so the caller takes AutoSteer off with the alarm. Each change is judged once.
     /// Returns the obstacle's index in the inner boundaries, or -1.
+    /// Only the obstacles that changed are looked at (fork only, 16 Dec 2026), and those with no room to go round on
+    /// this pass (<paramref name="promoted"/>), which an edit elsewhere can make so: the others are the ones the turn was
+    /// made with. All were looked at, by this method's rules, and the search planner's way round a hard obstacle, which
+    /// keeps nearer it since official #1090 (no loop, the pass worked up to it), was judged as running into the obstacle
+    /// it goes round: an obstacle added anywhere under it took AutoSteer off naming that one, not the one added.
     /// </summary>
     public int ObstacleChangedUnderTurn(in TickContext ctx, YouTurnWorkingState turn, IReadOnlyList<int>? promoted = null)
     {
         if (!turn.IsExecuting || turn.TurnPath == null || ctx.Boundary == null) return -1;
         long stamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
         if (stamp == _plannedObstacleStamp) return -1;
-        _plannedObstacleStamp = stamp;
-        return _creation.RestOfTurnBlockedBy(turn.TurnPath, ctx.CurrentPosition, ctx.Boundary, turn.TurnAtObstacleIndex, promoted, turn.ArcStart);
+        var only = YouTurnCreationService.ChangedObstacles(ctx.Boundary, _plannedObstacles);
+        if (promoted != null)
+            foreach (int i in promoted)
+                if (!only.Contains(i)) only.Add(i);
+        StampObstacles(ctx.Boundary);
+        if (only.Count == 0) return -1;
+        return _creation.RestOfTurnBlockedBy(turn.TurnPath, ctx.CurrentPosition, ctx.Boundary, turn.TurnAtObstacleIndex, promoted, turn.ArcStart, only);
     }
 
     /// <summary>
@@ -1392,7 +1412,7 @@ public sealed partial class YouTurnStateMachine
         else if (path.Count > 2)
         {
             turn.TurnPath = path;
-            _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
+            StampObstacles(ctx.Boundary);
             _plannedSteering = _cycleSteering;
             turn.YouTurnCounter = 0;
             effects.SyncTurnPathToMap = true;
@@ -3552,7 +3572,7 @@ public sealed partial class YouTurnStateMachine
         turn.TurnAtObstacle = result.AtObstacle;
         _nearCropPlanned = result.NearCropGain > 0 ? result : null;
         turn.TurnAtObstacleIndex = result.AtObstacleIndex;
-        _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
+        StampObstacles(ctx.Boundary);
         _plannedSteering = _cycleSteering; // as read before it was built, not as the settings are now
         turn.YouTurnCounter = 0;
         // Where the work leaves the pass: the pivot's turn-off, or a front implement's when the
