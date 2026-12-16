@@ -610,4 +610,81 @@ public class HardFenceGuardTests
             Assert.That(() => HardFenceGuard.OverEach(Fence, new Vec3(0, 0, 0), 0, Reach, new double[32]), Throws.ArgumentException);
         });
     }
+
+    [Test]
+    public void A_notch_of_the_fence_between_two_points_looked_at_takes_no_point_more_than_half_a_step_over()
+    {
+        // The implement is looked at a point every 0.25 m (Sourcery on fork #686: a narrow notch of the fence between
+        // two points looked at is not seen). How far a place is outside changes by no more than the distance moved, so
+        // no point of the implement is more than half a step further over than the points looked at: a notch narrower
+        // than a step puts no point more than 0.125 m over, a quarter of the margin. Three notches 3 m deep, 0.10, 0.20
+        // and 0.24 m wide, in the north fence; the 8 m implement slid across them in 7 mm steps, each place measured
+        // also every 5 mm across, a point on its own against the whole outline.
+        var points = new System.Collections.Generic.List<BoundaryPoint>
+        {
+            new(-50, -50, 0), new(50, -50, 0), new(50, 50, 0),
+        };
+        foreach (var (x0, w) in new[] { (30.005, 0.24), (20.04, 0.20), (10.03, 0.10) })
+        {
+            points.Add(new BoundaryPoint(x0 + w, 50, 0));
+            points.Add(new BoundaryPoint(x0 + w, 47, 0));
+            points.Add(new BoundaryPoint(x0, 47, 0));
+            points.Add(new BoundaryPoint(x0, 50, 0));
+        }
+        points.Add(new BoundaryPoint(-50, 50, 0));
+        var notched = new BoundaryPolygon { Points = points, IsHard = true };
+
+        double worstMissed = 0, worstDense = 0, missedUnseen = 0;
+        for (double x = 5; x <= 35; x += 0.007)
+        {
+            var centre = new Vec3(x, 48.5, 0);
+            double looked = HardFenceGuard.Over(notched, centre, 0, Reach);
+            double dense = 0;
+            for (double a = -Reach; a <= Reach + 1e-9; a += 0.005)
+                dense = Math.Max(dense, HardFenceGuard.OutsideBy(notched, x + a, 48.5));
+            worstMissed = Math.Max(worstMissed, dense - looked);
+            worstDense = Math.Max(worstDense, dense);
+            if (looked == 0) missedUnseen = Math.Max(missedUnseen, dense);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(missedUnseen, Is.GreaterThan(0.04), "a notch between two points looked at is not seen");
+            Assert.That(worstMissed, Is.LessThanOrEqualTo(HardFenceGuard.ObstacleStep / 2 + 1e-9),
+                "no point is more than half a step further over than the points looked at");
+            Assert.That(worstDense, Is.LessThanOrEqualTo(0.12 + 1e-9), "no point in a notch is more than half its width over");
+            Assert.That(worstDense, Is.LessThan(HardFenceGuard.Margin), "a notch narrower than a step stops nothing");
+        });
+    }
+
+    [Test]
+    public void A_fence_of_more_corners_than_one_look_measures_is_not_walked_at_all()
+    {
+        // One walk of the outline from the first block's middle would already be past the limit, so the outline is not
+        // walked and its room not made: each point outside is no number, each point inside 0 (Sourcery on fork #686:
+        // the room for every corner was made and the outline walked before the limit was looked at). The limit is
+        // given small here, so the fence needs no millions of corners.
+        var fence = Jagged();
+        var atFence = new Vec3(0, 300, 0);
+        var scratch = new HardFenceGuard.OverScratch();
+        var over = new double[HardFenceGuard.PointsAcross(Reach)];
+        long before = HardFenceGuard.EdgesMeasured;
+        HardFenceGuard.OverEach(fence, atFence, 1.0, Reach, over, scratch, mostEdges: fence.Points.Count - 1);
+        long measured = HardFenceGuard.EdgesMeasured - before;
+        var alone = OneByOne(fence, atFence, 1.0, Reach);
+        bool outsideNaN = true, insideZero = true;
+        for (int i = 0; i < over.Length; i++)
+        {
+            if (alone[i] > 0) outsideNaN &= double.IsNaN(over[i]);
+            else insideZero &= over[i] == 0;
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(alone.Count(o => o > 0), Is.GreaterThan(0), "some of the implement over the fence");
+            Assert.That(alone.Count(o => o == 0), Is.GreaterThan(0), "some of it inside");
+            Assert.That(measured, Is.EqualTo(0), "no edge measured");
+            Assert.That(scratch.ToMiddle.Length, Is.EqualTo(0), "no room made for the corners");
+            Assert.That(outsideNaN, Is.True, "each point outside is no number");
+            Assert.That(insideZero, Is.True, "each point inside is 0");
+        });
+    }
 }

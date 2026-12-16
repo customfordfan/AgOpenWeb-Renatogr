@@ -201,7 +201,11 @@ public static class HardFenceGuard
     /// implement (<see cref="MostReach"/>). The implement as in <see cref="In"/>: the line <paramref name="reach"/>
     /// either side of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every
     /// <see cref="ObstacleStep"/> (<see cref="OverEach"/>), so a spike of the fence between the implement's two ends is
-    /// seen. Nothing is looked at ahead. A reach that is no number or below 0 is the centre alone. It allocates its
+    /// seen. How far a place is outside changes by no more than the distance moved, so no point of the implement is more
+    /// than half a step (0.125 m) further outside than the nearer of the two points looked at either side of it: a notch
+    /// of the fence narrower than a step, between two points inside, takes no point of the implement more than 0.125 m
+    /// over, and the in-turn check (each point against its own start) stops at most a step (0.25 m) past its margin
+    /// (Sourcery on fork #686). Nothing is looked at ahead. A reach that is no number or below 0 is the centre alone. It allocates its
     /// arrays: the in-turn check calls <see cref="OverEach"/> with its own. Fork only.
     /// </summary>
     public static double Over(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach)
@@ -275,6 +279,13 @@ public static class HardFenceGuard
     /// </summary>
     public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
         OverScratch? scratch = null)
+        => OverEach(outer, toolCentre, toolHeading, reach, over, scratch, MostEdgesPerLook);
+
+    /// <summary><see cref="OverEach(BoundaryPolygon, Vec3, double, double, Span{double}, OverScratch?)"/> with the most
+    /// edges one look measures given: the tests give a small one, so a fence of more corners than that needs no millions
+    /// of them. Fork only.</summary>
+    internal static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch, long mostEdges)
     {
         int points = PointsAcross(reach);
         if (over.Length < points) throw new ArgumentException($"room for {points} points needed", nameof(over));
@@ -306,6 +317,14 @@ public static class HardFenceGuard
             }
         }
         if (!anyOutside) return;
+        // A fence of more corners than one look measures is not walked at all, nor its room made: one walk of it from
+        // the first block's middle is already past the limit. Each point outside is NaN, a point inside stays 0 (the
+        // inside test reads the outline's index, built once, as every guard's does; Sourcery on fork #686).
+        if (pts.Count > mostEdges)
+        {
+            NotMeasured(each, 0);
+            return;
+        }
 
         scratch ??= new OverScratch();
         scratch.Hold(pts.Count);
@@ -318,7 +337,7 @@ public static class HardFenceGuard
             bool blockOutside = false;
             for (int i = first; i <= last && !blockOutside; i++) blockOutside = each[i] < 0;
             if (!blockOutside) continue;
-            if (measured + pts.Count > MostEdgesPerLook)
+            if (measured + pts.Count > mostEdges)
             {
                 NotMeasured(each, first);
                 return;
@@ -355,7 +374,7 @@ public static class HardFenceGuard
             for (int i = first; i <= last; i++)
             {
                 if (!(each[i] < 0)) continue;
-                if (measured + nearCount > MostEdgesPerLook)
+                if (measured + nearCount > mostEdges)
                 {
                     NotMeasured(each, i);
                     return;

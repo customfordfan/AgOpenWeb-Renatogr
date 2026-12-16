@@ -2504,7 +2504,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
         {
             if (!_poseStep.IsReverse)
             {
-                double offset = double.IsFinite(config.Tool.Offset) ? config.Tool.Offset : 0;
+                // An offset that is not a finite number is not taken as 0 here: the centre is then not a finite number,
+                // which the watch reads as a place it can't read, and AutoSteer goes off (Sourcery on fork #686).
+                double offset = config.Tool.Offset;
                 double turnHeading = turnTool.Heading;
                 var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,
                     turnTool.Position.Northing - Math.Sin(turnHeading) * offset, turnTool.Position.Heading);
@@ -2535,7 +2537,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                         _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m at that point when it started): AutoSteer off",
                             _fenceInTurn.OverNow, _fenceInTurn.OverAtStart);
                     else
-                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place or a heading that is no number, a fence of more corners than one look measures, or an implement width of {Width} m): AutoSteer off",
+                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place, a heading or a tool offset that is not a finite number, a fence of more corners than one look measures, or an implement width of {Width} m): AutoSteer off",
                             toolWidth);
                     autoSteerEngaged = false;
                     autoSteerDisengaged = true;

@@ -638,6 +638,34 @@ public class HardObstacleGuardPipelineTests
     }
 
     [Test]
+    public void A_tool_offset_that_is_not_a_finite_number_in_a_turn_is_a_place_that_cant_be_read_not_an_offset_of_0()
+    {
+        // The turn driven as planned keeps the boom inside the fence. An offset that is not a finite number put in
+        // the turn was taken as 0, and the boom was measured where an offset of 0 puts it: AutoSteer stayed on with
+        // the implement's real place unknown (Sourcery on fork #686). Now the centre is not a finite number and
+        // AutoSteer goes off. An infinite offset here: one that is no number (NaN) makes the cycle throw further
+        // on, where the line is offset (CurveProcessing), so its result is never published. The obstacle is soft: the
+        // hard obstacle check measures a hard one across the implement's whole reach, which an infinite offset makes
+        // endless.
+        Open(pass: 4, hard: false, hardFence: true);
+        bool set = false;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (!set && _results.Count > 0 && _results[^1].YouTurn is { IsExecuting: true })
+            {
+                set = true;
+                ConfigurationStore.Instance.Tool.Offset = double.PositiveInfinity;
+            }
+        });
+        Assert.Multiple(() =>
+        {
+            Assert.That(set, Is.True, "the offset was made infinite in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer stayed on with the implement's place unknown");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnUnreadReason));
+        });
+    }
+
+    [Test]
     public void An_alarm_that_cannot_be_played_does_not_keep_the_stop_in_a_turn_from_the_screens()
     {
         // The stop is told whatever the sound does: a sound that threw left the cycle without its result, so
