@@ -56,6 +56,7 @@ public class HardObstacleGuardPipelineTests
     private GpsService _gpsService = null!;
     private PipelineIntents _intents = null!;
     private ToolPositionService _toolPosition = null!;
+    private HookedToolPosition _hooked = null!;
     private GpsPipelineService _pipeline = null!;
     private List<GpsCycleResult> _results = null!;
 
@@ -96,8 +97,9 @@ public class HardObstacleGuardPipelineTests
             .Returns(ci => ci.ArgAt<double>(0));
         _audio = Substitute.For<IAudioService>();
         _intents = new PipelineIntents();
+        _hooked = new HookedToolPosition(toolPosition);
         _pipeline = new GpsPipelineService(
-            _gpsService, toolPosition, new TrackGuidanceService(),
+            _gpsService, _hooked, new TrackGuidanceService(),
             sectionControl, coverage, autoSteer,
             new YouTurnGuidanceService(),
             new YouTurnStateMachine(
@@ -699,6 +701,46 @@ public class HardObstacleGuardPipelineTests
     }
 
     [Test]
+    public void AutoSteer_off_and_on_again_while_the_cycle_runs_is_measured_from_then_not_switched_off()
+    {
+        // A screen switches AutoSteer off and on again after the cycle took its state and before the in-turn check
+        // switches it off: the check measured the boom against the start of the time AutoSteer was on before, and
+        // switched off the operator's new engagement (Sourcery on fork #686). Here the check reads the boom of that
+        // cycle a metre further north, over the fence, so the old start stops it at once; the new engagement is
+        // measured from its own start by the next cycle, and goes off only half a metre further over than then.
+        Open(pass: 4, hardFence: true);
+        bool switched = false, hookRan = false;
+        double overWhenOnAgain = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (hookRan && double.IsNaN(overWhenOnAgain))
+                overWhenOnAgain = _driving!.FenceOver;   // the cycle that measures the new engagement's start comes next
+            if (!switched && _driving!.FenceOverInTurn >= 0.3)
+            {
+                switched = true;
+                _hooked.OnPose = pose =>
+                {
+                    _hooked.OnPose = null;
+                    hookRan = true;
+                    _pipeline.SetAutoSteerEngaged(false);
+                    _pipeline.SetAutoSteerEngaged(true);
+                    return pose with { Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading) };
+                };
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hookRan, Is.True, "AutoSteer was switched off and on as the in-turn check read the boom");
+            Assert.That(overWhenOnAgain, Is.Not.NaN, "AutoSteer on again was switched off in the cycle it came on again");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenOnAgain + HardFenceGuard.Margin).And.LessThan(overWhenOnAgain + 0.8),
+                "half a metre further over than when the new engagement was first measured, a cycle's travel more at most");
+        });
+    }
+
+    [Test]
     public void A_U_turn_driven_wide_over_a_soft_fence_is_left_alone()
     {
         // A soft fence keeps nothing out: the same turn driven wide goes on over it, as before.
@@ -964,5 +1006,40 @@ public class HardObstacleGuardPipelineTests
             Assert.That(off.Last.DisengageReason, Is.EqualTo(hard.Last.DisengageReason));
             Assert.That(off.WorstIn, Is.EqualTo(hard.WorstIn), "off: kept out of it as from a hard one");
         });
+    }
+
+    /// <summary>The tool's position as the pipeline reads it, with a step run as the in-turn check reads the pose
+    /// (<see cref="OnPose"/>, which may give another pose): a screen's command arriving while the cycle runs.</summary>
+    private sealed class HookedToolPosition : IToolPositionService
+    {
+        private readonly IToolPositionService _inner;
+        public Func<ToolPose, ToolPose>? OnPose;
+
+        public HookedToolPosition(IToolPositionService inner) => _inner = inner;
+
+        public ToolPose Pose
+        {
+            get
+            {
+                var pose = _inner.Pose;
+                var hook = OnPose;
+                return hook == null ? pose : hook(pose);
+            }
+        }
+
+        public Vec3 ToolPosition => _inner.ToolPosition;
+        public Vec3 ToolPivotPosition => _inner.ToolPivotPosition;
+        public double ToolHeading => _inner.ToolHeading;
+        public bool HasPosition => _inner.HasPosition;
+        public Vec3 TankPosition => _inner.TankPosition;
+        public Vec3 HitchPosition => _inner.HitchPosition;
+        public bool IsToolPositionReady => _inner.IsToolPositionReady;
+        public void Update(Vec3 vehiclePivot, double vehicleHeading) => _inner.Update(vehiclePivot, vehicleHeading);
+        public (Vec3 left, Vec3 right) GetToolEdgePositions() => _inner.GetToolEdgePositions();
+        public Vec3 GetSectionPosition(int sectionIndex, double sectionLeft, double sectionRight)
+            => _inner.GetSectionPosition(sectionIndex, sectionLeft, sectionRight);
+        public (Vec3 left, Vec3 right) GetSectionEdgePositions(double sectionLeft, double sectionRight)
+            => _inner.GetSectionEdgePositions(sectionLeft, sectionRight);
+        public void ResetTrailingState(Vec3 vehiclePivot, double vehicleHeading) => _inner.ResetTrailingState(vehiclePivot, vehicleHeading);
     }
 }

@@ -5,6 +5,7 @@
 using System;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Models.Tool;
 
 namespace AgOpenWeb.Services.Pipeline;
@@ -186,58 +187,178 @@ public static class HardFenceGuard
         return worst;
     }
 
+    /// <summary>Half the widest implement the settings take: 64 sections of 50 m (<see cref="ToolConfig.MaxSections"/>,
+    /// <c>VehicleToolLimits</c>' section width). A reach past it is no implement: <see cref="Over"/> and
+    /// <see cref="OverEach"/> read it as no number, as its points could not be counted (an integer count of points
+    /// for a reach of a million kilometres ran over, and two points were looked at, a plausible distance that missed
+    /// the fence between them: Sourcery on fork #686). At a point every <see cref="ObstacleStep"/> it is 12 801 points
+    /// at most. Fork only.</summary>
+    public const double MostReach = ToolConfig.MaxSections * 50.0 / 2;
+
     /// <summary>
     /// How far outside <paramref name="outer"/> (a hard fence) the furthest point of the implement is now,
-    /// 0 with all of it inside; NaN for a place or a heading that is no number. The implement as in
-    /// <see cref="In"/>: the line <paramref name="reach"/> either side of <paramref name="toolCentre"/>, across
-    /// <paramref name="toolHeading"/>, a point every <see cref="ObstacleStep"/> (<see cref="OverEach"/>), so a spike
-    /// of the fence between the implement's two ends is seen. Nothing is looked at ahead. A reach that is no
-    /// number or below 0 is the centre alone. Fork only.
+    /// 0 with all of it inside; NaN for a place or a heading that is no number, and for a reach wider than any
+    /// implement (<see cref="MostReach"/>). The implement as in <see cref="In"/>: the line <paramref name="reach"/>
+    /// either side of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every
+    /// <see cref="ObstacleStep"/> (<see cref="OverEach"/>), so a spike of the fence between the implement's two ends is
+    /// seen. Nothing is looked at ahead. A reach that is no number or below 0 is the centre alone. It allocates its
+    /// arrays: the in-turn check calls <see cref="OverEach"/> with its own. Fork only.
     /// </summary>
     public static double Over(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach)
     {
-        int points = PointsAcross(reach);
+        var over = new double[PointsAcross(reach)];
+        OverEach(outer, toolCentre, toolHeading, reach, over);
         double worst = 0;
-        for (int i = 0; i < points; i++)
-            worst = Math.Max(worst, OverAt(outer, toolCentre, toolHeading, reach, i, points));
+        foreach (double o in over) worst = Math.Max(worst, o); // a NaN stays NaN
         return worst;
     }
 
     /// <summary>
     /// How many points across the implement <see cref="OverEach"/> looks at for that reach: one every
-    /// <see cref="ObstacleStep"/>, both ends included; 2 (both at the centre) for a reach that is no number or
-    /// not above 0. Fork only.
+    /// <see cref="ObstacleStep"/>, both ends included; 2 (both at the centre) for a reach that is no number, not
+    /// above 0 or wider than any implement (<see cref="MostReach"/>, which <see cref="OverEach"/> fills with NaN).
+    /// Fork only.
     /// </summary>
     public static int PointsAcross(double reach)
         => Math.Max(1, (int)Math.Ceiling(2 * ReachOf(reach) / ObstacleStep)) + 1;
 
+    /// <summary>Room for <see cref="OverEach"/>'s work, so a caller that looks every cycle allocates nothing: the
+    /// distance from a block's middle to each edge of the fence and the edges near enough to be a point's nearest.
+    /// Grown when a fence has more edges than it holds. One caller's: not shared between threads. Fork only.</summary>
+    public sealed class OverScratch
+    {
+        internal double[] ToMiddle = Array.Empty<double>();
+        internal int[] Near = Array.Empty<int>();
+
+        internal void Hold(int edges)
+        {
+            if (ToMiddle.Length < edges)
+            {
+                ToMiddle = new double[edges];
+                Near = new int[edges];
+            }
+        }
+    }
+
+    /// <summary>Points of the implement measured together against the fence's edges (<see cref="OverEach"/>):
+    /// 32 points are 7.75 m of it.</summary>
+    internal const int BlockPoints = 32;
+
+    /// <summary>How many edges of a fence <see cref="OverEach"/> measured a point against, on this thread: the
+    /// tests hold it to the work the blocks save (thread-static, as the hot path's counters). Fork only.</summary>
+    [ThreadStatic] internal static long EdgesMeasured;
+
     /// <summary>
     /// How far each point of the implement is outside <paramref name="outer"/> now, from its left end (index 0)
     /// to its right end, the points as <see cref="Over"/> looks at them: 0 inside, NaN for a place or a heading
-    /// that is no number. Fills the first <see cref="PointsAcross"/> entries of <paramref name="over"/>, which must
-    /// hold that many. The same point of the implement has the same index from one cycle to the next while the reach
-    /// stays the same, so the in-turn fence check (<see cref="FenceInTurnWatch"/>) holds each point to where it was
-    /// when the turn started. Fork only.
+    /// that is no number, and every point NaN for a reach wider than any implement (<see cref="MostReach"/>). Fills
+    /// the first <see cref="PointsAcross"/> entries of <paramref name="over"/>, which must hold that many. The same
+    /// point of the implement has the same index from one cycle to the next while the reach stays the same, so the
+    /// in-turn fence check (<see cref="FenceInTurnWatch"/>) holds each point to where it was when the turn started.
+    /// <para>Each distance is the one <see cref="OutsideBy"/> gives, to the last bit, but the fence's outline is not
+    /// walked for every point outside (at the widest implement, 12 801 walks of a detailed fence in one GPS cycle:
+    /// Sourcery on fork #686). The points go in blocks of <see cref="BlockPoints"/>; for a block with a point outside,
+    /// the outline is walked once from the block's middle, and a point is measured only against the edges within the
+    /// nearest edge's distance from the middle plus the block's whole length. That holds every point's nearest edge: a
+    /// point is no further than half the block from the middle, so its nearest edge is no further from it than the
+    /// middle's nearest plus half the block, and no further from the middle than that plus half the block again.
+    /// <paramref name="scratch"/> is the room for it (allocated here when none is given). Fork only.</para>
     /// </summary>
-    public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over)
+    public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch = null)
     {
         int points = PointsAcross(reach);
         if (over.Length < points) throw new ArgumentException($"room for {points} points needed", nameof(over));
+        var each = over[..points];
+        if (reach > MostReach)
+        {
+            each.Fill(double.NaN);
+            return;
+        }
+        var pts = outer.Points;
+        if (pts.Count < 3)
+        {
+            each.Clear();
+            return;
+        }
+
+        reach = ReachOf(reach);
+        double rightE = Math.Cos(toolHeading), rightN = -Math.Sin(toolHeading);
+        bool anyOutside = false;
         for (int i = 0; i < points; i++)
-            over[i] = OverAt(outer, toolCentre, toolHeading, reach, i, points);
+        {
+            var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
+            if (!double.IsFinite(e) || !double.IsFinite(n)) each[i] = double.NaN;
+            else if (outer.IsPointInside(e, n)) each[i] = 0;
+            else
+            {
+                each[i] = -1; // outside: measured below
+                anyOutside = true;
+            }
+        }
+        if (!anyOutside) return;
+
+        scratch ??= new OverScratch();
+        scratch.Hold(pts.Count);
+        var toMiddle = scratch.ToMiddle;
+        var near = scratch.Near;
+        for (int first = 0; first < points; first += BlockPoints)
+        {
+            int last = Math.Min(first + BlockPoints, points) - 1;
+            bool blockOutside = false;
+            for (int i = first; i <= last && !blockOutside; i++) blockOutside = each[i] < 0;
+            if (!blockOutside) continue;
+
+            var (fe, fn) = PointAt(toolCentre, rightE, rightN, reach, first, points);
+            var (le, ln) = PointAt(toolCentre, rightE, rightN, reach, last, points);
+            double me = (fe + le) / 2, mn = (fn + ln) / 2;
+            double half = Math.Sqrt((le - fe) * (le - fe) + (ln - fn) * (ln - fn)) / 2;
+
+            // The outline once from the block's middle.
+            double nearest2 = double.MaxValue;
+            for (int k = 0, j = pts.Count - 1; k < pts.Count; j = k++)
+            {
+                double d2 = ToEdge2(pts[j], pts[k], me, mn);
+                toMiddle[k] = d2;
+                nearest2 = Math.Min(nearest2, d2); // a NaN stays NaN, as in ToOutline
+            }
+            EdgesMeasured += pts.Count;
+            if (double.IsNaN(nearest2))
+            {
+                for (int i = first; i <= last; i++) if (each[i] < 0) each[i] = double.NaN;
+                continue;
+            }
+
+            // The edges that can be a point's nearest, with room for the rounding of the points' places.
+            double limit = (Math.Sqrt(nearest2) + 2 * half) * (1 + 1e-9) + 1e-6;
+            double limit2 = limit * limit;
+            int nearCount = 0;
+            for (int k = 0; k < pts.Count; k++)
+                if (!(toMiddle[k] > limit2)) near[nearCount++] = k;
+
+            for (int i = first; i <= last; i++)
+            {
+                if (!(each[i] < 0)) continue;
+                var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
+                double best = double.MaxValue;
+                for (int c = 0; c < nearCount; c++)
+                {
+                    int k = near[c];
+                    best = Math.Min(best, ToEdge2(pts[k == 0 ? pts.Count - 1 : k - 1], pts[k], e, n));
+                }
+                EdgesMeasured += nearCount;
+                each[i] = Math.Sqrt(best);
+            }
+        }
     }
 
-    private static double ReachOf(double reach) => reach > 0 && double.IsFinite(reach) ? reach : 0;
+    private static double ReachOf(double reach) => reach > 0 && reach <= MostReach ? reach : 0;
 
-    private static double OverAt(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, int i, int points)
+    /// <summary>Point <paramref name="i"/> of <paramref name="points"/> across the implement, from its left end.</summary>
+    private static (double E, double N) PointAt(Vec3 toolCentre, double rightE, double rightN, double reach, int i, int points)
     {
-        if (outer.Points.Count < 3) return 0;
-        reach = ReachOf(reach);
         double across = -reach + 2 * reach * i / (points - 1);
-        double e = toolCentre.Easting + across * Math.Cos(toolHeading);
-        double n = toolCentre.Northing - across * Math.Sin(toolHeading);
-        if (!double.IsFinite(e) || !double.IsFinite(n)) return double.NaN;
-        return OutsideBy(outer, e, n);
+        return (toolCentre.Easting + across * rightE, toolCentre.Northing + across * rightN);
     }
 
     /// <summary>
@@ -420,14 +541,19 @@ public static class HardFenceGuard
         var pts = polygon.Points;
         double best = double.MaxValue;
         for (int i = 0, j = pts.Count - 1; i < pts.Count; j = i++)
-        {
-            double ax = pts[j].Easting, ay = pts[j].Northing;
-            double dx = pts[i].Easting - ax, dy = pts[i].Northing - ay;
-            double len2 = dx * dx + dy * dy;
-            double t = len2 > 0 ? Math.Clamp(((e - ax) * dx + (n - ay) * dy) / len2, 0, 1) : 0;
-            double px = ax + t * dx - e, py = ay + t * dy - n;
-            best = Math.Min(best, px * px + py * py);
-        }
+            best = Math.Min(best, ToEdge2(pts[j], pts[i], e, n));
         return Math.Sqrt(best);
+    }
+
+    /// <summary>The square of the distance from (e, n) to the edge from <paramref name="a"/> to <paramref name="b"/>:
+    /// one formula for <see cref="ToOutline"/> and <see cref="OverEach"/>, so both give the same distance to the bit.</summary>
+    private static double ToEdge2(BoundaryPoint a, BoundaryPoint b, double e, double n)
+    {
+        double ax = a.Easting, ay = a.Northing;
+        double dx = b.Easting - ax, dy = b.Northing - ay;
+        double len2 = dx * dx + dy * dy;
+        double t = len2 > 0 ? Math.Clamp(((e - ax) * dx + (n - ay) * dy) / len2, 0, 1) : 0;
+        double px = ax + t * dx - e, py = ay + t * dy - n;
+        return px * px + py * py;
     }
 }

@@ -5,7 +5,6 @@
 using System;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
-using AgOpenWeb.Models.Configuration;
 
 namespace AgOpenWeb.Services.Pipeline;
 
@@ -28,15 +27,15 @@ namespace AgOpenWeb.Services.Pipeline;
 /// <see cref="Forget"/> (no turn driven, no hard fence). A width that is no number, under 0 or wider than any
 /// implement the settings take (<see cref="MostReach"/>) is <see cref="Verdict.Unread"/>: looked at only at its
 /// centre, or at millions of points, it would pass or stall the cycle (Sourcery on fork #686). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
-/// there); nothing else reads or writes it, so it takes no lock. Its arrays are made again only when the implement
-/// needs more points than they hold: nothing is allocated per cycle.
+/// there); nothing else reads or writes it, so it takes no lock. Its arrays (and <see cref="HardFenceGuard.OverEach"/>'s
+/// room, <see cref="HardFenceGuard.OverScratch"/>) are made again only when the implement needs more points, or the fence
+/// has more edges, than they hold: nothing is allocated per cycle.
 /// </summary>
 public sealed class FenceInTurnWatch
 {
-    /// <summary>Half the widest implement the settings take: 64 sections of 50 m (<see cref="ToolConfig.MaxSections"/>,
-    /// <c>VehicleToolLimits</c>' section width). A reach past it is no implement, and at a point every
-    /// <see cref="HardFenceGuard.ObstacleStep"/> it is 12 801 points at most.</summary>
-    public const double MostReach = ToolConfig.MaxSections * 50.0 / 2;
+    /// <summary>Half the widest implement the settings take (<see cref="HardFenceGuard.MostReach"/>): a reach past it
+    /// is no implement, and at a point every <see cref="HardFenceGuard.ObstacleStep"/> it is 12 801 points at most.</summary>
+    public const double MostReach = HardFenceGuard.MostReach;
 
     public enum Verdict
     {
@@ -54,6 +53,7 @@ public sealed class FenceInTurnWatch
 
     private double[] _start = Array.Empty<double>();
     private double[] _now = Array.Empty<double>();
+    private readonly HardFenceGuard.OverScratch _scratch = new();
     private int _points; // 0 = no start kept
     private long _fenceStamp;
     private double _reach;
@@ -93,7 +93,7 @@ public sealed class FenceInTurnWatch
         int points = HardFenceGuard.PointsAcross(reach);
         if (_now.Length < points) _now = new double[points];
         var now = _now.AsSpan(0, points);
-        HardFenceGuard.OverEach(fence, toolCentre, toolHeading, reach, now);
+        HardFenceGuard.OverEach(fence, toolCentre, toolHeading, reach, now, _scratch);
         foreach (double over in now)
             if (!double.IsFinite(over))
             {

@@ -107,6 +107,16 @@ public class ToolPositionService : IToolPositionService
     public Vec3 ToolPivotPosition => Read().ToolPivotPosition;
     public double ToolHeading => Read().ToolHeading;
     public Vec3 TankPosition => Read().TankPosition;
+
+    /// <inheritdoc/>
+    public ToolPose Pose
+    {
+        get
+        {
+            var s = Read();
+            return new ToolPose(s.ToolPosition, s.ToolHeading, s.HasPosition);
+        }
+    }
     public Vec3 HitchPosition => Read().HitchPosition;
 
     /// <summary>

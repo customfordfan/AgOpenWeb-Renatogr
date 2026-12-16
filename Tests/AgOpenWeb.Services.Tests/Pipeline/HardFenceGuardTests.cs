@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
@@ -347,13 +348,142 @@ public class HardFenceGuardTests
     }
 
     [Test]
-    public void Over_with_a_reach_that_is_no_number_is_the_centre_alone()
+    public void Over_with_a_reach_that_is_no_number_or_under_0_is_the_centre_alone()
     {
         Assert.Multiple(() =>
         {
             Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, double.NaN), Is.EqualTo(0), "NaN");
             Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, -3), Is.EqualTo(0), "below 0");
-            Assert.That(HardFenceGuard.Over(Fence, new Vec3(51, 0, 0), 0, double.PositiveInfinity), Is.EqualTo(1).Within(1e-9), "infinite, the centre 1 m over");
+        });
+    }
+
+    [TestCase(double.PositiveInfinity, TestName = "An infinite reach is no number")]
+    [TestCase(HardFenceGuard.MostReach + 0.01, TestName = "A reach wider than any implement is no number")]
+    [TestCase(1e12, TestName = "A reach whose points can't be counted is no number")]
+    public void A_reach_wider_than_any_implement_is_no_number_not_a_plausible_distance(double reach)
+    {
+        // A reach of a billion kilometres ran its count of points over: two points were looked at and a plausible
+        // distance came back that missed the fence between them (Sourcery on fork #686).
+        var over = new double[HardFenceGuard.PointsAcross(reach)];
+        HardFenceGuard.OverEach(Fence, new Vec3(51, 0, 0), 0, reach, over);
+        Assert.Multiple(() =>
+        {
+            Assert.That(HardFenceGuard.PointsAcross(reach), Is.EqualTo(2), "counted as none");
+            Assert.That(over, Has.All.NaN, "every point no number");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(51, 0, 0), 0, reach), Is.NaN, "nor the furthest over");
+        });
+    }
+
+    [Test]
+    public void The_widest_implement_the_settings_take_is_measured()
+    {
+        // 64 sections of 50 m, half of it either side: 12 801 points, the right end 1 599 m over the east fence.
+        Assert.Multiple(() =>
+        {
+            Assert.That(HardFenceGuard.MostReach, Is.EqualTo(1600));
+            Assert.That(FenceInTurnWatch.MostReach, Is.EqualTo(HardFenceGuard.MostReach), "the in-turn check's bound is the guard's");
+            Assert.That(HardFenceGuard.PointsAcross(HardFenceGuard.MostReach), Is.EqualTo(12801));
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(49, 0, 0), 0, HardFenceGuard.MostReach), Is.EqualTo(1599).Within(1e-9));
+        });
+    }
+
+    // A detailed fence: 2 000 corners round the origin, 280 to 320 m from it, every one a different distance.
+    private static BoundaryPolygon Jagged()
+    {
+        var random = new Random(686);
+        var points = new System.Collections.Generic.List<BoundaryPoint>();
+        for (int i = 0; i < 2000; i++)
+        {
+            double a = 2 * Math.PI * i / 2000, r = 280 + 40 * random.NextDouble();
+            points.Add(new BoundaryPoint(r * Math.Sin(a), r * Math.Cos(a), 0));
+        }
+        return new BoundaryPolygon { Points = points, IsHard = true };
+    }
+
+    // Each point as the in-turn check places it, measured on its own against the whole outline.
+    private static double[] OneByOne(BoundaryPolygon fence, Vec3 centre, double heading, double reach)
+    {
+        int points = HardFenceGuard.PointsAcross(reach);
+        var each = new double[points];
+        for (int i = 0; i < points; i++)
+        {
+            double across = -reach + 2 * reach * i / (points - 1);
+            each[i] = HardFenceGuard.OutsideBy(fence, centre.Easting + across * Math.Cos(heading),
+                centre.Northing - across * Math.Sin(heading));
+        }
+        return each;
+    }
+
+    [Test]
+    public void OverEach_gives_each_point_the_distance_it_has_on_its_own()
+    {
+        // The outline is walked once a block of points, each point measured only against the edges that can be its
+        // nearest (Sourcery on fork #686: 12 801 walks of a detailed fence in one cycle). Every distance is the one
+        // the point has measured on its own against the whole outline, to the last bit: inside, near the fence, across
+        // it, far outside, and an implement as wide as the settings take.
+        var fence = Jagged();
+        var random = new Random(1216);
+        var scratch = new HardFenceGuard.OverScratch();
+        for (int k = 0; k < 60; k++)
+        {
+            var centre = new Vec3(-700 + 1400 * random.NextDouble(), -700 + 1400 * random.NextDouble(), 0);
+            double heading = 2 * Math.PI * random.NextDouble();
+            double reach = k < 3 ? HardFenceGuard.MostReach : 60 * random.NextDouble();
+            var over = new double[HardFenceGuard.PointsAcross(reach)];
+            HardFenceGuard.OverEach(fence, centre, heading, reach, over, scratch);
+            Assert.That(over, Is.EqualTo(OneByOne(fence, centre, heading, reach)).AsCollection,
+                $"look {k}: centre E {centre.Easting:F1} N {centre.Northing:F1}, heading {heading:F3}, reach {reach:F2}");
+        }
+    }
+
+    [Test]
+    public void A_point_whose_nearest_edge_is_far_from_the_blocks_middle_is_measured_against_it()
+    {
+        // An implement across a bay of the fence, outside it: the block's middle is near the bay's west side, the
+        // block's east end nearer the east side, which is further from the middle than the middle's nearest edge and
+        // half the block together. A point is up to half the block from the middle, so its nearest edge can be up to
+        // twice that further than the middle's: the edges kept for a block reach that far.
+        double reach = 3.875;   // 32 points: one block, its middle the centre, half the block the reach
+        Assert.That(HardFenceGuard.PointsAcross(reach), Is.EqualTo(HardFenceGuard.BlockPoints));
+        var scratch = new HardFenceGuard.OverScratch();
+        foreach (double toWest in new[] { 0.25, 0.5, 1.0, 1.5, 2.0, 3.0 })
+            foreach (double share in new[] { 1.1, 1.5, 1.9 })
+            {
+                double width = toWest + toWest + share * reach;   // the east side toWest + share x half from the middle
+                var bay = new BoundaryPolygon
+                {
+                    Points = new List<BoundaryPoint>
+                    {
+                        new(-50, -50, 0), new(width + 50, -50, 0), new(width + 50, 50, 0), new(width, 50, 0),
+                        new(width, 0, 0), new(0, 0, 0), new(0, 50, 0), new(-50, 50, 0),
+                    },
+                    IsHard = true,
+                };
+                var centre = new Vec3(toWest, 25, 0);
+                var over = new double[HardFenceGuard.PointsAcross(reach)];
+                HardFenceGuard.OverEach(bay, centre, 0, reach, over, scratch);
+                Assert.That(over, Is.EqualTo(OneByOne(bay, centre, 0, reach)).AsCollection,
+                    $"the middle {toWest} m from the west side, the bay {width:F3} m wide");
+            }
+    }
+
+    [Test]
+    public void OverEach_does_not_walk_the_whole_outline_for_every_point_outside()
+    {
+        // The widest implement across a detailed fence, most of it outside: walked for every point outside, that is
+        // 2 000 edges for each of some 10 000 points; in blocks, a small part of it.
+        var fence = Jagged();
+        double reach = HardFenceGuard.MostReach;
+        var over = new double[HardFenceGuard.PointsAcross(reach)];
+        long before = HardFenceGuard.EdgesMeasured;
+        HardFenceGuard.OverEach(fence, new Vec3(30, -20, 0), 0.3, reach, over);
+        long measured = HardFenceGuard.EdgesMeasured - before;
+        int outside = over.Count(o => o > 0);
+        long oneByOne = (long)outside * fence.Points.Count;
+        Assert.Multiple(() =>
+        {
+            Assert.That(outside, Is.GreaterThan(10000), "most of the implement outside");
+            Assert.That(measured, Is.LessThan(oneByOne / 5), $"{measured} edges measured, {oneByOne} one point at a time");
         });
     }
 

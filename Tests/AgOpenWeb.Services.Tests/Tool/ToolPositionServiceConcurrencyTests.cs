@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AgOpenWeb.Models.Base;
 using AgOpenWeb.Models.Configuration;
+using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Tool;
 
 namespace AgOpenWeb.Services.Tests.Tool;
@@ -123,6 +124,60 @@ public class ToolPositionServiceConcurrencyTests
         Task.WaitAll(readers);
 
         Assert.That(torn, Is.EqualTo(0), "a section position must come from one update's position and heading");
+    }
+
+    [Test]
+    public void Pose_UnderConcurrentWrites_TakesPositionAndHeadingFromOneUpdate()
+    {
+        // The in-turn fence check places the implement's points from its position and heading: the writer flips
+        // between two poses with different headings, and each pose read must be one of the two whole, never A's
+        // position with B's heading (Sourcery on fork #686: read as two properties, the control loop could publish
+        // between them).
+        var service = new ToolPositionService(ConfigurationStore.Instance);
+        var poseA = new Vec3(100, 200, 0);
+        var poseB = new Vec3(500, 600, Math.PI / 2);
+        service.Update(poseA, poseA.Heading);
+        var expectA = (service.ToolPosition, service.ToolHeading);
+        service.Update(poseB, poseB.Heading);
+        var expectB = (service.ToolPosition, service.ToolHeading);
+        Assert.That(expectA.ToolHeading, Is.Not.EqualTo(expectB.ToolHeading), "the two poses have different headings");
+
+        using var cts = new CancellationTokenSource();
+        int torn = 0;
+        var readers = new Task[4];
+        for (int i = 0; i < readers.Length; i++)
+            readers[i] = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var p = service.Pose;
+                    bool isA = p.Position == expectA.ToolPosition && p.Heading == expectA.ToolHeading;
+                    bool isB = p.Position == expectB.ToolPosition && p.Heading == expectB.ToolHeading;
+                    if (!isA && !isB || !p.HasPosition) Interlocked.Increment(ref torn);
+                }
+            });
+
+        var writerEnd = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.05);
+        bool useA = false;
+        while (Stopwatch.GetTimestamp() < writerEnd)
+        {
+            var pose = useA ? poseA : poseB;
+            service.Update(pose, pose.Heading);
+            useA = !useA;
+        }
+        cts.Cancel();
+        Task.WaitAll(readers);
+
+        Assert.That(torn, Is.EqualTo(0), "a pose must come from one update's position and heading");
+    }
+
+    [Test]
+    public void Pose_BeforeTheFirstUpdate_HasNoPosition()
+    {
+        var service = new ToolPositionService(ConfigurationStore.Instance);
+        Assert.That(service.Pose.HasPosition, Is.False);
+        service.Update(new Vec3(1, 2, 0), 0);
+        Assert.That(service.Pose, Is.EqualTo(new ToolPose(service.ToolPosition, service.ToolHeading, true)));
     }
 
     [Test]

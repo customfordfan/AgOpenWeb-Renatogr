@@ -2479,18 +2479,34 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // changes or AutoSteer has come on again; nothing looked at ahead, as the hard obstacle check below
         // does in a turn, Sourcery on fork #317). Not measured while reversing (the start kept). With no
         // tool position yet (before the tool's first update) nothing is measured, as by every guard here.
-        // Fork only.
+        // The tool's place and heading are read together (IToolPositionService.Pose): read one after the
+        // other, the 100 Hz control loop could publish between them, one update's centre turned by the
+        // next one's heading (Sourcery on fork #686). Fork only.
         if (autoSteerEngaged && _uTurnStep.IsExecuting
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } turnFence
-            && _toolPositionService.HasPosition)
+            && _toolPositionService.Pose is { HasPosition: true } turnTool)
         {
             if (!_poseStep.IsReverse)
             {
                 double offset = double.IsFinite(config.Tool.Offset) ? config.Tool.Offset : 0;
-                var toolCentre = new Vec3(toolPos.Easting + Math.Cos(toolHeading) * offset,
-                    toolPos.Northing - Math.Sin(toolHeading) * offset, toolPos.Heading);
-                var verdict = _fenceInTurn.Look(turnFence, toolCentre, toolHeading, toolWidth / 2, engagement);
+                double turnHeading = turnTool.Heading;
+                var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,
+                    turnTool.Position.Northing - Math.Sin(turnHeading) * offset, turnTool.Position.Heading);
+                var verdict = _fenceInTurn.Look(turnFence, toolCentre, turnHeading, toolWidth / 2, engagement);
+                // A point further over is measured against the start kept for the time AutoSteer was on when the
+                // cycle began (engagement). Switched off and on again since, by a screen while the cycle ran, it is
+                // another time on, and the operator's new engagement is not undone: the next cycle measures it from
+                // its own start (the watch forgot this one). A place that can't be read is no start's: it stops
+                // whatever (Sourcery on fork #686). Asked and switched off in one step, so no off and on again can
+                // come between the two.
+                bool stop = false;
                 if (verdict != FenceInTurnWatch.Verdict.Fine)
+                    lock (_stateLock)
+                    {
+                        stop = verdict == FenceInTurnWatch.Verdict.Unread || _engagements == engagement;
+                        if (stop) _autoSteerEngaged = false;
+                    }
+                if (stop)
                 {
                     if (verdict == FenceInTurnWatch.Verdict.FurtherOver)
                         _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m at that point when it started): AutoSteer off",
@@ -2501,7 +2517,6 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     autoSteerEngaged = false;
                     autoSteerDisengaged = true;
                     disengageReason = verdict == FenceInTurnWatch.Verdict.FurtherOver ? FenceInTurnReason : FenceInTurnUnreadReason;
-                    lock (_stateLock) _autoSteerEngaged = false;
                     _audioService.Play(SoundEffect.UTurnTooClose);
                 }
             }
