@@ -719,17 +719,19 @@ public static partial class RemoteServerWiring
     /// </summary>
     internal static string ApplyJobWorkType(IJobService jobs, string arg)
     {
-        var a = arg.Split('\t');
+        // Three parts at most: a tab pasted into the work type stays in it (as a space, below), not cut off there.
+        var a = arg.Split('\t', 3);
         string field = a.ElementAtOrDefault(0) ?? "", task = a.ElementAtOrDefault(1) ?? "";
-        var type = (a.ElementAtOrDefault(2) ?? "").Trim();
+        var type = string.Join(' ', (a.ElementAtOrDefault(2) ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (type.Length == 0) return "Type or pick a work type first";
         bool done;
         try { done = jobs.SetWorkType(field, task, type); }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
                                        or System.Text.Json.JsonException or System.IO.InvalidDataException)
         {
-            Console.WriteLine($"[Jobs] Work type of {OneLine(field)} / {OneLine(task)} not saved: {OneLine(ex.Message)}");
-            done = false;
+            // The whole exception in the host's log, its message on the screen (a save or load that fails says why).
+            Console.WriteLine($"[Jobs] Work type of {OneLine(field)} / {OneLine(task)} not saved: {ex}");
+            return $"The work type of {task} could not be changed: {OneLine(ex.Message)}";
         }
         return done ? $"{task}: work type {type}" : $"The work type of {task} could not be changed";
     }

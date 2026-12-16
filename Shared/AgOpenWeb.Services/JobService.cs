@@ -135,7 +135,7 @@ public class JobService : IJobService
     public bool SetWorkType(string fieldName, string taskName, string workType)
     {
         var type = workType?.Trim() ?? string.Empty;
-        if (type.Length == 0 || string.IsNullOrWhiteSpace(taskName)) return false;
+        if (type.Length == 0 || !IsOneFolderName(fieldName) || !IsOneFolderName(taskName)) return false;
         var fieldDir = ResolveFieldDir(fieldName);
         if (fieldDir == null || JobJsonService.IsNewerFormat(fieldDir, taskName)) return false; // a newer build's: never written
 
@@ -149,10 +149,24 @@ public class JobService : IJobService
             : JobJsonService.Load(fieldDir, taskName);
         if (job == null) return false;
 
+        // Saved first, the job given the type after: a save that throws, or finds a newer build's file written
+        // since the check above, leaves the open job as it was, so no later save writes a type the screen was
+        // told was not set (Sourcery on fork #687).
+        if (!JobJsonService.TrySaveWithWorkType(job, fieldDir, type)) return false;
         job.WorkType = type;
-        JobJsonService.Save(job, fieldDir);
         return true;
     }
+
+    /// <summary>
+    /// A field or job name as the jobs list sends it: one folder's name, not a path. A name with a separator,
+    /// "." / "..", or a root (an absolute path) could reach a job.json outside that field's jobs folder
+    /// (Sourcery on fork #687), so Set on Job refuses it.
+    /// </summary>
+    private static bool IsOneFolderName(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && name != "." && name != ".."
+        && name.IndexOfAny(['/', '\\', Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) < 0
+        && !Path.IsPathRooted(name);
 
     public void ResumeJob(string fieldName, string taskName)
     {

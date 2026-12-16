@@ -77,7 +77,17 @@ public static class JobJsonService
     /// </summary>
     public static void Save(Job job, string fieldDirectory)
     {
-        lock (FileGate) SaveOne(job, fieldDirectory);
+        lock (FileGate) SaveOne(job, fieldDirectory, null);
+    }
+
+    /// <summary>
+    /// Write the job's job.json with another work type, the job itself left as it is (Fields and Jobs' Set on
+    /// Job, fork): the caller gives the job the type once it is saved, so a save that fails changes nothing.
+    /// False when nothing was written: the job.json is a newer build's (it may have become one since a check).
+    /// </summary>
+    public static bool TrySaveWithWorkType(Job job, string fieldDirectory, string workType)
+    {
+        lock (FileGate) return SaveOne(job, fieldDirectory, workType);
     }
 
     // One job.json read or written at a time in the process: the coverage autosave saves the job from its worker
@@ -85,7 +95,7 @@ public static class JobJsonService
     // one file at once could leave the end of one after the other, or a read take half of one (Sourcery on fork #326).
     private static readonly object FileGate = new();
 
-    private static void SaveOne(Job job, string fieldDirectory)
+    private static bool SaveOne(Job job, string fieldDirectory, string? workType)
     {
         if (string.IsNullOrWhiteSpace(fieldDirectory))
             throw new ArgumentException("fieldDirectory must be set", nameof(fieldDirectory));
@@ -97,11 +107,13 @@ public static class JobJsonService
 
         var path = Path.Combine(dir, JobFileName);
         if (SchemaVersionOf(path) > CurrentSchemaVersion)
-            return; // a newer build's job: read, never written
+            return false; // a newer build's job: read, never written
 
         var dto = JobDto.FromJob(job);
+        if (workType != null) dto.WorkType = workType;
         var json = JsonSerializer.Serialize(dto, SerializerOptions);
         File.WriteAllText(path, json);
+        return true;
     }
 
     /// <summary>

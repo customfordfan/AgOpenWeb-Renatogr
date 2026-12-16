@@ -136,15 +136,33 @@ public class JobWorkTypeCommandTests
         });
     }
 
-    // A job.json that cannot be read is said, not thrown on the host loop.
+    // A job.json that cannot be read is said, with why, not thrown on the host loop; the whole exception goes to the
+    // host's log (Sourcery on fork #687).
     [Test]
-    public void Set_on_Job_for_a_job_file_that_cannot_be_read_says_so()
+    public void Set_on_Job_for_a_job_file_that_cannot_be_read_says_so_and_why()
     {
         OnHost(() => { _jobs.CreateJob("Tapada", "", "", "2026-12-16"); _jobs.SuspendCurrentJob(); });
         File.WriteAllText(Path.Combine(FieldDir, "jobs", "2026-12-16", "job.json"), "{ not json");
 
-        Assert.That(RemoteServerWiring.ApplyJobWorkType(_jobs, "Tapada\t2026-12-16\tseeding"),
-            Is.EqualTo("The work type of 2026-12-16 could not be changed"));
+        var said = RemoteServerWiring.ApplyJobWorkType(_jobs, "Tapada\t2026-12-16\tseeding");
+        Assert.That(said, Does.StartWith("The work type of 2026-12-16 could not be changed: "));
+        Assert.That(said.Length, Is.GreaterThan("The work type of 2026-12-16 could not be changed: ".Length), "the cause");
+    }
+
+    // A tab pasted into the Work Type box is not where the type is cut off (the tab parts the command's fields): the
+    // rest is kept, as a space (Sourcery on fork #687).
+    [Test]
+    public void Set_on_Job_keeps_a_work_type_with_a_tab_whole()
+    {
+        OnHost(() => { _jobs.CreateJob("Tapada", "", "", "2026-12-16"); _jobs.SuspendCurrentJob(); });
+
+        Send("field.setWorkType", "Tapada\t2026-12-16\tno-till\tseeding");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(JobJsonService.Load(FieldDir, "2026-12-16")!.WorkType, Is.EqualTo("no-till seeding"));
+            Assert.That(Toasts(), Has.Some.EndsWith("Toast: 2026-12-16: work type no-till seeding"));
+        });
     }
 
     private sealed class ListProvider(List<string> into) : ILoggerProvider

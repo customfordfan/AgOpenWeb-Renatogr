@@ -112,7 +112,8 @@ function fjSetWorkTypeState() {
 document.getElementById('fj-worktype').addEventListener('input', fjSetWorkTypeState);
 document.getElementById('fj-setwt').addEventListener('pointerdown', e => {
   e.stopPropagation();
-  const wt = document.getElementById('fj-worktype').value.trim();
+  // Tabs and line breaks (pasted text) as one space: the tab parts the command's fields.
+  const wt = document.getElementById('fj-worktype').value.replace(/\s+/g, ' ').trim();
   if (!fjSelField || !fjSelJob || !wt) return;
   transport.send('field.setWorkType|' + [fjSelField, fjSelJob, wt].join('\t'));
 });

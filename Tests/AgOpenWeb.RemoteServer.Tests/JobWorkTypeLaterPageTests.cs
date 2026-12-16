@@ -59,7 +59,8 @@ public class JobWorkTypeLaterPageTests
     }
 
     /// <summary>
-    /// It sends the job picked in the list (of the field picked) and the box's work type, trimmed; it is pressable only
+    /// It sends the job picked in the list (of the field picked) and the box's work type, trimmed, its tabs and line
+    /// breaks (pasted text) made one space, as the tab parts the command's fields; it is pressable only
     /// with both, checked again whenever the list is drawn (a job picked, the jobs list sent again) and as the box is typed in.
     /// </summary>
     [Test]
@@ -83,7 +84,7 @@ public class JobWorkTypeLaterPageTests
         Assert.That(press.Success, "Set on Job has its press");
         Assert.Multiple(() =>
         {
-            Assert.That(press.Groups[1].Value, Does.Contain("const wt = document.getElementById('fj-worktype').value.trim();"));
+            Assert.That(press.Groups[1].Value, Does.Contain(@"const wt = document.getElementById('fj-worktype').value.replace(/\s+/g, ' ').trim();"));
             Assert.That(press.Groups[1].Value, Does.Contain("if (!fjSelField || !fjSelJob || !wt) return;"));
             Assert.That(press.Groups[1].Value, Does.Contain(@"transport.send('field.setWorkType|' + [fjSelField, fjSelJob, wt].join('\t'));"),
                 "field, job, type: the order the host reads (RemoteServerWiring.ApplyJobWorkType)");
