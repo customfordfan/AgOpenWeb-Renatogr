@@ -206,6 +206,9 @@ public class HardObstacleGuardPipelineTests
 
     private (double E, double N)[] _obstacle = Square;
 
+    // The drive under way (DriveNorth), for a step taken before a cycle that looks at how far it has got.
+    private Drive? _driving;
+
     // How far inside the obstacle (a box square to the passes) a point is, 0 outside.
     private double InSquare(double e, double n, (double E, double N)[]? box = null)
     {
@@ -231,6 +234,7 @@ public class HardObstacleGuardPipelineTests
         double turnSteerShare = 1, (double E, double N)[]? measure = null)
     {
         var d = new Drive { E = e, N = n };
+        _driving = d;
         double step = speedKmh / 3.6 * 0.1;
         for (int i = 0; i < cycles; i++)
         {
@@ -629,6 +633,34 @@ public class HardObstacleGuardPipelineTests
                 "off as the boom is half a metre over, a cycle's travel more at most");
         });
         _audio.Received().Play(SoundEffect.UTurnTooClose);
+    }
+
+    [Test]
+    public void AutoSteer_off_and_on_again_between_two_cycles_in_the_turn_measures_the_turn_from_then()
+    {
+        // Switched off and on again between two cycles (the cycle never sees it off), the turn is measured from where
+        // the boom is when AutoSteer came on again, as when a cycle sees it off (Sourcery on fork #686): kept, the
+        // start of the turn stopped it at once, and an off seen by no cycle must not count less than one seen.
+        Open(pass: 4, hardFence: true);
+        double overWhenSwitched = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (double.IsNaN(overWhenSwitched) && _driving!.FenceOverInTurn >= 0.3)
+            {
+                overWhenSwitched = _driving.FenceOverInTurn;
+                _pipeline.SetAutoSteerEngaged(false);
+                _pipeline.SetAutoSteerEngaged(true);
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenSwitched, Is.Not.NaN, "AutoSteer was switched off and on in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenSwitched + HardFenceGuard.Margin).And.LessThan(overWhenSwitched + 0.8),
+                "half a metre further over than when AutoSteer came on again, a cycle's travel more at most");
+        });
     }
 
     [Test]

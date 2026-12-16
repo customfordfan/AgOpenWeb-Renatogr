@@ -1,0 +1,156 @@
+// AgOpenWeb
+// Copyright (C) 2024-2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using System.Linq;
+using AgOpenWeb.Models;
+using AgOpenWeb.Models.Base;
+using AgOpenWeb.Services.Pipeline;
+using NUnit.Framework;
+
+namespace AgOpenWeb.Services.Tests.Pipeline;
+
+/// <summary>
+/// The hard fence while a U-turn is driven (<see cref="FenceInTurnWatch"/>, fork only): each point of the
+/// implement may go no more than <see cref="HardFenceGuard.Margin"/> further over the fence than it was when the
+/// turn started; the start is measured afresh when the fence or the implement's width changes and after
+/// <see cref="FenceInTurnWatch.Forget"/>; a place it can't measure is said, not passed as inside.
+/// </summary>
+[TestFixture]
+public class FenceInTurnWatchTests
+{
+    // A fence 100 x 100 m round the origin; an 8 m implement (4 m either side of its centre). Heading 0 is north,
+    // so the implement lies east-west, its right end east.
+    private static BoundaryPolygon Square(double east = 50) => new()
+    {
+        Points = new[] { (-50.0, -50.0), (east, -50.0), (east, 50.0), (-50.0, 50.0) }
+            .Select(p => new BoundaryPoint(p.Item1, p.Item2, 0)).ToList(),
+        IsHard = true,
+    };
+
+    private const double Reach = 4.0;
+
+    [Test]
+    public void A_turn_started_inside_is_stopped_once_a_point_is_more_than_half_a_metre_over()
+    {
+        var fence = Square();
+        var watch = new FenceInTurnWatch();
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");
+            Assert.That(watch.Watching, Is.True);
+            Assert.That(watch.Look(fence, new Vec3(46.4, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the right end 0.4 m over");
+            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "the right end 0.6 m over");
+            Assert.That(watch.OverNow, Is.EqualTo(0.6).Within(1e-9));
+            Assert.That(watch.OverAtStart, Is.EqualTo(0));
+            Assert.That(watch.Watching, Is.False, "a stop forgets the start");
+        });
+    }
+
+    [Test]
+    public void A_turn_started_with_an_end_over_may_go_on_while_it_goes_no_further_than_the_margin()
+    {
+        // A manual turn on a pass along the west fence: the left end 1 m over when it starts.
+        var fence = Square();
+        var watch = new FenceInTurnWatch();
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(-47, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, 1 m over");
+            Assert.That(watch.Look(fence, new Vec3(-47.4, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "1.4 m over");
+            Assert.That(watch.Look(fence, new Vec3(-40, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "back inside");
+            Assert.That(watch.Look(fence, new Vec3(-47.6, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.6 m over");
+            Assert.That(watch.OverNow, Is.EqualTo(1.6).Within(1e-9));
+            Assert.That(watch.OverAtStart, Is.EqualTo(1.0).Within(1e-9));
+        });
+    }
+
+    [Test]
+    public void Each_point_is_held_to_its_own_start()
+    {
+        // The turn starts with the left end 1 m over the west fence and the right end 8 m inside. Turned round on
+        // the spot, the right end is now 1 m over where the left end was: the furthest over is still 1 m, but the
+        // right end crossed the fence by 1 m.
+        var fence = Square();
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(fence, new Vec3(-47, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine));
+        Assert.That(HardFenceGuard.Over(fence, new Vec3(-47, 0, Math.PI), Math.PI, Reach), Is.EqualTo(1.0).Within(1e-9),
+            "turned round, the furthest over is what it was");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(-47, 0, Math.PI), Math.PI, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver));
+            Assert.That(watch.OverNow, Is.EqualTo(1.0).Within(1e-9));
+            Assert.That(watch.OverAtStart, Is.EqualTo(0));
+        });
+    }
+
+    [Test]
+    public void The_start_is_measured_afresh_when_the_fence_changes()
+    {
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(Square(), new Vec3(44, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, the right end 2 m inside");
+
+        // The east fence moved in to E 47 under the turn: the right end is 1 m over the new fence, and the start
+        // is measured against it, not held to the old fence's.
+        var movedIn = Square(east: 47);
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(movedIn, new Vec3(44, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "measured afresh: 1 m over");
+            Assert.That(watch.Look(movedIn, new Vec3(44.4, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "1.4 m over");
+            Assert.That(watch.Look(movedIn, new Vec3(44.6, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.6 m over");
+        });
+
+        // The same fence edited in place (its points moved, UpdateBounds) is another outline too.
+        var fence = Square();
+        watch.Forget();
+        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine));
+        fence.Points[1] = new BoundaryPoint(47, -50, 0);
+        fence.Points[2] = new BoundaryPoint(47, 50, 0);
+        fence.UpdateBounds();
+        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "edited in place: measured afresh");
+        Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver));
+    }
+
+    [Test]
+    public void The_start_is_measured_afresh_after_Forget_and_when_the_width_changes()
+    {
+        var fence = Square();
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine));
+        watch.Forget();
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Watching, Is.False);
+            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "after Forget, 0.6 m over is the start");
+        });
+
+        watch.Forget();
+        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the right end 2 m inside");
+        Assert.Multiple(() =>
+        {
+            // Sections switched on beside it: 14 m wide, the right end 1 m over, other points looked at.
+            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, 7), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "another width: measured afresh");
+            Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, 7), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver));
+        });
+    }
+
+    [Test]
+    public void A_place_a_heading_or_a_fence_corner_that_is_no_number_is_said_and_never_passed_as_inside()
+    {
+        var watch = new FenceInTurnWatch();
+        var fence = Square();
+        Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Fine));
+        var broken = Square();
+        broken.Points[2] = new BoundaryPoint(double.NaN, 50, 0);
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(double.NaN, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Unread), "a place that is no number");
+            Assert.That(watch.Watching, Is.False, "said, the start is forgotten");
+            Assert.That(watch.Look(fence, new Vec3(40, double.PositiveInfinity, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Unread), "an infinite place");
+            Assert.That(watch.Look(fence, new Vec3(40, 0, 0), double.NaN, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Unread), "a heading that is no number");
+            Assert.That(watch.Look(broken, new Vec3(40, 0, 0), 0, Reach), Is.EqualTo(FenceInTurnWatch.Verdict.Unread), "a fence corner that is no number");
+            Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, double.NaN), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a reach that is no number is the centre alone");
+        });
+    }
+}

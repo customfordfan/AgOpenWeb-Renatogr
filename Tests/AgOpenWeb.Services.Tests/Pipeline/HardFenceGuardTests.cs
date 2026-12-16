@@ -356,4 +356,45 @@ public class HardFenceGuardTests
             Assert.That(HardFenceGuard.Over(Fence, new Vec3(51, 0, 0), 0, double.PositiveInfinity), Is.EqualTo(1).Within(1e-9), "infinite, the centre 1 m over");
         });
     }
+
+    [Test]
+    public void OverEach_gives_each_point_from_the_left_end_to_the_right_one()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(HardFenceGuard.PointsAcross(Reach), Is.EqualTo(33), "a point every 0.25 m across 8 m, both ends");
+            Assert.That(HardFenceGuard.PointsAcross(double.NaN), Is.EqualTo(2), "no number: the centre twice");
+            Assert.That(HardFenceGuard.PointsAcross(0), Is.EqualTo(2), "0: the centre twice");
+        });
+
+        // Heading north, the right end 1.3 m over the east fence; turned round, the left end is.
+        var over = new double[HardFenceGuard.PointsAcross(Reach)];
+        HardFenceGuard.OverEach(Fence, new Vec3(50 - Reach + 1.3, 0, 0), 0, Reach, over);
+        Assert.Multiple(() =>
+        {
+            Assert.That(over[0], Is.EqualTo(0), "the left end inside");
+            Assert.That(over[^1], Is.EqualTo(1.3).Within(1e-9), "the right end over");
+            Assert.That(over[^2], Is.EqualTo(1.05).Within(1e-9), "the point 0.25 m in from it");
+        });
+        // Turned round on the spot (heading south), the left end lies east: it is the one over now.
+        HardFenceGuard.OverEach(Fence, new Vec3(50 - Reach + 1.3, 0, Math.PI), Math.PI, Reach, over);
+        Assert.Multiple(() =>
+        {
+            Assert.That(over[0], Is.EqualTo(1.3).Within(1e-9), "turned round, the left end over");
+            Assert.That(over[^1], Is.EqualTo(0), "turned round, the right end inside");
+        });
+    }
+
+    [Test]
+    public void OverEach_of_a_place_that_is_no_number_is_no_number_and_wants_room_for_every_point()
+    {
+        var over = new double[HardFenceGuard.PointsAcross(Reach)];
+        HardFenceGuard.OverEach(Fence, new Vec3(double.NaN, 0, 0), 0, Reach, over);
+        Assert.Multiple(() =>
+        {
+            Assert.That(over, Has.All.NaN, "a place that is no number is never read as inside");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(0, double.NaN, 0), 0, Reach), Is.NaN, "nor the furthest over");
+            Assert.That(() => HardFenceGuard.OverEach(Fence, new Vec3(0, 0, 0), 0, Reach, new double[32]), Throws.ArgumentException);
+        });
+    }
 }

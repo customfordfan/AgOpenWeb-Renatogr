@@ -1,0 +1,118 @@
+// AgOpenWeb
+// Copyright (C) 2024-2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using AgOpenWeb.Models;
+using AgOpenWeb.Models.Base;
+
+namespace AgOpenWeb.Services.Pipeline;
+
+/// <summary>
+/// The hard fence while a U-turn is driven with AutoSteer on (fork only). The fence guard
+/// (<see cref="HardFenceGuard.HeadingOut"/>) is off in a turn, as the turn was planned to keep the implement the
+/// U-turn distance inside; a turn driven wide of its path had nothing to stop it (the beta robot on Tapada da Casa,
+/// the night of 15 Dec 2026: an 8 m front boom 2.3 m over the fence inside a planner turn). The first
+/// <see cref="Look"/> of a turn keeps how far each point of the implement is over the fence
+/// (<see cref="HardFenceGuard.OverEach"/>: 0 for a point inside); a later look that finds a point more than
+/// <see cref="HardFenceGuard.Margin"/> further over than it was then says <see cref="Verdict.FurtherOver"/>, and one
+/// that can't measure (a fence corner, a place or a heading that is no number) says <see cref="Verdict.Unread"/>.
+/// Each point is held to its own start, so a turn started with one end over (a manual turn on a pass along the fence)
+/// may go on as long as no point goes further out, and an end that was inside may not cross by more than the margin.
+/// The margin is the fence guard's own: a measured place moves a few centimetres from fix to fix, and a turn that
+/// starts with the implement at the fence must not be stopped by that.
+/// The start is measured afresh when the fence changes (its <see cref="BoundaryPolygon.OutlineStamp"/>), when the
+/// implement's width changes the points looked at, and after <see cref="Forget"/> (no turn driven, AutoSteer off,
+/// no hard fence). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
+/// there); nothing else reads or writes it, so it takes no lock. Its arrays are made again only when the implement
+/// needs more points than they hold: nothing is allocated per cycle.
+/// </summary>
+public sealed class FenceInTurnWatch
+{
+    public enum Verdict
+    {
+        /// <summary>Nothing to say: the start kept, or no point further over than it allows.</summary>
+        Fine,
+
+        /// <summary>A point of the implement more than <see cref="HardFenceGuard.Margin"/> further over the fence
+        /// than it was when the turn started.</summary>
+        FurtherOver,
+
+        /// <summary>How far the implement is over can't be measured: a fence corner, a place or a heading that is no
+        /// number.</summary>
+        Unread,
+    }
+
+    private double[] _start = Array.Empty<double>();
+    private double[] _now = Array.Empty<double>();
+    private int _points; // 0 = no start kept
+    private long _fenceStamp;
+
+    /// <summary>Whether a turn's start is kept (a turn being watched).</summary>
+    public bool Watching => _points > 0;
+
+    /// <summary>After <see cref="Verdict.FurtherOver"/>: how far the point that went furthest is over now, and how far
+    /// it was when the turn started (metres).</summary>
+    public double OverNow { get; private set; }
+
+    /// <inheritdoc cref="OverNow"/>
+    public double OverAtStart { get; private set; }
+
+    /// <summary>No turn watched any more: the next <see cref="Look"/> keeps a new start.</summary>
+    public void Forget() => _points = 0;
+
+    /// <summary>
+    /// One look, in a cycle with a U-turn driven forward with AutoSteer on and <paramref name="fence"/> the hard outer
+    /// boundary: the implement is the line <paramref name="reach"/> either side of <paramref name="toolCentre"/>,
+    /// across <paramref name="toolHeading"/> (radians). A <see cref="Verdict.FurtherOver"/> or
+    /// <see cref="Verdict.Unread"/> forgets the start: AutoSteer goes off with it.
+    /// </summary>
+    public Verdict Look(BoundaryPolygon fence, Vec3 toolCentre, double toolHeading, double reach)
+    {
+        if (!fence.IsFinite || !double.IsFinite(toolHeading)
+            || !double.IsFinite(toolCentre.Easting) || !double.IsFinite(toolCentre.Northing))
+        {
+            Forget();
+            return Verdict.Unread;
+        }
+
+        int points = HardFenceGuard.PointsAcross(reach);
+        if (_now.Length < points) _now = new double[points];
+        var now = _now.AsSpan(0, points);
+        HardFenceGuard.OverEach(fence, toolCentre, toolHeading, reach, now);
+        foreach (double over in now)
+            if (!double.IsFinite(over))
+            {
+                Forget();
+                return Verdict.Unread;
+            }
+
+        long stamp = fence.OutlineStamp;
+        if (_points != points || _fenceStamp != stamp)
+        {
+            if (_start.Length < points) _start = new double[points];
+            now.CopyTo(_start);
+            _points = points;
+            _fenceStamp = stamp;
+            return Verdict.Fine;
+        }
+
+        int worst = -1;
+        double worstGain = HardFenceGuard.Margin;
+        for (int i = 0; i < points; i++)
+        {
+            double gain = now[i] - _start[i];
+            if (gain > worstGain)
+            {
+                worstGain = gain;
+                worst = i;
+            }
+        }
+        if (worst < 0) return Verdict.Fine;
+
+        OverNow = now[worst];
+        OverAtStart = _start[worst];
+        Forget();
+        return Verdict.FurtherOver;
+    }
+}

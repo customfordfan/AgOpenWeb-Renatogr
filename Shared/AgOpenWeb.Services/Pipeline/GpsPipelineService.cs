@@ -187,10 +187,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private Models.Track.Track? _sideStepTrack;
 
     // ── A hard fence while a U-turn is driven (fork only) ───────────────
-    // How far the implement was over the hard outer fence (HardFenceGuard.Over) when the U-turn now
-    // driven started with AutoSteer on; NaN with no turn driven, AutoSteer off or no hard fence.
-    // Cycle-owned.
-    private double _fenceOverAtTurnStart = double.NaN;
+    // How far each point of the implement was over the hard outer fence when the U-turn now driven
+    // started with AutoSteer on (FenceInTurnWatch); forgotten with no turn driven, AutoSteer off
+    // (also off and on again between two cycles: TakeHostChanges) or no hard fence. Cycle-owned.
+    private readonly FenceInTurnWatch _fenceInTurn = new();
 
     // ── The way through the headland at a dead end (fork only) ──────────
     // No U-turn at the end of the pass ahead: a way on through the headland to a pass still to do,
@@ -203,6 +203,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
     /// <see cref="HardFenceGuard.Margin"/> further over a hard fence than it was at the turn's start.</summary>
     public const string FenceInTurnReason =
         "AutoSteer off: the U-turn is taking the implement over the hard boundary. Steer by hand.";
+
+    /// <summary>AutoSteer off when, in a U-turn beside a hard fence, how far the implement is over it can't be measured
+    /// (a fence corner, a place or a heading that is no number).</summary>
+    public const string FenceInTurnUnreadReason =
+        "AutoSteer off: the implement's place against the hard boundary can't be read in this U-turn. Steer by hand.";
 
     /// <summary>AutoSteer off when it joins a line beside a hard fence and no S onto it keeps the implement inside.</summary>
     public const string SideStepNoRoomReason =
@@ -645,6 +650,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (_steeringResetPending)
         {
             _guidance.ForgetSteering();
+            // AutoSteer went off: a turn it comes on again in is measured from then (fork only), also when it was
+            // switched off and on again between two cycles, which the in-turn fence check never saw off.
+            _fenceInTurn.Forget();
             _steeringResetPending = false;
         }
         if (_fieldOpenedPending)
@@ -2460,12 +2468,13 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // slower than the turn asks, a slope, a turn started off its path) had nothing to stop it: the
         // beta robot (Tapada da Casa, simulator, the night of 15 Dec 2026, an 8 m front boom) had a
         // planner turn driven wide take the boom 2.3 m over the fence with AutoSteer on, until the turn
-        // was handed back and the guard above stopped it. Now an implement more than HardFenceGuard.Margin
-        // further over the fence than it was when the turn started takes AutoSteer off with the alarm
-        // (nothing looked at ahead, as the hard obstacle check below does in a turn, Sourcery on fork
-        // #317). Measured from the turn's start, so a turn started with the implement over (a manual
-        // turn on a pass along the fence) may go on as long as it takes it no further out. Not measured
-        // while reversing (the start kept); started afresh each time AutoSteer comes on in a turn. Fork only.
+        // was handed back and the guard above stopped it. Now a point of the implement more than
+        // HardFenceGuard.Margin further over the fence than it was when the turn started takes AutoSteer
+        // off with the alarm, and so does an implement whose place against the fence can't be measured
+        // (FenceInTurnWatch: each point held to its own start, the start measured afresh when the fence
+        // changes; nothing looked at ahead, as the hard obstacle check below does in a turn, Sourcery on
+        // fork #317). Not measured while reversing (the start kept); started afresh each time AutoSteer
+        // comes on in a turn. Fork only.
         if (autoSteerEngaged && _uTurnStep.IsExecuting
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } turnFence
             && _toolPositionService.HasPosition)
@@ -2475,23 +2484,24 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 double offset = double.IsFinite(config.Tool.Offset) ? config.Tool.Offset : 0;
                 var toolCentre = new Vec3(toolPos.Easting + Math.Cos(toolHeading) * offset,
                     toolPos.Northing - Math.Sin(toolHeading) * offset, toolPos.Heading);
-                double over = HardFenceGuard.Over(turnFence, toolCentre, toolHeading, toolWidth / 2);
-                if (double.IsNaN(_fenceOverAtTurnStart)) _fenceOverAtTurnStart = over;
-                else if (over > _fenceOverAtTurnStart + HardFenceGuard.Margin)
+                var verdict = _fenceInTurn.Look(turnFence, toolCentre, toolHeading, toolWidth / 2);
+                if (verdict != FenceInTurnWatch.Verdict.Fine)
                 {
-                    _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m when it started): AutoSteer off",
-                        over, _fenceOverAtTurnStart);
+                    if (verdict == FenceInTurnWatch.Verdict.FurtherOver)
+                        _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m at that point when it started): AutoSteer off",
+                            _fenceInTurn.OverNow, _fenceInTurn.OverAtStart);
+                    else
+                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place or a heading that is no number): AutoSteer off");
                     autoSteerEngaged = false;
                     autoSteerDisengaged = true;
-                    disengageReason = FenceInTurnReason;
+                    disengageReason = verdict == FenceInTurnWatch.Verdict.FurtherOver ? FenceInTurnReason : FenceInTurnUnreadReason;
                     lock (_stateLock) _autoSteerEngaged = false;
                     _audioService.Play(SoundEffect.UTurnTooClose);
-                    _fenceOverAtTurnStart = double.NaN;
                 }
             }
         }
         else
-            _fenceOverAtTurnStart = double.NaN;
+            _fenceInTurn.Forget();
 
         // (5b'''') The same for a hard obstacle while AutoSteer is bringing the tractor onto a
         // line from the side (engaged off it, a lateral move, another track): on the line the pass

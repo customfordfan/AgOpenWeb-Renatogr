@@ -188,26 +188,56 @@ public static class HardFenceGuard
 
     /// <summary>
     /// How far outside <paramref name="outer"/> (a hard fence) the furthest point of the implement is now,
-    /// 0 with all of it inside. The implement as in <see cref="In"/>: the line <paramref name="reach"/>
-    /// either side of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every
-    /// <see cref="ObstacleStep"/>, so a spike of the fence between the implement's two ends is seen. Nothing
-    /// is looked at ahead: in a U-turn the turn was planned to keep the implement inside, and this says only
-    /// how far a turn driven wide of its path has taken it out (the pipeline's in-turn fence check). A reach
-    /// that is no number or below 0 is the centre alone. Fork only.
+    /// 0 with all of it inside; NaN for a place or a heading that is no number. The implement as in
+    /// <see cref="In"/>: the line <paramref name="reach"/> either side of <paramref name="toolCentre"/>, across
+    /// <paramref name="toolHeading"/>, a point every <see cref="ObstacleStep"/> (<see cref="OverEach"/>), so a spike
+    /// of the fence between the implement's two ends is seen. Nothing is looked at ahead. A reach that is no
+    /// number or below 0 is the centre alone. Fork only.
     /// </summary>
     public static double Over(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach)
     {
-        if (outer.Points.Count < 3) return 0;
-        if (!(reach > 0) || !double.IsFinite(reach)) reach = 0;
-        double rightE = Math.Cos(toolHeading), rightN = -Math.Sin(toolHeading);
-        int parts = Math.Max(1, (int)Math.Ceiling(2 * reach / ObstacleStep));
+        int points = PointsAcross(reach);
         double worst = 0;
-        for (int i = 0; i <= parts; i++)
-        {
-            double across = -reach + 2 * reach * i / parts;
-            worst = Math.Max(worst, OutsideBy(outer, toolCentre.Easting + across * rightE, toolCentre.Northing + across * rightN));
-        }
+        for (int i = 0; i < points; i++)
+            worst = Math.Max(worst, OverAt(outer, toolCentre, toolHeading, reach, i, points));
         return worst;
+    }
+
+    /// <summary>
+    /// How many points across the implement <see cref="OverEach"/> looks at for that reach: one every
+    /// <see cref="ObstacleStep"/>, both ends included; 2 (both at the centre) for a reach that is no number or
+    /// not above 0. Fork only.
+    /// </summary>
+    public static int PointsAcross(double reach)
+        => Math.Max(1, (int)Math.Ceiling(2 * ReachOf(reach) / ObstacleStep)) + 1;
+
+    /// <summary>
+    /// How far each point of the implement is outside <paramref name="outer"/> now, from its left end (index 0)
+    /// to its right end, the points as <see cref="Over"/> looks at them: 0 inside, NaN for a place or a heading
+    /// that is no number. Fills the first <see cref="PointsAcross"/> entries of <paramref name="over"/>, which must
+    /// hold that many. The same point of the implement has the same index from one cycle to the next while the reach
+    /// stays the same, so the in-turn fence check (<see cref="FenceInTurnWatch"/>) holds each point to where it was
+    /// when the turn started. Fork only.
+    /// </summary>
+    public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over)
+    {
+        int points = PointsAcross(reach);
+        if (over.Length < points) throw new ArgumentException($"room for {points} points needed", nameof(over));
+        for (int i = 0; i < points; i++)
+            over[i] = OverAt(outer, toolCentre, toolHeading, reach, i, points);
+    }
+
+    private static double ReachOf(double reach) => reach > 0 && double.IsFinite(reach) ? reach : 0;
+
+    private static double OverAt(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, int i, int points)
+    {
+        if (outer.Points.Count < 3) return 0;
+        reach = ReachOf(reach);
+        double across = -reach + 2 * reach * i / (points - 1);
+        double e = toolCentre.Easting + across * Math.Cos(toolHeading);
+        double n = toolCentre.Northing - across * Math.Sin(toolHeading);
+        if (!double.IsFinite(e) || !double.IsFinite(n)) return double.NaN;
+        return OutsideBy(outer, e, n);
     }
 
     /// <summary>
