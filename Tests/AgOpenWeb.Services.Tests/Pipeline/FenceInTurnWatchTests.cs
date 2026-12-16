@@ -116,12 +116,53 @@ public class FenceInTurnWatchTests
     }
 
     [Test]
+    public void A_corner_moved_a_millimetre_across_a_centimetre_step_keeps_the_start()
+    {
+        // The stamp rounds each coordinate to the centimetre, so 50.004 -> 50.006 changes it (Sourcery on fork #686).
+        // Measured afresh there, the start would be the 0.4 m the turn had already taken the implement over, and it
+        // could go 0.5 m further: compared corner by corner, the start stays the turn's own.
+        var fence = Square(east: 50.004);
+        var moved = Square(east: 50.006);
+        var watch = new FenceInTurnWatch();
+        Assert.Multiple(() =>
+        {
+            Assert.That(moved.OutlineStamp, Is.Not.EqualTo(fence.OutlineStamp), "a millimetre across a rounding step: another stamp");
+            Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");
+            Assert.That(watch.Look(fence, new Vec3(46.4, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "0.396 m over");
+            Assert.That(watch.Look(moved, new Vec3(46.4, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the fence replaced");
+            Assert.That(watch.Look(moved, new Vec3(46.7, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
+                "0.694 m over: held to the turn's start, not to where the implement was when the fence was replaced");
+            Assert.That(watch.OverAtStart, Is.EqualTo(0));
+        });
+    }
+
+    [Test]
+    public void Edits_that_add_up_past_a_centimetre_are_held_to_the_starts_outline_and_measure_it_afresh()
+    {
+        // Two edits of 8 mm each: the first keeps the start, the second is 16 mm from the outline the start was
+        // measured on (8 mm from the last) and measures it afresh, so small edits never creep (Sourcery on fork #686).
+        var watch = new FenceInTurnWatch();
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(Square(), new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");
+            Assert.That(watch.Look(Square(east: 49.992), new Vec3(46.39, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "8 mm in: the start kept, 0.398 m over");
+            Assert.That(watch.Look(Square(east: 49.984), new Vec3(46.39, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "16 mm in from the start's outline: measured afresh, 0.406 m over");
+            Assert.That(watch.Look(Square(east: 49.984), new Vec3(46.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "0.616 m over, 0.21 m further than the new start");
+            Assert.That(watch.Look(Square(east: 49.984), new Vec3(46.95, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
+                "0.966 m over, 0.56 m further than the new start");
+        });
+    }
+
+    [Test]
     public void A_fence_moved_by_less_than_a_centimetre_keeps_the_start_and_no_point_by_more_than_that()
     {
-        // The fence's stamp holds every corner to the centimetre (Sourcery on fork #686: an edit under that keeps the
-        // start). Each point's distance to the fence then moves by no more than its corners did, under 1.5 cm, a
-        // thirtieth of the margin: with the east side moved 8 mm in, the implement 0.484 m over it is not stopped, and
-        // 0.524 m over it is.
+        // Every corner within a centimetre of the outline the start was measured on keeps the start (Sourcery on fork
+        // #686). Each point's distance to the fence then moves by no more than its corners did, a fiftieth of the
+        // margin: with the east side moved 8 mm in, the implement 0.484 m over it is not stopped, and 0.524 m over it
+        // is.
         var fence = Square(east: 50.004);
         var watch = new FenceInTurnWatch();
         Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");

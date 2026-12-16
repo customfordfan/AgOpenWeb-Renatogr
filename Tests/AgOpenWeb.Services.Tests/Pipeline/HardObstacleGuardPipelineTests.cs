@@ -669,12 +669,19 @@ public class HardObstacleGuardPipelineTests
     public void An_alarm_that_cannot_be_played_does_not_keep_the_stop_in_a_turn_from_the_screens()
     {
         // The stop is told whatever the sound does: a sound that threw left the cycle without its result, so
-        // AutoSteer was off in the pipeline and still on on every screen (Sourcery on fork #686).
-        _audio.When(a => a.Play(SoundEffect.UTurnTooClose)).Do(_ => throw new InvalidOperationException("no sound"));
+        // AutoSteer was off in the pipeline and still on on every screen (Sourcery on fork #686). The alarm is still
+        // tried, once, for the stop: the drive ends at the cycle AutoSteer goes off.
+        int alarms = 0;
+        _audio.When(a => a.Play(SoundEffect.UTurnTooClose)).Do(_ =>
+        {
+            alarms++;
+            throw new InvalidOperationException("no sound");
+        });
         Open(pass: 4, hardFence: true);
         var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
         Assert.Multiple(() =>
         {
+            Assert.That(alarms, Is.EqualTo(1), "the alarm tried for the stop");
             Assert.That(d.OffAtN, Is.Not.Null, "the stop never reached the screens");
             Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
             Assert.That(d.FenceOver, Is.GreaterThan(HardFenceGuard.Margin).And.LessThan(0.8));

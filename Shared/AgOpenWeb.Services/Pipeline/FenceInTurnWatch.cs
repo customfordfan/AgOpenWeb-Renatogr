@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
 
@@ -22,9 +23,13 @@ namespace AgOpenWeb.Services.Pipeline;
 /// may go on as long as no point goes further out, and an end that was inside may not cross by more than the margin.
 /// The margin is the fence guard's own: a measured place moves a few centimetres from fix to fix, and a turn that
 /// starts with the implement at the fence must not be stopped by that.
-/// The start is measured afresh when the fence changes (its <see cref="BoundaryPolygon.OutlineStamp"/>: every corner to
-/// the centimetre, so an outline whose corners all moved less than that keeps the start, and no point's distance to it
-/// moves by more than 1.5 cm, under a thirtieth of the margin; Sourcery on fork #686), when the
+/// The start is measured afresh when the fence changes: another outline than the one the start was measured on, unless
+/// it has as many corners and each is within <see cref="OutlineTolerance"/> (1 cm) of that one's, compared corner by
+/// corner (no point's distance to the fence then moves by more than that, a fiftieth of the margin). The outline's
+/// stamp (<see cref="BoundaryPolygon.OutlineStamp"/>) tells only whether to compare: it rounds each coordinate to the
+/// centimetre, so a corner moved a millimetre across a rounding step changed it and measured the start afresh, from
+/// wherever the turn had taken the implement by then; and edits that add up past the centimetre are held to the
+/// start's outline, never to the last one (Sourcery on fork #686). It is measured afresh too when the
 /// implement's width changes, when AutoSteer has come on again (the pipeline's count of the times it came on, so a
 /// switch off by another guard of the cycle and on again before the next cycle counts too), and after
 /// <see cref="Forget"/> (no turn driven, no hard fence). It is measured afresh too when the stamp of the settings the
@@ -38,15 +43,20 @@ namespace AgOpenWeb.Services.Pipeline;
 /// points of the one in use). A width that is no number, under 0 or wider than any
 /// implement the settings take (<see cref="MostReach"/>) is <see cref="Verdict.Unread"/>: looked at only at its
 /// centre, or at millions of points, it would pass or stall the cycle (Sourcery on fork #686). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
-/// there); nothing else reads or writes it, so it takes no lock. Its arrays (and <see cref="HardFenceGuard.OverEach"/>'s
-/// room, <see cref="HardFenceGuard.OverScratch"/>) are made again only when the implement needs more points, or the fence
-/// has more edges, than they hold: nothing is allocated per cycle.
+/// there); nothing else reads or writes it, so it takes no lock. Its arrays (the start's outline among them, copied
+/// once when a start is measured, and <see cref="HardFenceGuard.OverEach"/>'s room,
+/// <see cref="HardFenceGuard.OverScratch"/>) are made again only when the implement needs more points, or the fence has
+/// more corners, than they hold: nothing is allocated per cycle.
 /// </summary>
 public sealed class FenceInTurnWatch
 {
     /// <summary>Half the widest implement the settings take (<see cref="HardFenceGuard.MostReach"/>): a reach past it
     /// is no implement, and at a point every <see cref="HardFenceGuard.ObstacleStep"/> it is 12 801 points at most.</summary>
     public const double MostReach = HardFenceGuard.MostReach;
+
+    /// <summary>How far each corner of a fence replaced in a turn may be from the same corner of the outline the start
+    /// was measured on for the start to be kept (metres): a fiftieth of <see cref="HardFenceGuard.Margin"/>.</summary>
+    public const double OutlineTolerance = 0.01;
 
     public enum Verdict
     {
@@ -67,6 +77,13 @@ public sealed class FenceInTurnWatch
     private readonly HardFenceGuard.OverScratch _scratch = new();
     private int _points; // 0 = no start kept
     private long _fenceStamp;
+    // The outline the start was measured on, corner by corner, and the stamp of a later outline found within
+    // OutlineTolerance of it (so it is compared once, not at every look).
+    private double[] _outlineE = Array.Empty<double>();
+    private double[] _outlineN = Array.Empty<double>();
+    private int _outlineCorners;
+    private long _closeStamp;
+    private bool _closeKnown;
     private double _reach;
     private long _engagement;
     private int _rig;
@@ -131,6 +148,11 @@ public sealed class FenceInTurnWatch
         var now = _now.AsSpan(0, points);
         BeforeMeasure?.Invoke();
         HardFenceGuard.OverEach(fence, toolCentre, toolHeading, reach, now, _scratch);
+        // Whether the start is kept, and the outline a new start is measured on, are read before the fence's stamp is
+        // read again, so both are of the outline measured: one replaced after that read is the next look's.
+        bool keep = _points == points && _reach == reach && _engagement == engagement && _rig == rig
+            && (stamp == _fenceStamp || (_closeKnown && stamp == _closeStamp) || CloseToStartOutline(fence.Points));
+        if (!keep) KeepOutline(fence.Points);
         AfterMeasure?.Invoke();
         if (fence.OutlineStamp != stamp)
         {
@@ -144,16 +166,22 @@ public sealed class FenceInTurnWatch
                 return Verdict.Unread;
             }
 
-        if (_points != points || _fenceStamp != stamp || _reach != reach || _engagement != engagement || _rig != rig)
+        if (!keep)
         {
             if (_start.Length < points) _start = new double[points];
             now.CopyTo(_start);
             _points = points;
             _fenceStamp = stamp;
+            _closeKnown = false;
             _reach = reach;
             _engagement = engagement;
             _rig = rig;
             return Verdict.Fine;
+        }
+        if (stamp != _fenceStamp)
+        {
+            _closeStamp = stamp;
+            _closeKnown = true;
         }
 
         int worst = -1;
@@ -173,5 +201,34 @@ public sealed class FenceInTurnWatch
         OverAtStart = _start[worst];
         Forget();
         return Verdict.FurtherOver;
+    }
+
+    // Whether the outline has as many corners as the one the start was measured on, each within OutlineTolerance of
+    // the same corner there.
+    private bool CloseToStartOutline(List<BoundaryPoint> corners)
+    {
+        if (corners.Count != _outlineCorners) return false;
+        for (int i = 0; i < corners.Count; i++)
+        {
+            double dE = corners[i].Easting - _outlineE[i], dN = corners[i].Northing - _outlineN[i];
+            if (!(dE * dE + dN * dN <= OutlineTolerance * OutlineTolerance)) return false;
+        }
+        return true;
+    }
+
+    private void KeepOutline(List<BoundaryPoint> corners)
+    {
+        int count = corners.Count;
+        if (_outlineE.Length < count)
+        {
+            _outlineE = new double[count];
+            _outlineN = new double[count];
+        }
+        for (int i = 0; i < count; i++)
+        {
+            _outlineE[i] = corners[i].Easting;
+            _outlineN[i] = corners[i].Northing;
+        }
+        _outlineCorners = count;
     }
 }

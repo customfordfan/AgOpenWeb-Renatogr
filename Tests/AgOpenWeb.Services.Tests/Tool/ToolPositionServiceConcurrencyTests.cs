@@ -142,33 +142,56 @@ public class ToolPositionServiceConcurrencyTests
         var expectB = (service.ToolPosition, service.ToolHeading);
         Assert.That(expectA.ToolHeading, Is.Not.EqualTo(expectB.ToolHeading), "the two poses have different headings");
 
+        // The writer starts only once every reader is reading, and the reads made while it writes are counted: a reader
+        // scheduled after the writer ended read nothing, and a broken pose passed (Sourcery on fork #686).
         using var cts = new CancellationTokenSource();
-        int torn = 0;
         var readers = new Task[4];
+        using var started = new CountdownEvent(readers.Length);
+        int torn = 0, writing = 0;
+        long readsWhileWriting = 0;
         for (int i = 0; i < readers.Length; i++)
             readers[i] = Task.Run(() =>
             {
+                bool signalled = false;
                 while (!cts.IsCancellationRequested)
                 {
+                    bool duringWrites = Volatile.Read(ref writing) == 1;
                     var p = service.Pose;
                     bool isA = p.Position == expectA.ToolPosition && p.Heading == expectA.ToolHeading;
                     bool isB = p.Position == expectB.ToolPosition && p.Heading == expectB.ToolHeading;
                     if (!isA && !isB || !p.HasPosition) Interlocked.Increment(ref torn);
+                    if (duringWrites && Volatile.Read(ref writing) == 1) Interlocked.Increment(ref readsWhileWriting);
+                    if (!signalled)
+                    {
+                        signalled = true;
+                        started.Signal();
+                    }
                 }
             });
 
-        var writerEnd = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.05);
-        bool useA = false;
-        while (Stopwatch.GetTimestamp() < writerEnd)
+        bool allReading = started.Wait(TimeSpan.FromSeconds(10));
+        if (allReading)
         {
-            var pose = useA ? poseA : poseB;
-            service.Update(pose, pose.Heading);
-            useA = !useA;
+            Volatile.Write(ref writing, 1);
+            var writerEnd = Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * 0.05);
+            bool useA = false;
+            while (Stopwatch.GetTimestamp() < writerEnd)
+            {
+                var pose = useA ? poseA : poseB;
+                service.Update(pose, pose.Heading);
+                useA = !useA;
+            }
+            Volatile.Write(ref writing, 0);
         }
         cts.Cancel();
         Task.WaitAll(readers);
 
-        Assert.That(torn, Is.EqualTo(0), "a pose must come from one update's position and heading");
+        Assert.Multiple(() =>
+        {
+            Assert.That(allReading, Is.True, "every reader reading before the writer starts");
+            Assert.That(Interlocked.Read(ref readsWhileWriting), Is.GreaterThan(0), "poses read while the writer wrote");
+            Assert.That(torn, Is.EqualTo(0), "a pose must come from one update's position and heading");
+        });
     }
 
     [Test]

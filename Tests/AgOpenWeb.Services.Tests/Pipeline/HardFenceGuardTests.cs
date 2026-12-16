@@ -350,10 +350,14 @@ public class HardFenceGuardTests
     [Test]
     public void Over_with_a_reach_that_is_no_number_or_under_0_is_the_centre_alone()
     {
+        // The centre is measured, inside and outside: 0 for every such reach would pass the first two alone (Sourcery
+        // on fork #686).
         Assert.Multiple(() =>
         {
-            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, double.NaN), Is.EqualTo(0), "NaN");
-            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, -3), Is.EqualTo(0), "below 0");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, double.NaN), Is.EqualTo(0), "NaN, the centre inside");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, -3), Is.EqualTo(0), "below 0, the centre inside");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 + 2, 0, 0), 0, double.NaN), Is.EqualTo(2).Within(1e-9), "NaN, the centre 2 m over");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 + 2, 0, 0), 0, -3), Is.EqualTo(2).Within(1e-9), "below 0, the centre 2 m over");
         });
     }
 
