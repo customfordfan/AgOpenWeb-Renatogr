@@ -414,13 +414,42 @@ public class HardFenceGuardTests
         return each;
     }
 
+    // Each point measured here, by nothing of HardFenceGuard's: inside by a ray crossing the edges (even-odd), else
+    // the shortest distance to an edge (the closing one too), the foot of the perpendicular kept on the edge. Sourcery
+    // on fork #686: measured by OutsideBy alone, the reference shared the edge distance the blocks use, and a fault
+    // in it would show in both alike.
+    private static double[] ByHand(BoundaryPolygon fence, Vec3 centre, double heading, double reach)
+    {
+        var ring = fence.Points;
+        int points = HardFenceGuard.PointsAcross(reach);
+        var each = new double[points];
+        for (int k = 0; k < points; k++)
+        {
+            double across = -reach + 2 * reach * k / (points - 1);
+            double e = centre.Easting + across * Math.Cos(heading), n = centre.Northing - across * Math.Sin(heading);
+            bool inside = false;
+            double nearest = double.PositiveInfinity;
+            for (int i = 0, j = ring.Count - 1; i < ring.Count; j = i++)
+            {
+                double ax = ring[j].Easting, ay = ring[j].Northing, bx = ring[i].Easting, by = ring[i].Northing;
+                if ((ay > n) != (by > n) && e < ax + (n - ay) * (bx - ax) / (by - ay)) inside = !inside;
+                double dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+                double t = length2 > 0 ? Math.Clamp(((e - ax) * dx + (n - ay) * dy) / length2, 0, 1) : 0;
+                double fx = ax + t * dx - e, fy = ay + t * dy - n;
+                nearest = Math.Min(nearest, Math.Sqrt(fx * fx + fy * fy));
+            }
+            each[k] = inside ? 0 : nearest;
+        }
+        return each;
+    }
+
     [Test]
     public void OverEach_gives_each_point_the_distance_it_has_on_its_own()
     {
         // The outline is walked once a block of points, each point measured only against the edges that can be its
         // nearest (Sourcery on fork #686: 12 801 walks of a detailed fence in one cycle). Every distance is the one
-        // the point has measured on its own against the whole outline, to the last bit: inside, near the fence, across
-        // it, far outside, and an implement as wide as the settings take.
+        // the point has measured on its own against the whole outline, to the last bit, and the one measured by hand
+        // here: inside, near the fence, across it, far outside, and an implement as wide as the settings take.
         var fence = Jagged();
         var random = new Random(1216);
         var scratch = new HardFenceGuard.OverScratch();
@@ -431,8 +460,9 @@ public class HardFenceGuardTests
             double reach = k < 3 ? HardFenceGuard.MostReach : 60 * random.NextDouble();
             var over = new double[HardFenceGuard.PointsAcross(reach)];
             HardFenceGuard.OverEach(fence, centre, heading, reach, over, scratch);
-            Assert.That(over, Is.EqualTo(OneByOne(fence, centre, heading, reach)).AsCollection,
-                $"look {k}: centre E {centre.Easting:F1} N {centre.Northing:F1}, heading {heading:F3}, reach {reach:F2}");
+            string look = $"look {k}: centre E {centre.Easting:F1} N {centre.Northing:F1}, heading {heading:F3}, reach {reach:F2}";
+            Assert.That(over, Is.EqualTo(OneByOne(fence, centre, heading, reach)).AsCollection, look);
+            Assert.That(over, Is.EqualTo(ByHand(fence, centre, heading, reach)).Within(1e-6), look + ", measured by hand");
         }
     }
 
@@ -462,8 +492,9 @@ public class HardFenceGuardTests
                 var centre = new Vec3(toWest, 25, 0);
                 var over = new double[HardFenceGuard.PointsAcross(reach)];
                 HardFenceGuard.OverEach(bay, centre, 0, reach, over, scratch);
-                Assert.That(over, Is.EqualTo(OneByOne(bay, centre, 0, reach)).AsCollection,
-                    $"the middle {toWest} m from the west side, the bay {width:F3} m wide");
+                string where = $"the middle {toWest} m from the west side, the bay {width:F3} m wide";
+                Assert.That(over, Is.EqualTo(OneByOne(bay, centre, 0, reach)).AsCollection, where);
+                Assert.That(over, Is.EqualTo(ByHand(bay, centre, 0, reach)).Within(1e-6), where + ", measured by hand");
             }
     }
 

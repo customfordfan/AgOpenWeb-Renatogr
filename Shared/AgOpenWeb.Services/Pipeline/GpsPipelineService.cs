@@ -2005,9 +2005,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // loop fed dead-reckoned pose at 100 Hz, causing the trailing-tool
         // atan2 baseline to thrash. Single writer now; we just read the
         // latest snapshot (lock-free, at most ~10 ms stale).
-        var toolPos = _toolPositionService.ToolPosition;
+        // Fork: the place, the heading and whether there is one are read once, from one update
+        // (IToolPositionService.Pose), and every check of the cycle goes by that read: read one after the
+        // other, or again by each check, the control loop could publish between them, and the checks would
+        // judge two places (Sourcery on fork #686).
+        var toolPose = _toolPositionService.Pose;
+        var toolPos = toolPose.Position;
         var hitchPos = _toolPositionService.HitchPosition;
-        double toolHeading = _toolPositionService.ToolHeading;
+        double toolHeading = toolPose.Heading;
         bool isToolReady = _toolPositionService.IsToolPositionReady;
         double toolWidth = config.ActualToolWidth;
 
@@ -2182,7 +2187,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // (Couto da Ribeira, 20 Nov 2026). The fence guard keeps watching the implement.
                 if (atLook && !youTurnEnabled && turnLine is { Count: >= 3 })
                     atLook = !_headlandEntryTurnLineIndex.Contains(turnLine, driftedEasting, driftedNorthing)
-                        || (_toolPositionService.HasPosition && !_headlandEntryTurnLineIndex.Contains(turnLine, toolPos.Easting, toolPos.Northing));
+                        || (toolPose.HasPosition && !_headlandEntryTurnLineIndex.Contains(turnLine, toolPos.Easting, toolPos.Northing));
                 if (atLook && !turnHere
                     && (!_headlandEntryTurnSeen || _headlandEntryNoTurnCycles > HeadlandEntryTurnWait))
                 {
@@ -2451,7 +2456,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (autoSteerEngaged && !_poseStep.IsReverse && !_uTurnStep.IsExecuting
             && _guidance.LastLineSteerAngle is double lastSteer
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } hardOuter
-            && _toolPositionService.HasPosition
+            && toolPose.HasPosition
             && hardOuter.IsPointInside(driftedEasting, driftedNorthing))
         {
             double lookAhead = HardFenceGuard.LookAheadSeconds * Math.Abs(pos.Speed);
@@ -2490,12 +2495,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // changes or AutoSteer has come on again; nothing looked at ahead, as the hard obstacle check below
         // does in a turn, Sourcery on fork #317). Not measured while reversing (the start kept). With no
         // tool position yet (before the tool's first update) nothing is measured, as by every guard here.
-        // The tool's place and heading are read together (IToolPositionService.Pose): read one after the
-        // other, the 100 Hz control loop could publish between them, one update's centre turned by the
+        // The tool's place and heading are the cycle's one read of them (toolPose, step 8): read one after
+        // the other, the 100 Hz control loop could publish between them, one update's centre turned by the
         // next one's heading (Sourcery on fork #686). Fork only.
         if (autoSteerEngaged && _uTurnStep.IsExecuting
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } turnFence
-            && _toolPositionService.Pose is { HasPosition: true } turnTool)
+            && toolPose is { HasPosition: true } turnTool)
         {
             if (!_poseStep.IsReverse)
             {
@@ -2503,10 +2508,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 double turnHeading = turnTool.Heading;
                 var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,
                     turnTool.Position.Northing - Math.Sin(turnHeading) * offset, turnTool.Position.Heading);
-                // The settings that place the implement on the tractor key the start too (an offset or a hitch changed
-                // in a turn moves every point at once, Sourcery on fork #686).
+                // The settings the centre was worked out with key the start too: the stamp the control loop
+                // published with the place, and the offset added here (an offset or a hitch changed in a turn moves
+                // every point at once, and the place takes the change only at the loop's next update; Sourcery on
+                // fork #686).
                 var verdict = _fenceInTurn.Look(turnFence, toolCentre, turnHeading, toolWidth / 2, engagement,
-                    Models.Tool.RigGeometry.Stamp(config.Vehicle, config.Tool));
+                    HashCode.Combine(turnTool.Rig, offset));
                 // A point further over is measured against the start kept for the time AutoSteer was on when the
                 // cycle began (engagement). Switched off and on again since, by a screen while the cycle ran, it is
                 // another time on, and the operator's new engagement is not undone: the next cycle measures it from
@@ -2576,7 +2583,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         if (autoSteerEngaged && !_poseStep.IsReverse
             && (turning || _guidance.LastLineSteerAngle is double)
             && boundary is { InnerBoundaries.Count: > 0 }
-            && _toolPositionService.HasPosition)
+            && toolPose.HasPosition)
         {
             double steerNow = _guidance.LastLineSteerAngle ?? 0;
             bool offLine = Math.Abs(_guidance.LastLineXte) > GoAroundOffLine;
@@ -2626,7 +2633,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // beyond it. Fork only.
         if (autoSteerEngaged && !_poseStep.IsReverse && hasTickableTrack
             && boundary?.OuterBoundary is { IsHard: true, IsValid: true } fenceAround
-            && _toolPositionService.HasPosition
+            && toolPose.HasPosition
             && HardFenceGuard.OutsideBy(fenceAround, driftedEasting, driftedNorthing) > OutsideFenceMargin
             && HardFenceGuard.OutsideBy(fenceAround,
                 toolPos.Easting + Math.Cos(toolHeading) * config.Tool.Offset,

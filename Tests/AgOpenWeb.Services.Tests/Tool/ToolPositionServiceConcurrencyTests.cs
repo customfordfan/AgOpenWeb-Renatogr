@@ -177,7 +177,45 @@ public class ToolPositionServiceConcurrencyTests
         var service = new ToolPositionService(ConfigurationStore.Instance);
         Assert.That(service.Pose.HasPosition, Is.False);
         service.Update(new Vec3(1, 2, 0), 0);
-        Assert.That(service.Pose, Is.EqualTo(new ToolPose(service.ToolPosition, service.ToolHeading, true)));
+        Assert.That(service.Pose with { Rig = 0 }, Is.EqualTo(new ToolPose(service.ToolPosition, service.ToolHeading, true)));
+    }
+
+    [Test]
+    public void Pose_CarriesTheStampOfTheSettingsItWasWorkedOutWith()
+    {
+        // A place worked out with other settings that place the implement on the tractor carries another stamp, so a
+        // check that keeps a start (the in-turn fence check) can tell a change of the settings from the implement's
+        // own move, however late the update that takes the change comes (Sourcery on fork #686).
+        var tool = ConfigurationStore.Instance.Tool;
+        double angleBefore = tool.TrailingMaxAngle, offsetBefore = tool.Offset;
+        try
+        {
+            var service = new ToolPositionService(ConfigurationStore.Instance);
+            service.Update(new Vec3(1, 2, 0), 0);
+            int first = service.Pose.Rig;
+            service.Update(new Vec3(1, 3, 0), 0);
+            Assert.That(service.Pose.Rig, Is.EqualTo(first), "the same settings: the same stamp");
+
+            tool.TrailingMaxAngle = angleBefore + 10;
+            Assert.That(service.Pose.Rig, Is.EqualTo(first), "the place not worked out again yet: still the old settings'");
+            service.Update(new Vec3(1, 4, 0), 0);
+            int second = service.Pose.Rig;
+            Assert.That(second, Is.Not.EqualTo(first), "worked out with another drawbar angle");
+
+            tool.Offset = offsetBefore + 0.5;
+            service.ResetTrailingState(new Vec3(1, 5, 0), 0);
+            Assert.That(service.Pose.Rig, Is.Not.EqualTo(second), "snapped with another offset");
+
+            tool.TrailingMaxAngle = angleBefore;
+            tool.Offset = offsetBefore;
+            service.Update(new Vec3(1, 6, 0), 0);
+            Assert.That(service.Pose.Rig, Is.EqualTo(first), "the settings put back: their stamp again");
+        }
+        finally
+        {
+            tool.TrailingMaxAngle = angleBefore;
+            tool.Offset = offsetBefore;
+        }
     }
 
     [Test]

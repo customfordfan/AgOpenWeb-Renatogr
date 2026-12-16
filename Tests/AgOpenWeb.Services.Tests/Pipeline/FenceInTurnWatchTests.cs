@@ -105,14 +105,13 @@ public class FenceInTurnWatchTests
             Assert.That(watch.Look(movedIn, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.6 m over");
         });
 
-        // The same fence edited in place (its points moved, UpdateBounds) is another outline too.
+        // The same fence given new points (the app replaces an outline's points, and never moves the points of the
+        // one in use) is another outline too.
         var fence = Square();
         watch.Forget();
         Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine));
-        fence.Points[1] = new BoundaryPoint(47, -50, 0);
-        fence.Points[2] = new BoundaryPoint(47, 50, 0);
-        fence.UpdateBounds();
-        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "edited in place: measured afresh");
+        fence.Points = Square(east: 47).Points;
+        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "new points: measured afresh");
         Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver));
     }
 
@@ -280,36 +279,68 @@ public class FenceInTurnWatchTests
     }
 
     [Test]
-    public void A_change_of_the_settings_that_place_the_implement_measures_the_start_afresh_at_two_looks_running()
+    public void A_fence_that_can_t_be_measured_is_said_only_once_it_is_the_fence_whose_stamp_was_read()
     {
-        // The tool offset changed in a turn moves every point at once; the place the cycle reads is worked out by the
-        // 100 Hz control loop with the settings it read then, so the first look after the change may still see the
-        // old place (Sourcery on fork #686: that move was taken as the turn's and stopped AutoSteer).
+        // The host loop replaces the outline's points while the cycle looks: a fence that can't be measured read under
+        // the stamp of the one before was said as that one, and stopped AutoSteer though the next look might have read
+        // a good fence (Sourcery on fork #686).
+        var fence = Square();
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, the right end 2 m inside");
+        var broken = Square().Points;
+        broken[1] = new BoundaryPoint(double.NaN, -50, 0);
+        watch.BeforeCheck = () => { fence.Points = broken; watch.BeforeCheck = null; };
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "replaced after its stamp was read: nothing from this look");
+            Assert.That(watch.Watching, Is.False, "the start is forgotten");
+            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Unread),
+                "the next look reads the fence that can't be measured, and says so");
+        });
+
+        // One that can't be measured, replaced by a good one between the two reads, is measured at the next look.
+        watch.BeforeCheck = () => { fence.Points = Square(east: 47).Points; watch.BeforeCheck = null; };
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "replaced by a good fence after its stamp was read: nothing from this look");
+            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a new start: 1 m over");
+            Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.6 m over");
+        });
+    }
+
+    [Test]
+    public void A_place_worked_out_with_other_settings_measures_the_start_afresh_from_that_place()
+    {
+        // The tool offset changed in a turn moves every point at once (Sourcery on fork #686: that move was taken as
+        // the turn's and stopped AutoSteer). The pipeline gives each place with the stamp of the settings it was worked
+        // out with (the stamp the 100 Hz control loop published with it, and the offset added), so a place the loop
+        // has not yet worked out with the new settings still carries the old stamp, and the first place that does
+        // carries the new one, however late it comes.
         const int before = 11, after = 22;
         var fence = Square();
         var watch = new FenceInTurnWatch();
         Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On, before), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, the right end 2 m inside");
         Assert.Multiple(() =>
         {
-            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "the offset changed, the place still the old settings'");
+            Assert.That(watch.Look(fence, new Vec3(44.2, 0, 0), 0, Reach, On, before), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "the old settings' place, held to its start");
             Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "moved 2.6 m by the new offset: measured afresh, 0.6 m over");
-            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the same place");
+                "moved 2.4 m by the new offset: measured afresh, 0.6 m over");
             Assert.That(watch.Look(fence, new Vec3(47.0, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "1.0 m over");
             Assert.That(watch.Look(fence, new Vec3(47.2, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
-                "1.2 m over: held to where the new offset put it, the settings unchanged since");
+                "1.2 m over: held to the first place the new settings gave, the settings unchanged since");
         });
 
-        // The place already the new settings' at the first look.
-        watch.Forget();
-        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On, before), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start");
+        // The settings put back are another change too.
         Assert.Multiple(() =>
         {
-            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "the offset changed and the place with it: measured afresh");
-            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "measured afresh again");
-            Assert.That(watch.Look(fence, new Vec3(47.2, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.2 m over");
+            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach, On, after), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a new start: 0.6 m over");
+            Assert.That(watch.Look(fence, new Vec3(44.2, 0, 0), 0, Reach, On, before), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "back to the old settings: measured afresh, 1.8 m inside");
+            Assert.That(watch.Look(fence, new Vec3(46.6, 0, 0), 0, Reach, On, before), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
+                "0.6 m over with the old settings: held to their start");
         });
     }
 }

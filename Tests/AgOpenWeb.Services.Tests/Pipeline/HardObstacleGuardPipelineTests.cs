@@ -686,6 +686,45 @@ public class HardObstacleGuardPipelineTests
     }
 
     [Test]
+    public void A_setting_changed_in_the_turn_is_measured_from_the_first_place_the_control_loop_works_out_with_it()
+    {
+        // The place the cycle reads is the 100 Hz control loop's, worked out with the settings it read then, so for a
+        // while after a change the cycle may still read the place the old settings gave (Sourcery on fork #686: measured
+        // afresh at the change and the look after, a loop later than that moved every point at once as the turn's).
+        // Here the loop is three cycles late: the place keeps the old settings' stamp and does not move, then it moves
+        // 1 m north with the new settings' stamp. The turn is measured from that place and stops half a metre further
+        // over than then, not at once. At 4 km/h, so that the boom is not yet half a metre over when the loop catches up.
+        Open(pass: 4, hardFence: true);
+        double overWhenCaughtUp = double.NaN;
+        int late = -1;
+        int oldRig = 0;
+        var d = DriveNorth(4, 120, 1800, i =>
+        {
+            if (late < 0 && _driving!.FenceOverInTurn > 0)
+            {
+                oldRig = _hooked.Pose.Rig;
+                ConfigurationStore.Instance.Tool.TrailingMaxAngle = 60;
+                late = 3;
+                _hooked.OnPose = pose => late > 0
+                    ? pose with { Rig = oldRig }
+                    : pose with { Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading) };
+            }
+            else if (late > 0 && --late == 0)
+                overWhenCaughtUp = _driving!.FenceOverInTurn;
+        }, speedKmh: 4, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenCaughtUp, Is.Not.NaN, "the setting was changed in the turn and the place caught up");
+            Assert.That(oldRig, Is.Not.EqualTo(0), "the place carries the stamp of the settings it was worked out with");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenCaughtUp + HardFenceGuard.Margin).And.LessThan(overWhenCaughtUp + 1.0),
+                "half a metre further over than where the place with the new settings put it, a cycle or two of travel more at most");
+        });
+    }
+
+    [Test]
     public void AutoSteer_off_and_on_again_between_two_cycles_in_the_turn_measures_the_turn_from_then()
     {
         // Switched off and on again between two cycles (the cycle never sees it off), the turn is measured from where
@@ -1056,8 +1095,9 @@ public class HardObstacleGuardPipelineTests
         });
     }
 
-    /// <summary>The tool's position as the pipeline reads it, with a step run as the in-turn check reads the pose
-    /// (<see cref="OnPose"/>, which may give another pose): a screen's command arriving while the cycle runs.</summary>
+    /// <summary>The tool's position as the pipeline reads it, with a step run as the cycle reads the pose, once a cycle
+    /// (<see cref="OnPose"/>, which may give another pose): a screen's command arriving while the cycle runs, or a
+    /// control loop late with a change of the settings.</summary>
     private sealed class HookedToolPosition : IToolPositionService
     {
         private readonly IToolPositionService _inner;
