@@ -16,12 +16,15 @@ namespace AgOpenWeb.Services.Pipeline;
 /// <see cref="Look"/> of a turn keeps how far each point of the implement is over the fence
 /// (<see cref="HardFenceGuard.OverEach"/>: 0 for a point inside); a later look that finds a point more than
 /// <see cref="HardFenceGuard.Margin"/> further over than it was then says <see cref="Verdict.FurtherOver"/>, and one
-/// that can't measure (a fence corner, a place or a heading that is no number) says <see cref="Verdict.Unread"/>.
+/// that can't measure (a fence corner, a place or a heading that is no number, a fence of more corners than one look
+/// measures, <see cref="HardFenceGuard.MostEdgesPerLook"/>) says <see cref="Verdict.Unread"/>.
 /// Each point is held to its own start, so a turn started with one end over (a manual turn on a pass along the fence)
 /// may go on as long as no point goes further out, and an end that was inside may not cross by more than the margin.
 /// The margin is the fence guard's own: a measured place moves a few centimetres from fix to fix, and a turn that
 /// starts with the implement at the fence must not be stopped by that.
-/// The start is measured afresh when the fence changes (its <see cref="BoundaryPolygon.OutlineStamp"/>), when the
+/// The start is measured afresh when the fence changes (its <see cref="BoundaryPolygon.OutlineStamp"/>: every corner to
+/// the centimetre, so an outline whose corners all moved less than that keeps the start, and no point's distance to it
+/// moves by more than 1.5 cm, under a thirtieth of the margin; Sourcery on fork #686), when the
 /// implement's width changes, when AutoSteer has come on again (the pipeline's count of the times it came on, so a
 /// switch off by another guard of the cycle and on again before the next cycle counts too), and after
 /// <see cref="Forget"/> (no turn driven, no hard fence). It is measured afresh too when the stamp of the settings the
@@ -55,7 +58,7 @@ public sealed class FenceInTurnWatch
         FurtherOver,
 
         /// <summary>How far the implement is over can't be measured: a fence corner, a place or a heading that is no
-        /// number.</summary>
+        /// number, or a fence of more corners than one look measures (<see cref="HardFenceGuard.MostEdgesPerLook"/>).</summary>
         Unread,
     }
 

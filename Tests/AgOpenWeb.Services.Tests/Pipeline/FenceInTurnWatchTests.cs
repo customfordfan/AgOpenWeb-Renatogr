@@ -116,6 +116,28 @@ public class FenceInTurnWatchTests
     }
 
     [Test]
+    public void A_fence_moved_by_less_than_a_centimetre_keeps_the_start_and_no_point_by_more_than_that()
+    {
+        // The fence's stamp holds every corner to the centimetre (Sourcery on fork #686: an edit under that keeps the
+        // start). Each point's distance to the fence then moves by no more than its corners did, under 1.5 cm, a
+        // thirtieth of the margin: with the east side moved 8 mm in, the implement 0.484 m over it is not stopped, and
+        // 0.524 m over it is.
+        var fence = Square(east: 50.004);
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");
+        long stamp = fence.OutlineStamp;
+        var moved = Square(east: 49.996);
+        Assert.Multiple(() =>
+        {
+            Assert.That(moved.OutlineStamp, Is.EqualTo(stamp), "corners moved 8 mm within their centimetre: the same stamp");
+            Assert.That(watch.Look(moved, new Vec3(46.48, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "0.484 m over the moved fence, 0.476 m over the fence the start was measured on");
+            Assert.That(watch.Look(moved, new Vec3(46.52, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
+                "0.524 m over the moved fence");
+        });
+    }
+
+    [Test]
     public void The_start_is_measured_afresh_after_Forget_and_when_the_width_changes()
     {
         var fence = Square();

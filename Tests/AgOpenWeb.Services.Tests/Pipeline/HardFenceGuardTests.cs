@@ -388,13 +388,13 @@ public class HardFenceGuardTests
     }
 
     // A detailed fence: 2 000 corners round the origin, 280 to 320 m from it, every one a different distance.
-    private static BoundaryPolygon Jagged()
+    private static BoundaryPolygon Jagged(int corners = 2000)
     {
         var random = new Random(686);
         var points = new System.Collections.Generic.List<BoundaryPoint>();
-        for (int i = 0; i < 2000; i++)
+        for (int i = 0; i < corners; i++)
         {
-            double a = 2 * Math.PI * i / 2000, r = 280 + 40 * random.NextDouble();
+            double a = 2 * Math.PI * i / corners, r = 280 + 40 * random.NextDouble();
             points.Add(new BoundaryPoint(r * Math.Sin(a), r * Math.Cos(a), 0));
         }
         return new BoundaryPolygon { Points = points, IsHard = true };
@@ -515,6 +515,58 @@ public class HardFenceGuardTests
         {
             Assert.That(outside, Is.GreaterThan(10000), "most of the implement outside");
             Assert.That(measured, Is.LessThan(oneByOne / 5), $"{measured} edges measured, {oneByOne} one point at a time");
+            Assert.That(measured, Is.LessThan(HardFenceGuard.MostEdgesPerLook / 4),
+                "the widest implement across a detailed fence is far from the most one look measures");
+            Assert.That(over, Has.None.NaN, "every point measured");
+        });
+    }
+
+    [Test]
+    public void A_fence_of_more_corners_than_one_look_measures_leaves_the_points_it_did_not_measure_as_no_number()
+    {
+        // A boundary of 20 000 corners and the widest implement the settings take, most of it outside: measured
+        // block by block it is some 400 walks of 20 000 edges, and a boundary of more corners still would hold up the
+        // GPS cycle (Sourcery on fork #686). One look measures no more than MostEdgesPerLook edges; the points outside
+        // left then are NaN, which the in-turn check says it can't read (AutoSteer off), and every point it did
+        // measure has its own distance.
+        var fence = Jagged(20000);
+        double reach = HardFenceGuard.MostReach;
+        var centre = new Vec3(30, -20, 0);
+        var over = new double[HardFenceGuard.PointsAcross(reach)];
+        long before = HardFenceGuard.EdgesMeasured;
+        HardFenceGuard.OverEach(fence, centre, 0.3, reach, over);
+        long measured = HardFenceGuard.EdgesMeasured - before;
+        int notMeasured = over.Count(double.IsNaN), outside = over.Count(o => o > 0);
+        double rightE = Math.Cos(0.3), rightN = -Math.Sin(0.3);
+        bool nanInside = false, measuredWrong = false;
+        for (int i = 0; i < over.Length; i++)
+        {
+            double across = -reach + 2 * reach * i / (over.Length - 1);
+            double e = centre.Easting + across * rightE, n = centre.Northing + across * rightN;
+            if (double.IsNaN(over[i])) nanInside |= fence.IsPointInside(e, n);
+            else if (over[i] > 0 && i % 97 == 0) measuredWrong |= over[i] != HardFenceGuard.OutsideBy(fence, e, n);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(measured, Is.LessThanOrEqualTo(HardFenceGuard.MostEdgesPerLook), "the most one look measures");
+            Assert.That(notMeasured, Is.GreaterThan(1000), "the points left are no number");
+            Assert.That(outside, Is.GreaterThan(100), "the points before the limit are measured");
+            Assert.That(nanInside, Is.False, "only a point outside is left unmeasured: one inside is 0");
+            Assert.That(measuredWrong, Is.False, "a point measured has its own distance");
+            Assert.That(HardFenceGuard.Over(fence, centre, 0.3, reach), Is.NaN, "the furthest over can't be read");
+        });
+
+        // The same boundary under an 8 m implement across it: measured whole, each point its own distance.
+        var boom = new double[HardFenceGuard.PointsAcross(Reach)];
+        var atFence = new Vec3(0, 300, 0);
+        before = HardFenceGuard.EdgesMeasured;
+        HardFenceGuard.OverEach(fence, atFence, 1.0, Reach, boom);
+        measured = HardFenceGuard.EdgesMeasured - before;
+        Assert.Multiple(() =>
+        {
+            Assert.That(boom, Is.EqualTo(OneByOne(fence, atFence, 1.0, Reach)).AsCollection, "an 8 m implement at the fence");
+            Assert.That(boom.Count(o => o > 0), Is.GreaterThan(0), "some of it over the fence");
+            Assert.That(measured, Is.LessThan(HardFenceGuard.MostEdgesPerLook / 100), $"{measured} edges measured");
         });
     }
 

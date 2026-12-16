@@ -2519,12 +2519,14 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // another time on, and the operator's new engagement is not undone: the next cycle measures it from
                 // its own start (the watch forgot this one). A place that can't be read is no start's: it stops
                 // whatever (Sourcery on fork #686). Asked and switched off in one step, so no off and on again can
-                // come between the two.
+                // come between the two. Switched off by a screen while the cycle ran and not on again, it is the
+                // operator's own stop: nothing is said for it, no reason and no alarm (Sourcery on fork #686).
                 bool stop = false;
                 if (verdict != FenceInTurnWatch.Verdict.Fine)
                     lock (_stateLock)
                     {
-                        stop = verdict == FenceInTurnWatch.Verdict.Unread || _engagements == engagement;
+                        stop = _autoSteerEngaged
+                            && (verdict == FenceInTurnWatch.Verdict.Unread || _engagements == engagement);
                         if (stop) _autoSteerEngaged = false;
                     }
                 if (stop)
@@ -2533,7 +2535,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                         _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m at that point when it started): AutoSteer off",
                             _fenceInTurn.OverNow, _fenceInTurn.OverAtStart);
                     else
-                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place or a heading that is no number, or an implement width of {Width} m): AutoSteer off",
+                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place or a heading that is no number, a fence of more corners than one look measures, or an implement width of {Width} m): AutoSteer off",
                             toolWidth);
                     autoSteerEngaged = false;
                     autoSteerDisengaged = true;

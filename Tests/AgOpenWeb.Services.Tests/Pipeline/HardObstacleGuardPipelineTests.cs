@@ -828,6 +828,40 @@ public class HardObstacleGuardPipelineTests
     }
 
     [Test]
+    public void AutoSteer_switched_off_by_a_screen_while_the_cycle_runs_is_the_operators_stop_not_the_fences()
+    {
+        // A screen switches AutoSteer off after the cycle took its state and before the in-turn check switches it off,
+        // and not on again: the count of the times it came on is the same, and the check said its own stop for it, the
+        // fence's reason and alarm for a stop the operator made (Sourcery on fork #686). Here the check reads the boom
+        // of that cycle a metre further north, over the fence by more than the margin: nothing is said for it.
+        Open(pass: 4, hardFence: true);
+        bool switched = false, hookRan = false;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (!switched && _driving!.FenceOverInTurn >= 0.3)
+            {
+                switched = true;
+                _hooked.OnPose = pose =>
+                {
+                    _hooked.OnPose = null;
+                    hookRan = true;
+                    _pipeline.SetAutoSteerEngaged(false);
+                    return pose with { Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading) };
+                };
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hookRan, Is.True, "AutoSteer was switched off as the in-turn check read the boom");
+            Assert.That(_results.Select(r => r.DisengageReason), Has.None.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(_results.Select(r => r.DisengageReason), Has.None.EqualTo(GpsPipelineService.FenceInTurnUnreadReason));
+            Assert.That(_pipeline.IsAutoSteerEngaged, Is.False, "off, as the operator switched it");
+        });
+        _audio.DidNotReceive().Play(SoundEffect.UTurnTooClose);
+    }
+
+    [Test]
     public void A_U_turn_driven_wide_over_a_soft_fence_is_left_alone()
     {
         // A soft fence keeps nothing out: the same turn driven wide goes on over it, as before.
