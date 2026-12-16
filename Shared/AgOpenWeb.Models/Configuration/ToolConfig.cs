@@ -41,10 +41,17 @@ public class ToolConfig : ObservableObject
     }
 
     private double _offset;
+    /// <summary>
+    /// How far the implement's working centre is to the side of the tractor's centre line, + right. Always a
+    /// number: one that is not (NaN, an infinity) is 0. The guards and the guidance read it many times a second,
+    /// and one that was no number made every GPS cycle throw (an offset curve's bend test, <c>Math.Sign</c>) or
+    /// held it in a loop of int.MaxValue points (the hard obstacle guard); only a profile edited by hand could
+    /// give one, as a screen sends finite numbers only. Fork only.
+    /// </summary>
     public double Offset
     {
         get => _offset;
-        set => SetProperty(ref _offset, value);
+        set => SetProperty(ref _offset, double.IsFinite(value) ? value : 0.0);
     }
 
     // Rigid (front/rear fixed) tool: its working point (e.g. a tiller's rotor, a boom) from the
