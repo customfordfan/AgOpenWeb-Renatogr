@@ -40,11 +40,24 @@ public class ToolConfig : ObservableObject
         set => SetProperty(ref _overlap, value);
     }
 
+    /// <summary>The furthest the implement's working centre may be to either side of the tractor's centre line
+    /// (<see cref="Offset"/>), the settings page's range. Fork only.</summary>
+    public const double MaxOffset = 25;
+
     private double _offset;
+    /// <summary>
+    /// How far the implement's working centre is to the side of the tractor's centre line, + right. Always a
+    /// number within ±<see cref="MaxOffset"/>: one that is not a number (NaN, an infinity) is 0, and one further
+    /// is held there. The guards and the guidance read it many times a second, and one that was no number made
+    /// every GPS cycle throw (an offset curve's bend test, <c>Math.Sign</c>), while one that is no number or a
+    /// huge one held the hard obstacle guard in a loop of int.MaxValue points; only a profile edited by hand could
+    /// give one, as a screen sends numbers within the range only, but any code that sets it is held the same.
+    /// Fork only.
+    /// </summary>
     public double Offset
     {
         get => _offset;
-        set => SetProperty(ref _offset, value);
+        set => SetProperty(ref _offset, double.IsFinite(value) ? Math.Clamp(value, -MaxOffset, MaxOffset) : 0.0);
     }
 
     // Rigid (front/rear fixed) tool: its working point (e.g. a tiller's rotor, a boom) from the

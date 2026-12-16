@@ -61,7 +61,7 @@ public static class VehicleToolLimits
         // The steer angle an implement needs in work beside the tractor's zero (ToolConfig.SteerTrimInWork; fork only).
         ["tool.steerTrimInWork"] = new(-ToolConfig.MaxSteerTrimInWork, ToolConfig.MaxSteerTrimInWork, Unit.Degree, "Steer angle in work"),
         ["tool.length"] = new(0, 50, Unit.Metre, "Implement length"),
-        ["tool.offset"] = new(-25, 25, Unit.Metre, "Tool offset"),
+        ["tool.offset"] = new(-ToolConfig.MaxOffset, ToolConfig.MaxOffset, Unit.Metre, "Tool offset"),
         ["tool.overlap"] = new(-10, 10, Unit.Metre, "Overlap / gap"),
         ["tool.lookAheadOn"] = new(0, 22, Unit.Second, "Look ahead on"),
         ["tool.lookAheadOff"] = new(0, 20, Unit.Second, "Look ahead off"),

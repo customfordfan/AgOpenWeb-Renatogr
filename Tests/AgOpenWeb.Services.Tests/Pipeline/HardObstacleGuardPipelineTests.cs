@@ -637,31 +637,36 @@ public class HardObstacleGuardPipelineTests
         _audio.Received().Play(SoundEffect.UTurnTooClose);
     }
 
-    [Test]
-    public void A_tool_offset_that_is_not_a_finite_number_in_a_turn_is_a_place_that_cant_be_read_not_an_offset_of_0()
+    [TestCase(double.NaN)]
+    [TestCase(double.PositiveInfinity)]
+    [TestCase(double.NegativeInfinity)]
+    public void A_tool_offset_that_is_not_a_finite_number_is_0_and_the_turn_is_driven_as_planned(double offset)
     {
-        // The turn driven as planned keeps the boom inside the fence. An offset that is not a finite number put in
-        // the turn was taken as 0, and the boom was measured where an offset of 0 puts it: AutoSteer stayed on with
-        // the implement's real place unknown (Sourcery on fork #686). Now the centre is not a finite number and
-        // AutoSteer goes off. An infinite offset here: one that is no number (NaN) makes the cycle throw further
-        // on, where the line is offset (CurveProcessing), so its result is never published. The obstacle is soft: the
-        // hard obstacle check measures a hard one across the implement's whole reach, which an infinite offset makes
-        // endless.
-        Open(pass: 4, hard: false, hardFence: true);
+        // The tool offset is always a number (ToolConfig.Offset): one that was not, put in the turn, made every cycle
+        // throw where the line is offset (CurveProcessing: NaN), or held it in the hard obstacle check across an
+        // endless reach (an infinity, with a hard obstacle in the field: this one), and before the in-turn watch read
+        // the offset as unknown and took AutoSteer off (Sourcery on fork #686). Now it is 0, as a profile with one
+        // reads (ToolOffsetFiniteTests), and the turn driven as planned keeps the boom inside the fence with
+        // AutoSteer on. The watch still reads a centre that is not a finite number as unknown
+        // (FenceInTurnWatchTests).
+        Open(pass: 4, hardFence: true);
         bool set = false;
+        double read = double.NaN;
         var d = DriveNorth(4, 120, 900, i =>
         {
             if (!set && _results.Count > 0 && _results[^1].YouTurn is { IsExecuting: true })
             {
                 set = true;
-                ConfigurationStore.Instance.Tool.Offset = double.PositiveInfinity;
+                ConfigurationStore.Instance.Tool.Offset = offset;
+                read = ConfigurationStore.Instance.Tool.Offset;
             }
         });
         Assert.Multiple(() =>
         {
-            Assert.That(set, Is.True, "the offset was made infinite in the turn");
-            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer stayed on with the implement's place unknown");
-            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnUnreadReason));
+            Assert.That(set, Is.True, "the offset was set in the turn");
+            Assert.That(read, Is.EqualTo(0), "an offset that is not a number is 0");
+            Assert.That(d.OffAtN, Is.Null, d.Last.DisengageReason);
+            Assert.That(d.FenceOver, Is.EqualTo(0), "driven as planned, the boom stays inside the fence");
         });
     }
 
