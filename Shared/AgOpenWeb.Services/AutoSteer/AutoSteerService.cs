@@ -985,10 +985,7 @@ public class AutoSteerService : IAutoSteerService
 
     /// <inheritdoc/>
     public void SetToolTipSpeeds(double leftMps, double rightMps)
-    {
-        _state.ToolLeftSpeed = leftMps;
-        _state.ToolRightSpeed = rightMps;
-    }
+        => _state.ToolTipSpeedTenths = (ushort)(PgnBuilder.TipSpeedTenths(leftMps) | PgnBuilder.TipSpeedTenths(rightMps) << 8);
 
     /// <summary>
     /// Set the current track for guidance.

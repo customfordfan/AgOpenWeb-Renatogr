@@ -170,14 +170,19 @@ public sealed class ControlTick
 
     // The implement's left and right tips' speed (PGN 229 bytes 13 and 14, as AgOpenGPS; fork only): the left edge of
     // section 1 and the right edge of the last section where this tick put the sections (a trailed implement's own GPS,
-    // the side a plough works, the tool offset all in), timed on the motion clock the tick runs on.
+    // the side a plough works, the tool offset all in), timed on the motion clock the tick runs on. No sections: none.
     private void SampleTipSpeeds(Vec3 toolPosition, double toolHeading, double speedMps, long timestampTicks)
     {
-        int last = _sectionControlService.NumSections - 1;
-        if (last < 0) return;
-        var left = _sectionControlService.GetSectionWorldPosition(0, toolPosition, toolHeading).left;
-        var right = _sectionControlService.GetSectionWorldPosition(last, toolPosition, toolHeading).right;
-        _tipSpeeds.Sample(left, right, toolHeading, speedMps, _sectionControlService.IsReversing,
-            timestampTicks / (double)Clock.Current.Frequency);
+        var sections = _sectionControlService.SectionStates;
+        int last = Math.Min(_sectionControlService.NumSections, sections?.Count ?? 0) - 1;
+        if (sections is null || last < 0)
+        {
+            _tipSpeeds.Reset();
+            return;
+        }
+        double shift = _sectionControlService.WorkSideShift;
+        _tipSpeeds.Sample(new Vec2(toolPosition.Easting, toolPosition.Northing), toolHeading,
+            sections[0].PositionLeft + shift, sections[last].PositionRight + shift, speedMps,
+            _sectionControlService.IsReversing, timestampTicks / (double)Clock.Current.Frequency);
     }
 }

@@ -155,13 +155,12 @@ public struct VehicleState
     public ulong SectionStates;
 
     /// <summary>
-    /// How fast the implement's left tip goes (the left edge of section 1), m/s: PGN 229 byte 13 (fork only). Set by the
-    /// control tick (<c>ToolTipSpeeds</c>).
+    /// How fast the implement's tips go, in tenths of m/s as PGN 229 carries them (bytes 13 and 14; fork only): the left
+    /// tip (the left edge of section 1) in the low byte, the right tip (the right edge of the last section) in the high
+    /// byte. Set by the control tick (<c>ToolTipSpeeds</c>) in one write, and read once, so a PGN 229 built on another
+    /// thread (the GPS cycle's loopback copy) never pairs one tick's left tip with another's right.
     /// </summary>
-    public double ToolLeftSpeed;
-
-    /// <summary>How fast the implement's right tip goes (the right edge of the last section), m/s: PGN 229 byte 14.</summary>
-    public double ToolRightSpeed;
+    public ushort ToolTipSpeedTenths;
 
     /// <summary>Master section switch state</summary>
     public bool MasterSectionOn;

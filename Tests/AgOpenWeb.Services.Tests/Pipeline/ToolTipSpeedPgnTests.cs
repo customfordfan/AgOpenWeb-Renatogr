@@ -122,6 +122,39 @@ public class ToolTipSpeedPgnTests
         Assert.That(pgn229[14], Is.EqualTo(8), "the right tip on 4 m: 0.89 m/s");
     }
 
+    /// <summary>
+    /// A section control with no sections (the settings hold at least one, so only one built otherwise) gives no tips:
+    /// the speeds before it are not sent on.
+    /// </summary>
+    [Test]
+    public void With_no_sections_the_speeds_before_are_not_sent_on()
+    {
+        var tool = Substitute.For<IToolPositionService>();
+        var sections = Substitute.For<ISectionControlService>();
+        var autoSteer = Substitute.For<IAutoSteerService>();
+        var estimator = Substitute.For<IPositionEstimator>();
+        Vec2 middle = default;
+        estimator.GetLatestSnapshot().Returns(new PoseSnapshot(new Vec2(0, 0), 0, Kmh8, 0, 0, 0));
+        estimator.GetPose(Arg.Any<long>()).Returns(_ => new InterpolatedPose(middle, 0, Kmh8, 0));
+        tool.ToolPosition.Returns(_ => new Vec3(middle.Easting, middle.Northing, 0));
+        var states = new List<SectionControlState> { new() { PositionLeft = -3, PositionRight = 3 } };
+        sections.SectionStates.Returns(states);
+        sections.NumSections.Returns(1);
+        var tick = new ControlTick(tool, sections, autoSteer, estimator);
+
+        for (int i = 0; i <= 100; i++)
+        {
+            middle = new Vec2(0, Kmh8 * i / 100.0);
+            tick.Run((long)(i / 100.0 * Clock.Current.Frequency));
+        }
+        autoSteer.Received().SetToolTipSpeeds(Arg.Is<double>(v => v > 2), Arg.Is<double>(v => v > 2));
+
+        autoSteer.ClearReceivedCalls();
+        sections.NumSections.Returns(0);
+        tick.Run((long)(1.01 * Clock.Current.Frequency));
+        autoSteer.Received(1).SetToolTipSpeeds(0, 0);
+    }
+
     private static byte Crc(byte[] p)
     {
         int crc = 0;

@@ -285,15 +285,17 @@ public static class PgnBuilder
         // The implement's left and right tips' speed in m/s * 10, as AgOpenGPS (Sections.Designer.cs: tool.farLeftSpeed,
         // farRightSpeed, set by the control tick's ToolTipSpeeds), for a rate controller's turn compensation. They were the
         // tractor's speed in km/h * 10 in both, PGN 239's byte: the same on both sides in a bend, and 3.6 times AgOpenGPS's
-        // figure (fork only).
-        buf[13] = TipSpeedByte(state.ToolLeftSpeed);
-        buf[14] = TipSpeedByte(state.ToolRightSpeed);
+        // figure (fork only). One read of the pair the tick wrote in one go.
+        ushort tips = state.ToolTipSpeedTenths;
+        buf[13] = (byte)(tips & 0xFF);
+        buf[14] = (byte)(tips >> 8);
 
         return WithCrc(buf);
     }
 
-    // A tip's speed in m/s as PGN 229 carries it: tenths of m/s, cut to the tenth below as AgOpenGPS's cast, held to a byte.
-    private static byte TipSpeedByte(double mps)
+    /// <summary>A tip's speed in m/s as PGN 229 carries it: tenths of m/s, cut to the tenth below as AgOpenGPS's cast,
+    /// held to a byte; 0 for a speed that is no number.</summary>
+    public static byte TipSpeedTenths(double mps)
         => double.IsFinite(mps) ? (byte)Math.Clamp((int)(mps * 10), 0, 255) : (byte)0;
 
     /// <summary>

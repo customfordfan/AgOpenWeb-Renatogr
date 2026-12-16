@@ -189,9 +189,15 @@ tenths of m/s, as AgOpenGPS's `tool.farLeftSpeed` / `farRightSpeed`, for a rate 
 compensation. `ControlTick` samples the left edge of section 1 and the right edge of the last section where the tick
 placed the sections (`ToolTipSpeeds`, Models/Sections: the way over 0.1 s of the motion clock, at most 1.62 times the
 tractor's speed, backwards or under 0.1 m/s told as 0.1, 0.3 of each sample taken in, a gap over 1 s started afresh) and
-hands them to AutoSteer (`SetToolTipSpeeds`, `VehicleState.ToolLeftSpeed` / `ToolRightSpeed`). Both bytes were the
+hands them to AutoSteer (`SetToolTipSpeeds`, `VehicleState.ToolTipSpeedTenths`). Both bytes were the
 tractor's speed in km/h × 10: the same on both sides in a bend and 3.6 times AgOpenGPS's figure (a tester's turn
-compensation, 16 Dec 2026; official develop the same). Tests: `ToolTipSpeedsTests` (Models), `ToolTipSpeedPgnTests`.
+compensation, 16 Dec 2026; official develop the same). After Sourcery's review of fork #689 (16 Dec 2026): the tips are
+given as their distances across the implement (section 1's left edge and the last one's right edge plus `WorkSideShift`),
+and a distance changed (a plough changing side, the widths or the offset changed) starts again from there, never read as
+speed; a look that is no number, or no sections, tells 0 (`Reset`); the speed told is never under 0.1 m/s once a sample
+is taken (AgOpenGPS's average starts at 0, so its first seconds standing send 0); and the two bytes are one `ushort` in the
+state, written and read once, so the GPS cycle's loopback copy never sends one tick's left with another's right. Tests:
+`ToolTipSpeedsTests` (Models), `ToolTipSpeedPgnTests`.
 A section away from the fence is "all inside" without the edge tests: `PolygonClearGrid` (10 m cells,
 built with the polygon's index) holds, for each cell inside the polygon, how many whole cells lie
 between it and the nearest cell an edge runs through, and the quick answer of

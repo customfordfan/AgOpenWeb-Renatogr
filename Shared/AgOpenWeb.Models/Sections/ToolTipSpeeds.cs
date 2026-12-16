@@ -17,9 +17,12 @@ namespace AgOpenWeb.Models.Sections;
 /// tractor reversing) or slower than <see cref="MinMps"/> counted as <see cref="MinMps"/>, and each sample taken in at
 /// <see cref="NewShare"/> of the speed (the rest the speed before). AgOpenGPS samples once a fix; here the 100 Hz
 /// control tick asks every tick and a sample is taken each <see cref="SampleSeconds"/> of the motion clock, as AgOpenGPS
-/// at 10 Hz. A gap of more than <see cref="MaxGapSeconds"/> (no pose, the clock set back) starts again from where the
-/// tips are, so the way across it is never read as speed. Fork only: official AgOpenWeb sends the tractor's speed in
-/// km/h × 10 in both bytes.
+/// at 10 Hz. A gap of more than <see cref="MaxGapSeconds"/> (no pose, the clock set back), or the tips moved across the
+/// implement (the section widths or the tool offset changed, a plough changing side: the tips' distances across), starts
+/// again from where the tips are, so that way is never read as speed. Ours: the speed told is never under
+/// <see cref="MinMps"/> once a sample is taken (AgOpenGPS's average starts at 0, so its first seconds standing read 0);
+/// a look that is no number, or no sections, tells 0 until the next samples (<see cref="Reset"/>). Fork only: official
+/// AgOpenWeb sends the tractor's speed in km/h × 10 in both bytes.
 ///
 /// <para><b>Thread:</b> the control tick's (<c>ControlTick</c>), which owns it and runs one tick at a time;
 /// <see cref="LeftMps"/> and <see cref="RightMps"/> are read on that tick and handed to AutoSteer's state.</para>
@@ -42,10 +45,15 @@ public sealed class ToolTipSpeeds
     /// <summary>The share of each new sample in the speed told (AgOpenGPS: 0.3, the speed before 0.7).</summary>
     public const double NewShare = 0.3;
 
+    /// <summary>A tip moved across the implement by more than this (m) between two looks starts again from there.</summary>
+    public const double AcrossLeewayM = 0.001;
+
     private bool _started;
     private double _lastSeconds;
     private Vec2 _lastLeft;
     private Vec2 _lastRight;
+    private double _lastLeftAcross;
+    private double _lastRightAcross;
 
     /// <summary>The left tip's speed, m/s (0 before the first sample).</summary>
     public double LeftMps { get; private set; }
@@ -57,33 +65,40 @@ public sealed class ToolTipSpeeds
     /// One look at the tips, at <paramref name="seconds"/> on the motion clock. A sample is taken once
     /// <see cref="SampleSeconds"/> have passed since the last one; nothing changes before that.
     /// </summary>
-    /// <param name="leftTip">The left edge of section 1, on the field's plane.</param>
-    /// <param name="rightTip">The right edge of the last section.</param>
+    /// <param name="toolCentre">The implement's working centre, on the field's plane.</param>
     /// <param name="toolHeading">The implement's heading, radians (0 north, clockwise).</param>
+    /// <param name="leftAcross">The left tip's distance right of the centre, m (the left edge of section 1, negative
+    /// left), as the section control places it: the section widths, the tool offset and the side a plough works in.</param>
+    /// <param name="rightAcross">The right tip's: the right edge of the last section.</param>
     /// <param name="vehicleSpeedMps">The tractor's speed, m/s.</param>
     /// <param name="reversing">The tractor reversing: both tips go backwards.</param>
     /// <param name="seconds">Now, seconds on the motion clock.</param>
-    public void Sample(Vec2 leftTip, Vec2 rightTip, double toolHeading, double vehicleSpeedMps, bool reversing,
-        double seconds)
+    public void Sample(Vec2 toolCentre, double toolHeading, double leftAcross, double rightAcross,
+        double vehicleSpeedMps, bool reversing, double seconds)
     {
-        if (!IsFinite(leftTip) || !IsFinite(rightTip) || !double.IsFinite(toolHeading)
+        if (!double.IsFinite(toolCentre.Easting) || !double.IsFinite(toolCentre.Northing)
+            || !double.IsFinite(toolHeading) || !double.IsFinite(leftAcross) || !double.IsFinite(rightAcross)
             || !double.IsFinite(vehicleSpeedMps) || !double.IsFinite(seconds))
         {
-            _started = false;
+            Reset();
             return;
         }
+        var leftTip = Across(toolCentre, toolHeading, leftAcross);
+        var rightTip = Across(toolCentre, toolHeading, rightAcross);
         double dt = seconds - _lastSeconds;
-        if (!_started || dt < 0 || dt > MaxGapSeconds)
+        if (!_started || dt < 0 || dt > MaxGapSeconds
+            || Math.Abs(leftAcross - _lastLeftAcross) > AcrossLeewayM
+            || Math.Abs(rightAcross - _lastRightAcross) > AcrossLeewayM)
         {
-            Begin(leftTip, rightTip, seconds);
+            Begin(leftTip, rightTip, leftAcross, rightAcross, seconds);
             return;
         }
         if (dt < SampleSeconds) return;
 
         double max = MaxTimesVehicle * Math.Abs(vehicleSpeedMps);
-        LeftMps = Smooth(LeftMps, TipMps(_lastLeft, leftTip, toolHeading, dt, max, reversing));
-        RightMps = Smooth(RightMps, TipMps(_lastRight, rightTip, toolHeading, dt, max, reversing));
-        Begin(leftTip, rightTip, seconds);
+        LeftMps = Told(LeftMps, TipMps(_lastLeft, leftTip, toolHeading, dt, max, reversing));
+        RightMps = Told(RightMps, TipMps(_lastRight, rightTip, toolHeading, dt, max, reversing));
+        Begin(leftTip, rightTip, leftAcross, rightAcross, seconds);
     }
 
     /// <summary>Forget the speeds and the last sample: 0 told until the next samples.</summary>
@@ -94,12 +109,21 @@ public sealed class ToolTipSpeeds
         RightMps = 0;
     }
 
-    private void Begin(Vec2 leftTip, Vec2 rightTip, double seconds)
+    private void Begin(Vec2 leftTip, Vec2 rightTip, double leftAcross, double rightAcross, double seconds)
     {
         _lastLeft = leftTip;
         _lastRight = rightTip;
+        _lastLeftAcross = leftAcross;
+        _lastRightAcross = rightAcross;
         _lastSeconds = seconds;
         _started = true;
+    }
+
+    // As SectionControlService.SectionWorldPosition: a distance across the implement, right of its heading (+).
+    private static Vec2 Across(Vec2 centre, double heading, double right)
+    {
+        double perp = heading + Math.PI / 2.0;
+        return new Vec2(centre.Easting + Math.Sin(perp) * right, centre.Northing + Math.Cos(perp) * right);
     }
 
     // One tip's speed over a sample: its way over the time, held to the most a tip goes, told as MinMps when it goes
@@ -115,7 +139,8 @@ public sealed class ToolTipSpeeds
         return mps < MinMps ? MinMps : mps;
     }
 
-    private static double Smooth(double before, double sample) => before * (1 - NewShare) + sample * NewShare;
-
-    private static bool IsFinite(Vec2 p) => double.IsFinite(p.Easting) && double.IsFinite(p.Northing);
+    // The speed told after a sample: the sample taken in at NewShare, never under MinMps (ours: AgOpenGPS's average
+    // starts at 0 and reads under 0.1 m/s for its first samples standing).
+    private static double Told(double before, double sample)
+        => Math.Max(MinMps, before * (1 - NewShare) + sample * NewShare);
 }

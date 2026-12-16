@@ -13,8 +13,8 @@ namespace AgOpenWeb.Models.Tests;
 /// The implement's two tips' speed, which PGN 229 carries in bytes 13 and 14 for a rate controller's turn compensation
 /// (<see cref="ToolTipSpeeds"/>, AgOpenGPS's <c>tool.farLeftSpeed</c> / <c>farRightSpeed</c>). AgOpenWeb put the
 /// tractor's speed in km/h × 10 in both bytes, so a tester's turn compensation read the same on both sides in a bend,
-/// 3.6 times too fast (Telegram, 16 Dec 2026). The tips are placed as the section control places them: the tool's middle,
-/// plus each tip's distance across, right of the heading (+).
+/// 3.6 times too fast (Telegram, 16 Dec 2026). Each tip is given as the section control places it: the tool's middle,
+/// plus its distance across, right of the heading (+).
 /// </summary>
 [TestFixture]
 public class ToolTipSpeedsTests
@@ -119,21 +119,56 @@ public class ToolTipSpeedsTests
     }
 
     [Test]
-    public void Before_the_first_sample_nothing_is_told_and_a_look_that_is_no_number_starts_again()
+    public void Before_the_first_sample_nothing_is_told_and_from_it_never_less_than_the_least_speed()
     {
         var tips = new ToolTipSpeeds();
         Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
 
-        Place(tips, new Vec2(0, 0), 0, Kmh8, 0);
-        Assert.DoesNotThrow(() => Place(tips, new Vec2(double.NaN, 0), 0, Kmh8, 0.1));
-        Place(tips, new Vec2(0, 100), 0, Kmh8, 0.2); // a start again, not 100 m in a tenth of a second
-        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
+        // standing from the start: AgOpenGPS's average starts at 0 and reads under 0.1 m/s (a byte of 0) for its first
+        // samples; ours tells the least speed from the first one
+        Place(tips, new Vec2(0, 0), 0, 0, 0);
+        Place(tips, new Vec2(0, 0), 0, 0, 0.15);
+        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((ToolTipSpeeds.MinMps, ToolTipSpeeds.MinMps)));
 
-        Place(tips, new Vec2(0, 100 + Kmh8 * 0.15), 0, Kmh8, 0.35);
+        Place(tips, new Vec2(0, Kmh8 * 0.15), 0, Kmh8, 0.3);
+        Assert.That(tips.LeftMps, Is.EqualTo(ToolTipSpeeds.MinMps * 0.7 + Kmh8 * ToolTipSpeeds.NewShare).Within(1e-9));
+    }
+
+    [Test]
+    public void A_look_that_is_no_number_tells_nothing_until_the_next_samples()
+    {
+        var tips = new ToolTipSpeeds();
+        for (int i = 0; i <= 300; i++)
+            Place(tips, new Vec2(0, Kmh8 * i / 100.0), 0, Kmh8, i / 100.0);
+
+        Assert.DoesNotThrow(() => Place(tips, new Vec2(double.NaN, 0), 0, Kmh8, 3.1));
+        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)), "the speeds before it were left to go out");
+
+        Place(tips, new Vec2(0, 100), 0, Kmh8, 3.2);   // a start again, not 93 m in a tenth of a second
+        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
+        Place(tips, new Vec2(0, 100 + Kmh8 * 0.15), 0, Kmh8, 3.35);
         Assert.That(tips.LeftMps, Is.EqualTo(Kmh8 * ToolTipSpeeds.NewShare).Within(1e-9));
 
         tips.Reset();
         Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
+    }
+
+    [Test]
+    public void The_tips_moved_across_the_implement_are_never_read_as_speed()
+    {
+        var tips = new ToolTipSpeeds();
+        for (int i = 0; i <= 300; i++)
+            Place(tips, new Vec2(0, Kmh8 * i / 100.0), 0, Kmh8, i / 100.0);
+
+        // a plough changing side, or the section widths changed: both tips 1.5 m right of where they were, the tractor
+        // going on straight
+        for (int i = 301; i <= 400; i++)
+        {
+            double t = i / 100.0;
+            tips.Sample(new Vec2(0, Kmh8 * t), 0, -HalfTool + 1.5, HalfTool + 1.5, Kmh8, false, t);
+            Assert.That(tips.LeftMps, Is.EqualTo(Kmh8).Within(1e-3), $"left at {t:F2} s");
+            Assert.That(tips.RightMps, Is.EqualTo(Kmh8).Within(1e-3), $"right at {t:F2} s");
+        }
     }
 
     // The tractor round a bend at 8 km/h with the implement's middle on it, the bend's middle at (0, 0).
@@ -153,12 +188,5 @@ public class ToolTipSpeedsTests
     }
 
     private static void Place(ToolTipSpeeds tips, Vec2 middle, double heading, double speed, double t, bool reversing = false)
-        => tips.Sample(Across(middle, heading, -HalfTool), Across(middle, heading, HalfTool), heading, speed, reversing, t);
-
-    // As SectionControlService.SectionWorldPosition: a distance across, right of the heading (+).
-    private static Vec2 Across(Vec2 middle, double heading, double right)
-    {
-        double perp = heading + Math.PI / 2;
-        return new Vec2(middle.Easting + Math.Sin(perp) * right, middle.Northing + Math.Cos(perp) * right);
-    }
+        => tips.Sample(middle, heading, -HalfTool, HalfTool, speed, reversing, t);
 }
