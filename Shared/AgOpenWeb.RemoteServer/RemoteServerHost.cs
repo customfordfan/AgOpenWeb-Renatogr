@@ -212,6 +212,15 @@ public sealed class RemoteServerHost
     }
     private Func<(long Version, string Json)?>? _handTestsProvider;
 
+    /// <summary>GPS_Out started with the app (fork only): its version and JSON, made on the host loop. Read every
+    /// broadcast tick, sent when the version changes. Set after StartAsync.</summary>
+    public Func<(long Version, string Json)?>? GpsOutProvider
+    {
+        get => _broadcaster?.GpsOutProvider;
+        set { _gpsOutProvider = value; if (_broadcaster is not null) _broadcaster.GpsOutProvider = value; }
+    }
+    private Func<(long Version, string Json)?>? _gpsOutProvider;
+
     /// <summary>Host-supplied persisted web-camera view (pitch radians, zoom px/m).
     /// Read once per connection and sent in the seed so the client restores its last
     /// tilt+zoom (issue #35). Set after <see cref="StartAsync"/>.</summary>
@@ -410,6 +419,7 @@ public sealed class RemoteServerHost
         _broadcaster.RecordedPathProvider = _recordedPathProvider;
         _broadcaster.BoundaryProvider = _boundaryProvider;
         _broadcaster.HandTestsProvider = _handTestsProvider;
+        _broadcaster.GpsOutProvider = _gpsOutProvider;
         _broadcaster.ViewPrefsProvider = _viewPrefsProvider;
         _broadcaster.Projector.HeadlandSegsProvider = _headlandSegsProvider;
         _broadcaster.Projector.HeadlandCanUndoProvider = _headlandCanUndoProvider;

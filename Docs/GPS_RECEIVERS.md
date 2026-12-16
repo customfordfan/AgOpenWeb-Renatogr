@@ -632,6 +632,25 @@ Nothing to set up: the board builds `$PANDA` (with its IMU) or `$PAOGI` (dual an
 sends one per epoch to 9999. With "GPS-UDP passthrough" on, the board forwards the
 receiver's own sentences instead, and the app decodes those as above.
 
+## NMEA out to another device
+
+A third-party display, seed monitor or rate controller that reads NMEA on a serial port is fed as with AgOpenGPS: by
+AgOpenGPS's **GPS_Out** program, on the Windows computer the app runs on. Network IO › *Send corrected position*
+sends it what AgIO and AgOpenGPS send it (PGN 100, the antenna with its offset and roll applied, on every fix with a
+fix; PGN 214, speed, heading and fix quality), on the loopback (17777 and 15555), so GPS_Out needs no AgIO. The heading
+is turned 180° while reversing, as the track angle a display reads in `$GPRMC` and `$GPVTG`.
+
+**Started with the app** (fork only, `GpsOutService` in `Services/GpsOut`; Windows only, the card's rows hidden
+elsewhere): Network IO › *Start GPS_Out with AgOpenWeb* (`AppSettings.GpsOutAutoStart`, `gpsout.auto|1|0`) starts it
+at the backend's start, as AgIO's *Auto run GPS_Out*; *Start GPS_Out now* (`gpsout.start`) at once. AgOpenWeb does not
+ship GPS_Out, so the card takes where it is (`AppSettings.GpsOutPath`, `gpsout.path|text`): the file or its folder,
+Windows' "Copy as path" quotes taken off, empty for one beside the app. Only a file named `GPS_Out.exe` is started (the
+path comes from a web page, which any screen holding control may send); never a second one while one runs. Starting it
+turns *Send corrected position* on and says so. At the stop the GPS_Out the app started is asked to close, as AgIO
+closes it on exit; one started by hand is left. The card shows whether it runs (looked at every 2 s) and why it did
+not start; the log has `[GPS_Out]` lines. Its state goes in a frame of its own (type 101, JSON). Tests:
+`GpsOutServiceTests`.
+
 ## Captures and replay
 
 `Tools/nmea-capture.py` records what arrives on the GPS ports, one datagram per line with

@@ -69,6 +69,9 @@ public sealed class MapBroadcaster : IAsyncDisposable
     // made on the host loop; read every tick, sent when the version changes.
     public Func<(long Version, string Json)?>? HandTestsProvider { get; set; }
     private long _lastHandTestsVersion = long.MinValue;
+    // GPS_Out started with the app (fork only): the same, from GpsOutService.
+    public Func<(long Version, string Json)?>? GpsOutProvider { get; set; }
+    private long _lastGpsOutVersion = long.MinValue;
     private long _lastBoundaryFp = long.MinValue;
     // Host-supplied persisted web-camera view (pitch radians, zoom px/m). Read once
     // per connection and sent in the seed so the client restores its last tilt+zoom.
@@ -124,6 +127,8 @@ public sealed class MapBroadcaster : IAsyncDisposable
             frames.AddRange(vt);
         if (HandTestsProvider?.Invoke() is { } ht)
             frames.Add(WireCodec.EncodeHandTests(ht.Json));
+        if (GpsOutProvider?.Invoke() is { } go)
+            frames.Add(WireCodec.EncodeGpsOut(go.Json));
         if (ViewPrefsProvider?.Invoke() is { } vp)
             frames.Add(WireCodec.EncodeViewPrefs(vp.Pitch, vp.Zoom, vp.CameraMode));
         // A screen that comes back (its link dropped) with the wizard on it: the host closed it.
@@ -290,6 +295,13 @@ public sealed class MapBroadcaster : IAsyncDisposable
         {
             _lastHandTestsVersion = hts.Version;
             await _ws.BroadcastAsync(WireCodec.EncodeHandTests(hts.Json), ct).ConfigureAwait(false);
+        }
+
+        // GPS_Out (fork only): a path typed, started, stopped running.
+        if (GpsOutProvider?.Invoke() is { } gos && gos.Version != _lastGpsOutVersion)
+        {
+            _lastGpsOutVersion = gos.Version;
+            await _ws.BroadcastAsync(WireCodec.EncodeGpsOut(gos.Json), ct).ConfigureAwait(false);
         }
 
         // Field Operations read-frame: field/job add / delete / open.

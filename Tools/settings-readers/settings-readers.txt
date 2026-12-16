@@ -790,6 +790,7 @@ conn.rtcmBroadcast
 
 conn.sendCorrectedPosition
   writes   ConnectionConfig.SendCorrectedPosition
+  app      GpsOutService.Launch
   app      GpsPipelineService.SendPgns
   page     SceneProjector.BuildStatus -> SendCorrectedPosition
   js       sendCorrectedPosition: not decoded by transport.js under this name
@@ -989,6 +990,7 @@ gps.dualHeadingOffset
   writes   ConnectionConfig.DualHeadingOffset
   app      GpsHeadingFusionService (initializer)
   app      GpsHeadingFusionService.FuseHeading
+  app      GpsPipelineService.RunCycle
   app      MainViewModel.SteeringGeometry
   page     SceneProjector.BuildConfig -> DualHeadingOffset
   page     SceneProjector.ConfigFingerprint
@@ -1039,6 +1041,7 @@ gps.headingFusionWeight
 gps.isDualGps
   writes   ConnectionConfig.IsDualGps
   app      GpsHeadingFusionService.FuseHeading
+  app      GpsPipelineService.RunCycle
   app      MainViewModel.ApplyGpsCycleResult
   app      MainViewModel.SteeringGeometry
   page     SceneProjector.BuildConfig -> IsDualGps
