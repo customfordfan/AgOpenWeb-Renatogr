@@ -157,6 +157,56 @@ public class FenceInTurnWatchTests
     }
 
     [Test]
+    public void The_starts_outline_changed_in_place_is_not_compared_and_the_start_is_measured_afresh()
+    {
+        // The watch keeps the start's outline as its list, with a hash of every corner's exact place, and no copy of it
+        // (Sourcery on fork #686: a copy in proportion to the fence). The app puts a new list in place of an outline's;
+        // were the start's list changed in place, the next outline would be compared with corners the start was never
+        // measured on: here the east side moved 1 m in, and the new fence 4 mm from that would keep a start of 0 with
+        // the implement already 1.4 m over. The hash tells: the start is measured afresh on the new fence.
+        var start = Square();
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(start, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");
+        ulong before = FenceInTurnWatch.HashOf(start.Points);
+        start.Points[1] = new BoundaryPoint(49, -50, 0);
+        start.Points[2] = new BoundaryPoint(49, 50, 0);
+        var replaced = Square(east: 49.004);
+        Assert.Multiple(() =>
+        {
+            Assert.That(FenceInTurnWatch.HashOf(start.Points), Is.Not.EqualTo(before), "the list changed in place: another hash");
+            Assert.That(watch.Look(replaced, new Vec3(46.4, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "1.396 m over the new fence: measured afresh, not held to the start's 0");
+            Assert.That(watch.Look(replaced, new Vec3(46.8, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "1.796 m over, 0.4 m further than the new start");
+            Assert.That(watch.Look(replaced, new Vec3(47.0, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
+                "1.996 m over, 0.6 m further than the new start");
+            Assert.That(watch.OverAtStart, Is.EqualTo(0.146).Within(1e-9),
+                "the first point 0.6 m further was 0.146 m over at the start measured on the new fence (none was at the old)");
+        });
+    }
+
+    [Test]
+    public void The_outlines_hash_is_of_every_corners_exact_place_and_how_many()
+    {
+        var corners = Square().Points;
+        ulong hash = FenceInTurnWatch.HashOf(corners);
+        var copy = Square().Points;
+        var nudged = Square().Points;
+        nudged[2] = new BoundaryPoint(Math.BitIncrement(50.0), 50, 0);
+        var swapped = Square().Points;
+        (swapped[0], swapped[1]) = (swapped[1], swapped[0]);
+        var shorter = Square().Points;
+        shorter.RemoveAt(3);
+        Assert.Multiple(() =>
+        {
+            Assert.That(FenceInTurnWatch.HashOf(copy), Is.EqualTo(hash), "the same corners: the same hash");
+            Assert.That(FenceInTurnWatch.HashOf(nudged), Is.Not.EqualTo(hash), "a corner moved by its last bit");
+            Assert.That(FenceInTurnWatch.HashOf(swapped), Is.Not.EqualTo(hash), "two corners in each other's place");
+            Assert.That(FenceInTurnWatch.HashOf(shorter), Is.Not.EqualTo(hash), "a corner fewer");
+        });
+    }
+
+    [Test]
     public void A_fence_moved_by_less_than_a_centimetre_keeps_the_start_and_no_point_by_more_than_that()
     {
         // Every corner within a centimetre of the outline the start was measured on keeps the start (Sourcery on fork

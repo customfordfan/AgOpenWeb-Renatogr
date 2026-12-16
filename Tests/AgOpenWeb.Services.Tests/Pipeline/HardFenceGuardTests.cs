@@ -691,4 +691,111 @@ public class HardFenceGuardTests
             Assert.That(insideZero, Is.True, "each point inside is 0");
         });
     }
+
+    [Test]
+    public void A_place_or_a_heading_that_is_no_number_is_no_number_on_a_fence_of_under_3_corners_too()
+    {
+        // A fence of under 3 corners has no inside, so every point was 0 before the place was looked at: an unread pose
+        // read as inside (Sourcery on fork #686). The place and the heading are looked at first, whatever the fence.
+        var two = new BoundaryPolygon { Points = { new BoundaryPoint(0, 0, 0), new BoundaryPoint(10, 0, 0) }, IsHard = true };
+        var none = new BoundaryPolygon { IsHard = true };
+        var over = new double[HardFenceGuard.PointsAcross(Reach)];
+        Assert.Multiple(() =>
+        {
+            foreach (var (fence, name) in new[] { (two, "2 corners"), (none, "no corner") })
+            {
+                foreach (var (centre, heading, what) in new[]
+                {
+                    (new Vec3(double.NaN, 0, 0), 0.0, "easting"), (new Vec3(0, double.NaN, 0), 0.0, "northing"),
+                    (new Vec3(0, 0, 0), double.NaN, "heading"), (new Vec3(double.PositiveInfinity, 0, 0), 0.0, "infinite easting"),
+                })
+                {
+                    Array.Fill(over, 0.0);
+                    HardFenceGuard.OverEach(fence, centre, heading, Reach, over);
+                    Assert.That(over, Has.All.NaN, $"{name}, {what} no number");
+                    Assert.That(HardFenceGuard.Over(fence, centre, heading, Reach), Is.NaN, $"{name}, {what} no number: the furthest over");
+                }
+                HardFenceGuard.OverEach(fence, new Vec3(3, 1, 0), 0.5, Reach, over);
+                Assert.That(over, Has.All.EqualTo(0), $"{name}, a place that reads: no fence to be over");
+            }
+        });
+    }
+
+    [Test]
+    public void A_fence_of_more_corners_than_the_room_holds_is_measured_the_same_with_no_room_made()
+    {
+        // OverEach's room holds the distance to every corner of the fence, kept for the next look: for a fence of
+        // millions of corners it was made on the GPS cycle's thread in proportion to them (Sourcery on fork #686). Past
+        // MostScratchEdges no room is made and each point outside is measured against the whole outline: the same
+        // distance to the last bit. The most the room holds is given small here, so the fence needs no 65 536 corners.
+        var fence = Jagged();
+        var random = new Random(2026);
+        var withRoom = new HardFenceGuard.OverScratch();
+        var noRoom = new HardFenceGuard.OverScratch();
+        Assert.Multiple(() =>
+        {
+            for (int k = 0; k < 20; k++)
+            {
+                var centre = k < 3 ? new Vec3(0, 300, 0) : new Vec3(-700 + 1400 * random.NextDouble(), -700 + 1400 * random.NextDouble(), 0);
+                double heading = 2 * Math.PI * random.NextDouble();
+                double reach = 60 * random.NextDouble();
+                var over = new double[HardFenceGuard.PointsAcross(reach)];
+                var room = new double[over.Length];
+                long before = HardFenceGuard.EdgesMeasured;
+                HardFenceGuard.OverEach(fence, centre, heading, reach, over, noRoom, HardFenceGuard.MostEdgesPerLook, mostScratchEdges: 100);
+                long measured = HardFenceGuard.EdgesMeasured - before;
+                HardFenceGuard.OverEach(fence, centre, heading, reach, room, withRoom);
+                var alone = OneByOne(fence, centre, heading, reach);
+                string look = $"look {k}: centre E {centre.Easting:F1} N {centre.Northing:F1}, heading {heading:F3}, reach {reach:F2}";
+                Assert.That(over, Is.EqualTo(alone).AsCollection, look);
+                Assert.That(over, Is.EqualTo(room).AsCollection, look + ", the same as with the room");
+                Assert.That(over, Is.EqualTo(ByHand(fence, centre, heading, reach)).Within(1e-6), look + ", measured by hand");
+                Assert.That(measured, Is.EqualTo((long)alone.Count(o => o > 0) * fence.Points.Count), look + ", the whole outline for each point outside");
+            }
+            Assert.That(noRoom.ToMiddle.Length, Is.EqualTo(0), "no room made for the corners");
+            Assert.That(withRoom.ToMiddle.Length, Is.GreaterThanOrEqualTo(fence.Points.Count), "room made under the most it holds");
+        });
+    }
+
+    [Test]
+    public void A_fence_of_more_corners_than_the_room_holds_measures_no_more_edges_than_one_look_measures()
+    {
+        // With no room, as with it: past MostEdgesPerLook the points outside left are no number, the ones measured
+        // before it as they are, a point inside 0. The most one look measures is given small here: three points' worth.
+        var fence = Jagged();
+        var atFence = new Vec3(0, 300, 0);
+        var noRoom = new HardFenceGuard.OverScratch();
+        var over = new double[HardFenceGuard.PointsAcross(Reach)];
+        long most = 3L * fence.Points.Count;
+        long before = HardFenceGuard.EdgesMeasured;
+        HardFenceGuard.OverEach(fence, atFence, 1.0, Reach, over, noRoom, most, mostScratchEdges: 100);
+        long measured = HardFenceGuard.EdgesMeasured - before;
+        var alone = OneByOne(fence, atFence, 1.0, Reach);
+        int outside = 0, measuredOutside = 0, nanOutside = 0;
+        bool insideZero = true, firstMeasured = true;
+        for (int i = 0; i < over.Length; i++)
+        {
+            if (alone[i] > 0)
+            {
+                outside++;
+                if (double.IsNaN(over[i])) nanOutside++;
+                else
+                {
+                    measuredOutside++;
+                    firstMeasured &= nanOutside == 0 && over[i] == alone[i];
+                }
+            }
+            else insideZero &= over[i] == 0;
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(outside, Is.GreaterThan(3), "more points over the fence than the look measures");
+            Assert.That(measured, Is.EqualTo(most), "the most one look measures, and no more");
+            Assert.That(measuredOutside, Is.EqualTo(3), "three points measured");
+            Assert.That(firstMeasured, Is.True, "the first points outside measured, each as on its own");
+            Assert.That(nanOutside, Is.EqualTo(outside - 3), "the rest no number");
+            Assert.That(insideZero, Is.True, "each point inside is 0");
+            Assert.That(noRoom.ToMiddle.Length, Is.EqualTo(0), "no room made");
+        });
+    }
 }

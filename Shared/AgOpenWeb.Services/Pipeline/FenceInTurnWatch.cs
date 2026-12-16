@@ -43,10 +43,13 @@ namespace AgOpenWeb.Services.Pipeline;
 /// points of the one in use). A width that is no number, under 0 or wider than any
 /// implement the settings take (<see cref="MostReach"/>) is <see cref="Verdict.Unread"/>: looked at only at its
 /// centre, or at millions of points, it would pass or stall the cycle (Sourcery on fork #686). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
-/// there); nothing else reads or writes it, so it takes no lock. Its arrays (the start's outline among them, copied
-/// once when a start is measured, and <see cref="HardFenceGuard.OverEach"/>'s room,
-/// <see cref="HardFenceGuard.OverScratch"/>) are made again only when the implement needs more points, or the fence has
-/// more corners, than they hold: nothing is allocated per cycle.
+/// there); nothing else reads or writes it, so it takes no lock. Its arrays (the points' start and now, and
+/// <see cref="HardFenceGuard.OverEach"/>'s room, <see cref="HardFenceGuard.OverScratch"/>, which holds no more than
+/// <see cref="HardFenceGuard.MostScratchEdges"/> corners) are made again only when the implement needs more points, or
+/// the fence has more corners, than they hold: nothing is allocated per cycle, and nothing in proportion to a fence of
+/// millions of corners. The start's outline is not copied: the watch keeps the outline's list itself (the app puts a
+/// new list in place of an outline's, and never moves the points of the one in use) with a hash of every corner's
+/// exact place taken then, so a list changed in place since is never compared as the start's (Sourcery on fork #686).
 /// </summary>
 public sealed class FenceInTurnWatch
 {
@@ -77,11 +80,10 @@ public sealed class FenceInTurnWatch
     private readonly HardFenceGuard.OverScratch _scratch = new();
     private int _points; // 0 = no start kept
     private long _fenceStamp;
-    // The outline the start was measured on, corner by corner, and the stamp of a later outline found within
-    // OutlineTolerance of it (so it is compared once, not at every look).
-    private double[] _outlineE = Array.Empty<double>();
-    private double[] _outlineN = Array.Empty<double>();
-    private int _outlineCorners;
+    // The outline the start was measured on (its list, with a hash of every corner's exact place taken then), and the
+    // stamp of a later outline found within OutlineTolerance of it (so it is compared once, not at every look).
+    private List<BoundaryPoint>? _outline;
+    private ulong _outlineHash;
     private long _closeStamp;
     private bool _closeKnown;
     private double _reach;
@@ -204,13 +206,15 @@ public sealed class FenceInTurnWatch
     }
 
     // Whether the outline has as many corners as the one the start was measured on, each within OutlineTolerance of
-    // the same corner there.
+    // the same corner there. That list changed in place since the start (its hash not the one taken then) is not the
+    // start's outline any more, and nothing is compared with it.
     private bool CloseToStartOutline(List<BoundaryPoint> corners)
     {
-        if (corners.Count != _outlineCorners) return false;
+        var start = _outline;
+        if (start is null || corners.Count != start.Count || HashOf(start) != _outlineHash) return false;
         for (int i = 0; i < corners.Count; i++)
         {
-            double dE = corners[i].Easting - _outlineE[i], dN = corners[i].Northing - _outlineN[i];
+            double dE = corners[i].Easting - start[i].Easting, dN = corners[i].Northing - start[i].Northing;
             if (!(dE * dE + dN * dN <= OutlineTolerance * OutlineTolerance)) return false;
         }
         return true;
@@ -218,17 +222,27 @@ public sealed class FenceInTurnWatch
 
     private void KeepOutline(List<BoundaryPoint> corners)
     {
-        int count = corners.Count;
-        if (_outlineE.Length < count)
+        _outline = corners;
+        _outlineHash = HashOf(corners);
+    }
+
+    // Every corner's exact place (its bits, not rounded) and how many there are, mixed (splitmix64's finaliser).
+    internal static ulong HashOf(List<BoundaryPoint> corners)
+    {
+        ulong h = Mix(0x9E3779B97F4A7C15UL ^ (ulong)corners.Count);
+        for (int i = 0; i < corners.Count; i++)
         {
-            _outlineE = new double[count];
-            _outlineN = new double[count];
+            h = Mix(h ^ (ulong)BitConverter.DoubleToInt64Bits(corners[i].Easting));
+            h = Mix(h ^ (ulong)BitConverter.DoubleToInt64Bits(corners[i].Northing));
         }
-        for (int i = 0; i < count; i++)
-        {
-            _outlineE[i] = corners[i].Easting;
-            _outlineN[i] = corners[i].Northing;
-        }
-        _outlineCorners = count;
+        return h;
+    }
+
+    private static ulong Mix(ulong z)
+    {
+        z += 0x9E3779B97F4A7C15UL;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        return z ^ (z >> 31);
     }
 }
