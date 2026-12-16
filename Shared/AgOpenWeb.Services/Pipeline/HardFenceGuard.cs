@@ -254,13 +254,15 @@ public static class HardFenceGuard
     /// 32 points are 7.75 m of it.</summary>
     internal const int BlockPoints = 32;
 
-    /// <summary>How many edges of a fence <see cref="OverEach"/> measured a point against, on this thread: the
-    /// tests hold it to the work the blocks save (thread-static, as the hot path's counters). Fork only.</summary>
+    /// <summary>How many edges of a fence <see cref="OverEach"/> measured a point's distance against, on this thread
+    /// (the inside tests' edges are not counted here): the tests hold it to the work the blocks save (thread-static, as
+    /// the hot path's counters). Fork only.</summary>
     [ThreadStatic] internal static long EdgesMeasured;
 
-    /// <summary>The most edges one <see cref="OverEach"/> measures, its blocks' walks of the outline and its points'
-    /// near edges together: past it the points outside not yet measured are NaN, which the in-turn check says as a
-    /// place it can't read, and AutoSteer goes off. The widest implement the settings take across a fence of 2 000
+    /// <summary>The most edges one <see cref="OverEach"/> walks, its points' inside tests (each the edges of its strip,
+    /// <see cref="FenceOutline.InsideEdges"/>), its blocks' walks of the outline and its points' near edges together:
+    /// past it the points not yet tested or measured are NaN, which the in-turn check says as a place it can't read,
+    /// and AutoSteer goes off. The widest implement the settings take across a fence of 2 000
     /// corners measures under a quarter of it, an 8 m implement across a fence of 20 000 corners well under a
     /// hundredth; a boundary of hundreds of thousands of corners would hold up the GPS cycle (Sourcery on fork #686).
     /// Fork only.</summary>
@@ -290,7 +292,8 @@ public static class HardFenceGuard
     /// middle's nearest plus half the block, and no further from the middle than that plus half the block again.
     /// <paramref name="scratch"/> is the room for it (allocated here when none is given); a fence of more corners than
     /// <see cref="MostScratchEdges"/> is measured without it, each point outside against the whole outline. No more than
-    /// <see cref="MostEdgesPerLook"/> edges are measured: the points outside left then are NaN. A place or a heading
+    /// <see cref="MostEdgesPerLook"/> edges are walked, the inside tests' (<see cref="FenceOutline.InsideEdges"/>) and the
+    /// distances' together: the points not tested inside then, and the points outside not measured, are NaN. A place or a heading
     /// that is no number is NaN at every point whatever the fence, one of under 3 corners too (Sourcery on fork #686:
     /// such a fence gave 0, read as inside). Fork only.</para>
     /// </summary>
@@ -300,7 +303,9 @@ public static class HardFenceGuard
 
     /// <summary><see cref="OverEach(FenceOutline, Vec3, double, double, Span{double}, OverScratch?)"/> on a copy of
     /// <paramref name="outer"/>'s outline taken now (<see cref="FenceOutline.Copy"/>, allocated here): every point NaN
-    /// when it is too big to copy. Fork only.</summary>
+    /// when it is too big to copy, held to the same most corners and strip entries as the in-turn check's copy
+    /// (<see cref="FenceOutline.MostCorners"/>, <see cref="FenceOutline.MostStripEntries"/>): nothing is copied or built
+    /// for a bigger one (Sourcery on fork #686: copied whatever its size). Fork only.</summary>
     public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
         OverScratch? scratch = null)
         => OverEach(outer, toolCentre, toolHeading, reach, over, scratch, MostEdgesPerLook);
@@ -310,7 +315,7 @@ public static class HardFenceGuard
     internal static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
         OverScratch? scratch, long mostEdges, int mostScratchEdges = MostScratchEdges)
     {
-        var outline = FenceOutline.Copy(outer.Points, int.MaxValue, long.MaxValue);
+        var outline = FenceOutline.Copy(outer.Points);
         if (outline is null)
         {
             int points = PointsAcross(reach);
@@ -351,11 +356,27 @@ public static class HardFenceGuard
         reach = ReachOf(reach);
         double rightE = Math.Cos(toolHeading), rightN = -Math.Sin(toolHeading);
         bool anyOutside = false;
+        // The edges walked so far, the inside tests' and the distances' together, held to mostEdges: one inside test
+        // walks every edge of its strip, and a fence that runs back and forth within one strip puts them all in it, so
+        // the widest implement's 12 801 points could walk 65 536 edges each (Sourcery on fork #686). The points not
+        // tested by then are NaN.
+        long measured = 0;
         for (int i = 0; i < points; i++)
         {
             var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
-            if (!double.IsFinite(e) || !double.IsFinite(n)) each[i] = double.NaN;
-            else if (outline.IsInside(e, n)) each[i] = 0;
+            if (!double.IsFinite(e) || !double.IsFinite(n))
+            {
+                each[i] = double.NaN;
+                continue;
+            }
+            int insideEdges = outline.InsideEdges(e, n);
+            if (measured + insideEdges > mostEdges)
+            {
+                each[i..].Fill(double.NaN);
+                break;
+            }
+            measured += insideEdges;
+            if (outline.IsInside(e, n)) each[i] = 0;
             else
             {
                 each[i] = -1; // outside: measured below
@@ -363,10 +384,10 @@ public static class HardFenceGuard
             }
         }
         if (!anyOutside) return;
-        // A fence of more corners than one look measures is not walked at all, nor its room made: one walk of it from
-        // the first block's middle is already past the limit. Each point outside is NaN, a point inside stays 0 (the
-        // inside test reads the copy's index, built once with it; Sourcery on fork #686).
-        if (pts.Length > mostEdges)
+        // A fence of more corners than one look still measures is not walked at all, nor its room made: one walk of it
+        // from the first block's middle is already past the limit. Each point outside is NaN, a point inside stays 0
+        // (the inside test reads the copy's index, built once with it; Sourcery on fork #686).
+        if (measured + pts.Length > mostEdges)
         {
             NotMeasured(each, 0);
             return;
@@ -374,7 +395,7 @@ public static class HardFenceGuard
 
         if (pts.Length > mostScratchEdges)
         {
-            WithoutRoom(pts, toolCentre, rightE, rightN, reach, each, mostEdges);
+            WithoutRoom(pts, toolCentre, rightE, rightN, reach, each, mostEdges, measured);
             return;
         }
 
@@ -382,7 +403,6 @@ public static class HardFenceGuard
         scratch.Hold(pts.Length);
         var toMiddle = scratch.ToMiddle;
         var near = scratch.Near;
-        long measured = 0;
         for (int first = 0; first < points; first += BlockPoints)
         {
             int last = Math.Min(first + BlockPoints, points) - 1;
@@ -447,11 +467,11 @@ public static class HardFenceGuard
 
     /// <summary>A fence of more corners than <see cref="MostScratchEdges"/>: each point outside measured against the
     /// whole outline, as <see cref="OutsideBy"/> measures it, with no room made for the corners; past
-    /// <paramref name="mostEdges"/> the points outside left are NaN.</summary>
+    /// <paramref name="mostEdges"/>, <paramref name="measured"/> of them walked already, the points outside left are
+    /// NaN.</summary>
     private static void WithoutRoom(BoundaryPoint[] pts, Vec3 toolCentre, double rightE, double rightN, double reach,
-        Span<double> each, long mostEdges)
+        Span<double> each, long mostEdges, long measured)
     {
-        long measured = 0;
         int points = each.Length;
         for (int i = 0; i < points; i++)
         {

@@ -242,6 +242,36 @@ public class ToolPositionServiceConcurrencyTests
     }
 
     [Test]
+    public void Pose_PlaceAndHeadingAreTheSameWhateverTheOffset()
+    {
+        // The place carries no side offset (the section spans carry it, #446): the in-turn fence check adds the offset
+        // it reads itself, so a place worked out before an offset changed is the same place after it, and the centre it
+        // gets is that one offset's (Sourcery on fork #686). Only the stamp tells the two updates apart.
+        var tool = ConfigurationStore.Instance.Tool;
+        double offsetBefore = tool.Offset;
+        try
+        {
+            var service = new ToolPositionService(ConfigurationStore.Instance);
+            tool.Offset = 0;
+            service.Update(new Vec3(10, 20, 0.4), 0.4);
+            var none = service.Pose;
+            tool.Offset = 3.2;
+            service.Update(new Vec3(10, 20, 0.4), 0.4);
+            var offset = service.Pose;
+            Assert.Multiple(() =>
+            {
+                Assert.That(offset.Position, Is.EqualTo(none.Position), "the same place");
+                Assert.That(offset.Heading, Is.EqualTo(none.Heading), "the same heading");
+                Assert.That(offset.Rig, Is.Not.EqualTo(none.Rig), "another stamp");
+            });
+        }
+        finally
+        {
+            tool.Offset = offsetBefore;
+        }
+    }
+
+    [Test]
     public void Update_AllocatesNothing()
     {
         // The 100 Hz control tick runs Update: it allocated a 128-byte snapshot object every

@@ -39,6 +39,10 @@ public sealed class FenceOutline
 
     private readonly BoundaryPoint[] _corners;
     private readonly PolygonSlabIndex? _slabs;
+    // How many edges each of the inside test's strips holds, and the box its strips cover (PolygonSlabIndex's own):
+    // what one inside test walks (InsideEdges). Null with no inside test.
+    private readonly int[]? _stripEdges;
+    private readonly double _minE, _maxE, _minN, _maxN;
 
     private FenceOutline(List<BoundaryPoint> source, BoundaryPoint[] corners, ulong hash, bool finite, PolygonSlabIndex? slabs)
     {
@@ -47,6 +51,7 @@ public sealed class FenceOutline
         Hash = hash;
         Finite = finite;
         _slabs = slabs;
+        if (slabs is not null) _stripEdges = StripEdges(corners, out _minE, out _maxE, out _minN, out _maxN);
     }
 
     /// <summary>The list copied: <see cref="IsOutlineOf"/> asks whether it still holds these corners.</summary>
@@ -67,6 +72,19 @@ public sealed class FenceOutline
     /// <summary>Whether the place is inside this outline (the crossing rule the fence's own inside test uses, on these
     /// corners); never with fewer than 3 corners or a corner that is no number.</summary>
     public bool IsInside(double easting, double northing) => _slabs?.Contains(easting, northing) ?? false;
+
+    /// <summary>How many edges <see cref="IsInside"/> walks for that place: every edge of the strip of easting it falls
+    /// in, none outside the outline's box or with no inside test. The edges of one strip are not bounded by anything but
+    /// the corners (a fence that runs back and forth within 5 m of easting puts them all in one), so a look that tests
+    /// thousands of points counts this against the most edges it walks (<see cref="HardFenceGuard.MostEdgesPerLook"/>;
+    /// Sourcery on fork #686). The strips and the box are <see cref="PolygonSlabIndex"/>'s, worked out as it works them
+    /// out.</summary>
+    internal int InsideEdges(double easting, double northing)
+    {
+        var strips = _stripEdges;
+        if (strips is null || !(easting >= _minE && easting <= _maxE && northing >= _minN && northing <= _maxN)) return 0;
+        return strips[Strip(easting, _minE, strips.Length)];
+    }
 
     /// <summary>
     /// A copy of <paramref name="source"/>'s corners now, each read once, or null when it has more than
@@ -148,6 +166,31 @@ public sealed class FenceOutline
         }
         return entries;
     }
+
+    // How many edges each strip holds, as PolygonSlabIndex.Build puts them in: an edge in every strip from the one its
+    // westmost end is in to the one its eastmost end is in. Only for corners that are all numbers and whose strips
+    // StripEntries has counted under the most, so the strips are fewer than that.
+    private static int[] StripEdges(BoundaryPoint[] corners, out double minE, out double maxE, out double minN, out double maxN)
+    {
+        minE = double.MaxValue; maxE = double.MinValue; minN = double.MaxValue; maxN = double.MinValue;
+        foreach (var c in corners)
+        {
+            minE = Math.Min(minE, c.Easting); maxE = Math.Max(maxE, c.Easting);
+            minN = Math.Min(minN, c.Northing); maxN = Math.Max(maxN, c.Northing);
+        }
+        var strips = new int[(int)((maxE - minE) / StripWidthM) + 1];
+        for (int i = 0, j = corners.Length - 1; i < corners.Length; j = i++)
+        {
+            int s0 = Strip(Math.Min(corners[i].Easting, corners[j].Easting), minE, strips.Length);
+            int s1 = Strip(Math.Max(corners[i].Easting, corners[j].Easting), minE, strips.Length);
+            for (int k = s0; k <= s1; k++) strips[k]++;
+        }
+        return strips;
+    }
+
+    // PolygonSlabIndex's strip of an easting.
+    private static int Strip(double easting, double minE, int strips)
+        => Math.Clamp((int)((easting - minE) / StripWidthM), 0, strips - 1);
 
     private static ulong Mix(ulong z)
     {

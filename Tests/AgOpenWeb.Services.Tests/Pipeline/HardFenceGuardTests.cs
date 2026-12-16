@@ -404,6 +404,30 @@ public class HardFenceGuardTests
         return new BoundaryPolygon { Points = points, IsHard = true };
     }
 
+    // A fence that runs back and forth within 4 m of easting, so every edge is in one strip of its inside test's index
+    // (5 m of easting): its west side straight from N 0 to N height at E 0, its east side zigzagging between E 3 and E 4.
+    private static BoundaryPolygon Comb(int teeth, double height)
+    {
+        var points = new System.Collections.Generic.List<BoundaryPoint> { new(0, 0, 0) };
+        for (int k = 0; k <= teeth; k++) points.Add(new BoundaryPoint(k % 2 == 0 ? 3 : 4, height * k / teeth, 0));
+        points.Add(new BoundaryPoint(0, height, 0));
+        return new BoundaryPolygon { Points = points, IsHard = true };
+    }
+
+    // The edges the inside tests of OverEach's points walk, together.
+    private static long InsideEdges(BoundaryPolygon fence, Vec3 centre, double heading, double reach)
+    {
+        var outline = FenceOutline.Copy(fence.Points)!;
+        int points = HardFenceGuard.PointsAcross(reach);
+        long edges = 0;
+        for (int i = 0; i < points; i++)
+        {
+            double across = -reach + 2 * reach * i / (points - 1);
+            edges += outline.InsideEdges(centre.Easting + across * Math.Cos(heading), centre.Northing - across * Math.Sin(heading));
+        }
+        return edges;
+    }
+
     // Each point as the in-turn check places it, measured on its own against the whole outline.
     private static double[] OneByOne(BoundaryPolygon fence, Vec3 centre, double heading, double reach)
     {
@@ -766,7 +790,9 @@ public class HardFenceGuardTests
         var atFence = new Vec3(0, 300, 0);
         var noRoom = new HardFenceGuard.OverScratch();
         var over = new double[HardFenceGuard.PointsAcross(Reach)];
-        long most = 3L * fence.Points.Count;
+        // The inside tests walk their strips' edges first, and count against the most too (Sourcery on fork #686).
+        long insideEdges = InsideEdges(fence, atFence, 1.0, Reach);
+        long most = 3L * fence.Points.Count + insideEdges;
         long before = HardFenceGuard.EdgesMeasured;
         HardFenceGuard.OverEach(fence, atFence, 1.0, Reach, over, noRoom, most, mostScratchEdges: 100);
         long measured = HardFenceGuard.EdgesMeasured - before;
@@ -790,12 +816,88 @@ public class HardFenceGuardTests
         Assert.Multiple(() =>
         {
             Assert.That(outside, Is.GreaterThan(3), "more points over the fence than the look measures");
-            Assert.That(measured, Is.EqualTo(most), "the most one look measures, and no more");
+            Assert.That(insideEdges, Is.GreaterThan(0), "the inside tests walk edges");
+            Assert.That(measured, Is.EqualTo(most - insideEdges), "the most one look measures less the inside tests', and no more");
             Assert.That(measuredOutside, Is.EqualTo(3), "three points measured");
             Assert.That(firstMeasured, Is.True, "the first points outside measured, each as on its own");
             Assert.That(nanOutside, Is.EqualTo(outside - 3), "the rest no number");
             Assert.That(insideZero, Is.True, "each point inside is 0");
             Assert.That(noRoom.ToMiddle.Length, Is.EqualTo(0), "no room made");
+        });
+    }
+
+    [Test]
+    public void The_inside_tests_count_against_the_most_edges_one_look_walks()
+    {
+        // Every edge of this fence is in one strip of its inside test, so each point tested walks all of them: the
+        // widest implement's 12 801 points on a fence of 65 536 corners run so would walk 839 million edges in one GPS
+        // cycle (Sourcery on fork #686). They count against the most one look walks: past it the points not tested are
+        // no number. The most is given small here: four points' worth.
+        var fence = Comb(1000, 1000);
+        int edges = fence.Points.Count;
+        var outline = FenceOutline.Copy(fence.Points)!;
+        var centre = new Vec3(1.6, 500, 0); // heading north: the implement east-west, from E 0.4 to E 2.8, all inside
+        const double reach = 1.2;
+        var all = new double[HardFenceGuard.PointsAcross(reach)];
+        HardFenceGuard.OverEach(outline, centre, 0, reach, all);
+        var held = new double[all.Length];
+        HardFenceGuard.OverEach(outline, centre, 0, reach, held, null, mostEdges: 4L * edges);
+        Assert.Multiple(() =>
+        {
+            Assert.That(outline.InsideEdges(1.6, 500), Is.EqualTo(edges), "every edge in the point's strip");
+            Assert.That(outline.InsideEdges(10, 500), Is.EqualTo(0), "none outside the outline's box");
+            Assert.That(all.Length, Is.GreaterThan(4));
+            Assert.That(all, Is.All.EqualTo(0), "with room for every test, every point inside");
+            Assert.That(held.Take(4), Is.All.EqualTo(0), "the four points tested");
+            Assert.That(held.Skip(4), Is.All.NaN, "the points not tested are no number");
+        });
+    }
+
+    [Test]
+    public void The_edges_counted_for_an_inside_test_are_the_ones_it_walks()
+    {
+        // FenceOutline works out its strips as PolygonSlabIndex does; held to the edges the index itself walks for each
+        // place (its own work counter), inside, outside, on a strip's edge and outside the box.
+        var random = new Random(1111);
+        foreach (var fence in new[] { Jagged(), Comb(400, 300), Square(-37.3, 12.9, 81.6, 55.2) })
+        {
+            var outline = FenceOutline.Copy(fence.Points)!;
+            for (int k = 0; k < 2000; k++)
+            {
+                double e = k % 7 == 0 ? 5.0 * random.Next(-80, 80) : -400 + 800 * random.NextDouble();
+                double n = -400 + 800 * random.NextDouble();
+                long before = WorkCounters.PolygonEdges;
+                outline.IsInside(e, n);
+                long walked = WorkCounters.PolygonEdges - before;
+                Assert.That(outline.InsideEdges(e, n), Is.EqualTo(walked), $"E {e:F3} N {n:F3}");
+            }
+        }
+    }
+
+    private static BoundaryPolygon Square(double west, double south, double east, double north) => new()
+    {
+        Points = { new BoundaryPoint(west, south, 0), new BoundaryPoint(east, south, 0), new BoundaryPoint(east, north, 0),
+            new BoundaryPoint(west, north, 0) },
+        IsHard = true,
+    };
+
+    [Test]
+    public void A_fence_too_big_to_copy_is_no_number_on_the_polygon_too()
+    {
+        // The polygon's own OverEach copies the outline as the in-turn check does, held to the same most corners: a
+        // bigger fence is not copied, nor an inside test built for it (Sourcery on fork #686: copied whatever its size).
+        var big = Jagged(FenceOutline.MostCorners + 1);
+        var fits = Jagged(FenceOutline.MostCorners);
+        var centre = new Vec3(0, 0, 0);
+        var over = new double[HardFenceGuard.PointsAcross(Reach)];
+        HardFenceGuard.OverEach(big, centre, 0, Reach, over);
+        var inside = new double[over.Length];
+        HardFenceGuard.OverEach(fits, centre, 0, Reach, inside);
+        Assert.Multiple(() =>
+        {
+            Assert.That(over, Is.All.NaN, "one corner more than the most: every point no number");
+            Assert.That(HardFenceGuard.Over(big, centre, 0, Reach), Is.NaN, "nor the furthest over");
+            Assert.That(inside, Is.All.EqualTo(0), "the most: copied and measured, every point inside");
         });
     }
 }

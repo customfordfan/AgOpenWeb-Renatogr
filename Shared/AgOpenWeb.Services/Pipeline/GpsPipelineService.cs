@@ -2506,6 +2506,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
             {
                 // An offset that is not a finite number is not taken as 0 here: the centre is then not a finite number,
                 // which the watch reads as a place it can't read, and AutoSteer goes off (Sourcery on fork #686).
+                // The place carries no offset (ToolPositionService adds none: the section spans carry it, #446), so
+                // the centre is this one offset's, read once here for the centre and the key alike, whatever offset
+                // the update that worked the place out read; the stamp it publishes holds that one, so an offset
+                // changed between the two gives a start measured afresh now and once more at the next update, never a
+                // point placed by two offsets (Sourcery on fork #686).
                 double offset = config.Tool.Offset;
                 double turnHeading = turnTool.Heading;
                 var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,

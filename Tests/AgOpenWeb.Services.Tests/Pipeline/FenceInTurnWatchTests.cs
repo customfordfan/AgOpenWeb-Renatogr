@@ -565,4 +565,32 @@ public class FenceInTurnWatchTests
                 "0.6 m over with the old settings: held to their start");
         });
     }
+
+    [Test]
+    public void A_fence_whose_inside_tests_walk_more_edges_than_one_look_walks_is_said()
+    {
+        // A fence of 60 003 corners that runs back and forth within 4 m of easting: every edge is in one strip of its
+        // inside test, so each point of an implement laid along it walks all of them. A 400 m implement's 1 601 points
+        // walked some 96 million edges in one GPS cycle (Sourcery on fork #686). Past the most one look walks the points
+        // not tested are no number: said as a place it can't read (AutoSteer off), not passed as inside. A narrow
+        // implement on the same fence, whose tests fit, is watched.
+        const int teeth = 60000;
+        var points = new List<BoundaryPoint> { new(0, 0, 0) };
+        for (int k = 0; k <= teeth; k++) points.Add(new BoundaryPoint(k % 2 == 0 ? 3 : 4, 600.0 * k / teeth, 0));
+        points.Add(new BoundaryPoint(0, 600, 0));
+        var fence = new BoundaryPolygon { Points = points, IsHard = true };
+        // Heading east: the implement lies north-south along the fence at E 1.6, all of it inside.
+        var along = new Vec3(1.6, 300, Math.PI / 2);
+        var wide = new FenceInTurnWatch();
+        var narrow = new FenceInTurnWatch();
+        Assert.Multiple(() =>
+        {
+            Assert.That(FenceOutline.Copy(points), Is.Not.Null, "a fence the check copies");
+            Assert.That(wide.Look(fence, along, Math.PI / 2, 200, On), Is.EqualTo(FenceInTurnWatch.Verdict.Unread),
+                "1 601 points of 60 003 edges each: past the most one look walks");
+            Assert.That(narrow.Look(fence, along, Math.PI / 2, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "33 points: under it");
+            Assert.That(narrow.Watching, Is.True);
+        });
+    }
 }
