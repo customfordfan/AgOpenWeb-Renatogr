@@ -19,10 +19,12 @@ namespace AgOpenWeb.Models.Sections;
 /// control tick asks every tick and a sample is taken each <see cref="SampleSeconds"/> of the motion clock, as AgOpenGPS
 /// at 10 Hz. A gap of more than <see cref="MaxGapSeconds"/> (no pose, the clock set back), or the tips moved across the
 /// implement (the section widths or the tool offset changed, a plough changing side: the tips' distances across), starts
-/// again from where the tips are, so that way is never read as speed. Ours: the speed told is never under
-/// <see cref="MinMps"/> once a sample is taken (AgOpenGPS's average starts at 0, so its first seconds standing read 0);
-/// a look that is no number, or no sections, tells 0 until the next samples (<see cref="Reset"/>). Fork only: official
-/// AgOpenWeb sends the tractor's speed in km/h × 10 in both bytes.
+/// again from where the tips are, so that way is never read as speed, and the first sample after it is the speed told
+/// whole, with nothing of the speeds from before it (until then those are told, at most a sample's time). Ours: the
+/// first sample is taken whole (AgOpenGPS's average starts at 0 and takes a second or two to come up to the speed, its
+/// first seconds standing reading 0), so the speed told is never under <see cref="MinMps"/> once a sample is taken; a
+/// look that is no number, or no sections or no pose, tells 0 until the next samples (<see cref="Reset"/>). Fork only:
+/// official AgOpenWeb sends the tractor's speed in km/h × 10 in both bytes.
 ///
 /// <para><b>Thread:</b> the control tick's (<c>ControlTick</c>), which owns it and runs one tick at a time;
 /// <see cref="LeftMps"/> and <see cref="RightMps"/> are read on that tick and handed to AutoSteer's state.</para>
@@ -48,7 +50,12 @@ public sealed class ToolTipSpeeds
     /// <summary>A tip moved across the implement by more than this (m) between two looks starts again from there.</summary>
     public const double AcrossLeewayM = 0.001;
 
+    // A sample is due this much before SampleSeconds: looks a tenth of a second apart on the clock read 0.3 - 0.2 as
+    // 0.09999999999999998 s, which put every other sample off to the next look.
+    private const double SampleLeewaySeconds = 1e-6;
+
     private bool _started;
+    private bool _fresh;
     private double _lastSeconds;
     private Vec2 _lastLeft;
     private Vec2 _lastRight;
@@ -91,13 +98,19 @@ public sealed class ToolTipSpeeds
             || Math.Abs(rightAcross - _lastRightAcross) > AcrossLeewayM)
         {
             Begin(leftTip, rightTip, leftAcross, rightAcross, seconds);
+            _fresh = true;
             return;
         }
-        if (dt < SampleSeconds) return;
+        if (dt < SampleSeconds - SampleLeewaySeconds) return;
 
         double max = MaxTimesVehicle * Math.Abs(vehicleSpeedMps);
-        LeftMps = Told(LeftMps, TipMps(_lastLeft, leftTip, toolHeading, dt, max, reversing));
-        RightMps = Told(RightMps, TipMps(_lastRight, rightTip, toolHeading, dt, max, reversing));
+        double left = TipMps(_lastLeft, leftTip, toolHeading, dt, max, reversing);
+        double right = TipMps(_lastRight, rightTip, toolHeading, dt, max, reversing);
+        // The first sample after a start (again) is the speed: blended with the speeds from before a gap or a move
+        // across, it was off by 0.7 of how far those were from it (Sourcery on fork #689).
+        LeftMps = _fresh ? left : Told(LeftMps, left);
+        RightMps = _fresh ? right : Told(RightMps, right);
+        _fresh = false;
         Begin(leftTip, rightTip, leftAcross, rightAcross, seconds);
     }
 
@@ -139,8 +152,8 @@ public sealed class ToolTipSpeeds
         return mps < MinMps ? MinMps : mps;
     }
 
-    // The speed told after a sample: the sample taken in at NewShare, never under MinMps (ours: AgOpenGPS's average
-    // starts at 0 and reads under 0.1 m/s for its first samples standing).
+    // The speed told after a sample: the sample taken in at NewShare (each sample is at least MinMps, and so is the
+    // first one, taken whole, so the speed told never falls under it).
     private static double Told(double before, double sample)
         => Math.Max(MinMps, before * (1 - NewShare) + sample * NewShare);
 }

@@ -155,6 +155,37 @@ public class ToolTipSpeedPgnTests
         autoSteer.Received(1).SetToolTipSpeeds(0, 0);
     }
 
+    /// <summary>
+    /// A tick with no pose (no snapshot from the estimator) places no tips: the speeds measured before are not sent on.
+    /// </summary>
+    [Test]
+    public void With_no_pose_the_speeds_before_are_not_sent_on()
+    {
+        var tool = Substitute.For<IToolPositionService>();
+        var sections = Substitute.For<ISectionControlService>();
+        var autoSteer = Substitute.For<IAutoSteerService>();
+        var estimator = Substitute.For<IPositionEstimator>();
+        Vec2 middle = default;
+        estimator.GetLatestSnapshot().Returns(new PoseSnapshot(new Vec2(0, 0), 0, Kmh8, 0, 0, 0));
+        estimator.GetPose(Arg.Any<long>()).Returns(_ => new InterpolatedPose(middle, 0, Kmh8, 0));
+        tool.ToolPosition.Returns(_ => new Vec3(middle.Easting, middle.Northing, 0));
+        sections.SectionStates.Returns(new List<SectionControlState> { new() { PositionLeft = -3, PositionRight = 3 } });
+        sections.NumSections.Returns(1);
+        var tick = new ControlTick(tool, sections, autoSteer, estimator);
+
+        for (int i = 0; i <= 100; i++)
+        {
+            middle = new Vec2(0, Kmh8 * i / 100.0);
+            tick.Run((long)(i / 100.0 * Clock.Current.Frequency));
+        }
+        autoSteer.Received().SetToolTipSpeeds(Arg.Is<double>(v => v > 2), Arg.Is<double>(v => v > 2));
+
+        autoSteer.ClearReceivedCalls();
+        estimator.GetLatestSnapshot().Returns((PoseSnapshot?)null);
+        tick.Run((long)(1.01 * Clock.Current.Frequency));
+        autoSteer.Received(1).SetToolTipSpeeds(0, 0);
+    }
+
     private static byte Crc(byte[] p)
     {
         int crc = 0;

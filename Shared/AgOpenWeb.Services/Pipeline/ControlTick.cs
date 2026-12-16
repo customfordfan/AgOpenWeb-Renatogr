@@ -160,6 +160,11 @@ public sealed class ControlTick
                 p.SpeedMps);
             SampleTipSpeeds(toolPosition, toolHeading, p.SpeedMps, timestampTicks);
         }
+        else
+        {
+            // No pose: no tips, so the speeds measured before are not sent on (Sourcery on fork #689).
+            _tipSpeeds.Reset();
+        }
         // Hand this tick's section bits to the sender (#311). The GPS cycle writes them
         // too, but only once per fix; an edge decided here, or a section button tapped
         // between fixes, must not wait for the next one.
