@@ -638,6 +638,54 @@ public class HardObstacleGuardPipelineTests
     }
 
     [Test]
+    public void An_alarm_that_cannot_be_played_does_not_keep_the_stop_in_a_turn_from_the_screens()
+    {
+        // The stop is told whatever the sound does: a sound that threw left the cycle without its result, so
+        // AutoSteer was off in the pipeline and still on on every screen (Sourcery on fork #686).
+        _audio.When(a => a.Play(SoundEffect.UTurnTooClose)).Do(_ => throw new InvalidOperationException("no sound"));
+        Open(pass: 4, hardFence: true);
+        var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
+        Assert.Multiple(() =>
+        {
+            Assert.That(d.OffAtN, Is.Not.Null, "the stop never reached the screens");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(HardFenceGuard.Margin).And.LessThan(0.8));
+        });
+    }
+
+    [Test]
+    public void A_setting_that_places_the_implement_changed_in_the_turn_is_not_taken_as_the_turns_move()
+    {
+        // An offset or a hitch changed in a turn moves every point of the implement at once (Sourcery on fork #686).
+        // Here the place the cycle reads moves 1 m north from the change on, and the setting changed is the drawbar's
+        // largest angle, which a front boom does not use, so nothing else moves: the turn is measured from where the
+        // new settings put the boom and stops half a metre further over than then, not at once.
+        Open(pass: 4, hardFence: true);
+        double overWhenChanged = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (double.IsNaN(overWhenChanged) && _driving!.FenceOverInTurn >= 0.3)
+            {
+                overWhenChanged = _driving.FenceOverInTurn;
+                ConfigurationStore.Instance.Tool.TrailingMaxAngle = 60;
+                _hooked.OnPose = pose => pose with
+                {
+                    Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading),
+                };
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenChanged, Is.Not.NaN, "the setting was changed in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenChanged + HardFenceGuard.Margin).And.LessThan(overWhenChanged + 1.0),
+                "half a metre further over than where the new settings put it, a cycle or two of travel more at most");
+        });
+    }
+
+    [Test]
     public void AutoSteer_off_and_on_again_between_two_cycles_in_the_turn_measures_the_turn_from_then()
     {
         // Switched off and on again between two cycles (the cycle never sees it off), the turn is measured from where

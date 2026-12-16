@@ -24,7 +24,14 @@ namespace AgOpenWeb.Services.Pipeline;
 /// The start is measured afresh when the fence changes (its <see cref="BoundaryPolygon.OutlineStamp"/>), when the
 /// implement's width changes, when AutoSteer has come on again (the pipeline's count of the times it came on, so a
 /// switch off by another guard of the cycle and on again before the next cycle counts too), and after
-/// <see cref="Forget"/> (no turn driven, no hard fence). A width that is no number, under 0 or wider than any
+/// <see cref="Forget"/> (no turn driven, no hard fence). It is measured afresh at two looks running when a setting that
+/// places the implement on the tractor changes (its offset, its hitch: <c>RigGeometry.Stamp</c>): the place the
+/// pipeline gives is worked out by the 100 Hz control loop with the settings it read then, so the first look after a
+/// change may measure the implement where the old settings put it (Sourcery on fork #686: a tool offset changed in a
+/// turn moved every point at once, and that move was taken as the turn's). A fence replaced while a look measures it
+/// (its stamp not the same after the measure as before) gives nothing from that look, and the next look measures a new
+/// start: what was measured may be of two outlines (Sourcery on fork #686; the app replaces an outline's points, or the
+/// whole outline, and never moves the points of the one in use). A width that is no number, under 0 or wider than any
 /// implement the settings take (<see cref="MostReach"/>) is <see cref="Verdict.Unread"/>: looked at only at its
 /// centre, or at millions of points, it would pass or stall the cycle (Sourcery on fork #686). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
 /// there); nothing else reads or writes it, so it takes no lock. Its arrays (and <see cref="HardFenceGuard.OverEach"/>'s
@@ -58,6 +65,17 @@ public sealed class FenceInTurnWatch
     private long _fenceStamp;
     private double _reach;
     private long _engagement;
+    private int _rig;
+    private bool _rigKnown;
+    private bool _rigSettling; // the rig changed at the last start: the next look measures the start again
+
+    /// <summary>For the tests: runs between a look's first read of the fence's stamp and its measure, where a fence
+    /// replaced just before it is measured shows.</summary>
+    internal Action? BeforeMeasure { get; set; }
+
+    /// <summary>For the tests: runs between a look's measure and its second read of the fence's stamp, where a fence
+    /// replaced while it is measured shows.</summary>
+    internal Action? AfterMeasure { get; set; }
 
     /// <summary>Whether a turn's start is kept (a turn being watched).</summary>
     public bool Watching => _points > 0;
@@ -77,11 +95,14 @@ public sealed class FenceInTurnWatch
     /// boundary: the implement is the line <paramref name="reach"/> either side of <paramref name="toolCentre"/>,
     /// across <paramref name="toolHeading"/> (radians). <paramref name="engagement"/> is how many times AutoSteer has
     /// come on (<c>GpsPipelineService</c> counts them): another number than the start's is a turn AutoSteer came on
-    /// again in, measured from then. A <see cref="Verdict.FurtherOver"/> or <see cref="Verdict.Unread"/> forgets the
-    /// start: AutoSteer goes off with it.
+    /// again in, measured from then. <paramref name="rig"/> is a stamp of the settings that place the implement on the
+    /// tractor (<c>RigGeometry.Stamp</c>): another one measures the start afresh at this look and the next. A
+    /// <see cref="Verdict.FurtherOver"/> or <see cref="Verdict.Unread"/> forgets the start: AutoSteer goes off with it.
     /// </summary>
-    public Verdict Look(BoundaryPolygon fence, Vec3 toolCentre, double toolHeading, double reach, long engagement)
+    public Verdict Look(BoundaryPolygon fence, Vec3 toolCentre, double toolHeading, double reach, long engagement,
+        int rig = 0)
     {
+        long stamp = fence.OutlineStamp;
         if (!fence.IsFinite || !double.IsFinite(toolHeading)
             || !double.IsFinite(toolCentre.Easting) || !double.IsFinite(toolCentre.Northing)
             || !(reach >= 0 && reach <= MostReach))
@@ -90,10 +111,21 @@ public sealed class FenceInTurnWatch
             return Verdict.Unread;
         }
 
+        bool rigChanged = _rigKnown && _rig != rig;
+        _rig = rig;
+        _rigKnown = true;
+
         int points = HardFenceGuard.PointsAcross(reach);
         if (_now.Length < points) _now = new double[points];
         var now = _now.AsSpan(0, points);
+        BeforeMeasure?.Invoke();
         HardFenceGuard.OverEach(fence, toolCentre, toolHeading, reach, now, _scratch);
+        AfterMeasure?.Invoke();
+        if (fence.OutlineStamp != stamp)
+        {
+            Forget();
+            return Verdict.Fine;
+        }
         foreach (double over in now)
             if (!double.IsFinite(over))
             {
@@ -101,9 +133,10 @@ public sealed class FenceInTurnWatch
                 return Verdict.Unread;
             }
 
-        long stamp = fence.OutlineStamp;
-        if (_points != points || _fenceStamp != stamp || _reach != reach || _engagement != engagement)
+        if (_points != points || _fenceStamp != stamp || _reach != reach || _engagement != engagement
+            || rigChanged || _rigSettling)
         {
+            _rigSettling = rigChanged;
             if (_start.Length < points) _start = new double[points];
             now.CopyTo(_start);
             _points = points;

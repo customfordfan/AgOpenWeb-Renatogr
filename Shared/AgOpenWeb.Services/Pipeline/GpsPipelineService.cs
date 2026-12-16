@@ -725,6 +725,17 @@ public sealed class GpsPipelineService : IGpsPipelineService
         }
     }
 
+    /// <summary>
+    /// The alarm of a stop the cycle has already put in its result, best-effort: the audio service raises its sound to
+    /// its listeners on this thread, and one that threw ended the cycle before its result was published, so the screens
+    /// never heard that AutoSteer went off or why (Sourcery on fork #686). The failure is logged. Fork only.
+    /// </summary>
+    private void PlayStopAlarm(SoundEffect sound)
+    {
+        try { _audioService.Play(sound); }
+        catch (Exception ex) { _logger.LogWarning(ex, "[AutoSteer] The alarm {Sound} could not be played", sound); }
+    }
+
     public void SetBoundary(Boundary? boundary)
     {
         lock (_stateLock) _boundary = boundary;
@@ -2492,7 +2503,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 double turnHeading = turnTool.Heading;
                 var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,
                     turnTool.Position.Northing - Math.Sin(turnHeading) * offset, turnTool.Position.Heading);
-                var verdict = _fenceInTurn.Look(turnFence, toolCentre, turnHeading, toolWidth / 2, engagement);
+                // The settings that place the implement on the tractor key the start too (an offset or a hitch changed
+                // in a turn moves every point at once, Sourcery on fork #686).
+                var verdict = _fenceInTurn.Look(turnFence, toolCentre, turnHeading, toolWidth / 2, engagement,
+                    Models.Tool.RigGeometry.Stamp(config.Vehicle, config.Tool));
                 // A point further over is measured against the start kept for the time AutoSteer was on when the
                 // cycle began (engagement). Switched off and on again since, by a screen while the cycle ran, it is
                 // another time on, and the operator's new engagement is not undone: the next cycle measures it from
@@ -2517,7 +2531,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     autoSteerEngaged = false;
                     autoSteerDisengaged = true;
                     disengageReason = verdict == FenceInTurnWatch.Verdict.FurtherOver ? FenceInTurnReason : FenceInTurnUnreadReason;
-                    _audioService.Play(SoundEffect.UTurnTooClose);
+                    PlayStopAlarm(SoundEffect.UTurnTooClose);
                 }
             }
         }
