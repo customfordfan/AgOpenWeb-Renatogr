@@ -2837,7 +2837,7 @@ cycle its path is first seen): the fork's check for an obstacle changed under a 
 compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer
 went off with "Inner 1 changed under the turn" as the planner's first way round began; stamped as it started (the first
 fix), an obstacle edited after the turn was planned and before it started was taken as one it was made with (Sourcery on
-fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. **The fix a turn of the
+fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. Only the obstacles changed since, and those with no room to go round on the pass, are judged then (`YouTurnCreationService.ChangedObstacles`, each obstacle's own stamp kept with the turn, `ObstacleStamps`; 16 Dec 2026, the sync of official #1090): its way round a hard obstacle has no loop and keeps near it, so judged by this method's rules the obstacle being driven round was named when one was added elsewhere. **The fix a turn of the
 planner ends on is the planner's** (13 Dec 2026, the farm jobs after fork #678): its link finds no place for that fix (a
 turn was being driven as it began), so it counted as a fix with no planner, the pass was bent round the Go around obstacles
 for it, and the pin of the bend round the next one kept it bent until that one was passed (`SetGoAroundByThePlanner`): the
