@@ -132,6 +132,28 @@ public class JobService : IJobService
         return ordered;
     }
 
+    public bool SetWorkType(string fieldName, string taskName, string workType)
+    {
+        var type = workType?.Trim() ?? string.Empty;
+        if (type.Length == 0 || string.IsNullOrWhiteSpace(taskName)) return false;
+        var fieldDir = ResolveFieldDir(fieldName);
+        if (fieldDir == null || JobJsonService.IsNewerFormat(fieldDir, taskName)) return false; // a newer build's: never written
+
+        // The open job is the one in memory: its next save (the coverage autosave, a close) writes it whole, so the
+        // type goes on it, not only on the file. The names as listed: on Linux two can differ only in capitals.
+        var active = ActiveJob;
+        var job = active != null
+                  && string.Equals(active.FieldName, fieldName, StringComparison.Ordinal)
+                  && string.Equals(active.TaskName, taskName, StringComparison.Ordinal)
+            ? active
+            : JobJsonService.Load(fieldDir, taskName);
+        if (job == null) return false;
+
+        job.WorkType = type;
+        JobJsonService.Save(job, fieldDir);
+        return true;
+    }
+
     public void ResumeJob(string fieldName, string taskName)
     {
         var fieldDir = ResolveFieldDir(fieldName)

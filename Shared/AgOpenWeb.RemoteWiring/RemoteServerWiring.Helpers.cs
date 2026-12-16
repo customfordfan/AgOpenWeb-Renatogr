@@ -711,6 +711,29 @@ public static partial class RemoteServerWiring
         }
     }
 
+    /// <summary>
+    /// Fields and Jobs' Set on Job (fork): the job picked in the list gets the work type typed or picked in the Work
+    /// Type box (<c>field \t taskName \t workType</c>). A job started without one, or with the wrong one, had no way
+    /// to get another (a tester, 16 Dec 2026). The job service writes it; the jobs list is sent again as its folder
+    /// changed. Returns what the screen is told.
+    /// </summary>
+    internal static string ApplyJobWorkType(IJobService jobs, string arg)
+    {
+        var a = arg.Split('\t');
+        string field = a.ElementAtOrDefault(0) ?? "", task = a.ElementAtOrDefault(1) ?? "";
+        var type = (a.ElementAtOrDefault(2) ?? "").Trim();
+        if (type.Length == 0) return "Type or pick a work type first";
+        bool done;
+        try { done = jobs.SetWorkType(field, task, type); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or System.IO.InvalidDataException)
+        {
+            Console.WriteLine($"[Jobs] Work type of {OneLine(field)} / {OneLine(task)} not saved: {OneLine(ex.Message)}");
+            done = false;
+        }
+        return done ? $"{task}: work type {type}" : $"The work type of {task} could not be changed";
+    }
+
     // Field Operations write-side. New Field uses the VM's create command directly
     // (name + current GPS); everything else drives the host-side Fields-and-Jobs VM
     // (EnsureRemoteStartWorkSession) which reuses MainViewModel's field/job orchestration.

@@ -100,7 +100,22 @@ function renderFieldsAndJobs() {
     const tn = document.getElementById('fj-taskname');
     if (!tn.value && document.activeElement !== tn) tn.value = isoDate();
   }
+  fjSetWorkTypeState();
 }
+// Set on Job (fork): the job picked in the list gets the work type in the Work Type box, the one a new job would
+// start with. A job started without one, or with the wrong one, had no way to get another (a tester, 16 Dec 2026).
+// Only with a job of this field picked and a work type typed or picked.
+function fjSetWorkTypeState() {
+  const picked = !!fjSelField && !!fjSelJob && fjJobsArr().some(j => j.taskName === fjSelJob);
+  document.getElementById('fj-setwt').disabled = !picked || !document.getElementById('fj-worktype').value.trim();
+}
+document.getElementById('fj-worktype').addEventListener('input', fjSetWorkTypeState);
+document.getElementById('fj-setwt').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const wt = document.getElementById('fj-worktype').value.trim();
+  if (!fjSelField || !fjSelJob || !wt) return;
+  transport.send('field.setWorkType|' + [fjSelField, fjSelJob, wt].join('\t'));
+});
 function isoDate() { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
 function isoTime() { const d = new Date(), p = n => String(n).padStart(2, '0'); return p(d.getHours()) + '-' + p(d.getMinutes()); }
 // New-job form helpers
