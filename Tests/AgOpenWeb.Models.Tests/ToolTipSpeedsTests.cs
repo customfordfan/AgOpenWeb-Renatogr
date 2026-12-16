@@ -1,0 +1,164 @@
+// AgOpenWeb
+// Copyright (C) 2024-2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+using System;
+using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Sections;
+using NUnit.Framework;
+
+namespace AgOpenWeb.Models.Tests;
+
+/// <summary>
+/// The implement's two tips' speed, which PGN 229 carries in bytes 13 and 14 for a rate controller's turn compensation
+/// (<see cref="ToolTipSpeeds"/>, AgOpenGPS's <c>tool.farLeftSpeed</c> / <c>farRightSpeed</c>). AgOpenWeb put the
+/// tractor's speed in km/h × 10 in both bytes, so a tester's turn compensation read the same on both sides in a bend,
+/// 3.6 times too fast (Telegram, 16 Dec 2026). The tips are placed as the section control places them: the tool's middle,
+/// plus each tip's distance across, right of the heading (+).
+/// </summary>
+[TestFixture]
+public class ToolTipSpeedsTests
+{
+    private const double Kmh8 = 8 / 3.6;
+    private const double HalfTool = 6; // a 12 m implement
+
+    [Test]
+    public void On_a_straight_line_both_tips_go_the_tractors_speed()
+    {
+        var tips = new ToolTipSpeeds();
+        for (int i = 0; i <= 300; i++)
+        {
+            double t = i / 100.0;
+            Place(tips, new Vec2(0, Kmh8 * t), 0, Kmh8, t);
+        }
+
+        Assert.That(tips.LeftMps, Is.EqualTo(Kmh8).Within(1e-3));
+        Assert.That(tips.RightMps, Is.EqualTo(Kmh8).Within(1e-3));
+    }
+
+    [Test]
+    public void In_a_right_hand_bend_the_outer_left_tip_goes_faster_and_the_inner_right_one_slower()
+    {
+        var tips = DriveRound(radius: 10, clockwise: true, seconds: 3);
+
+        // the middle on 10 m: the left tip on 16 m, the right one on 4 m (AgOpenGPS sends 35 and 8 in tenths of m/s)
+        Assert.That(tips.LeftMps, Is.EqualTo(Kmh8 * 16 / 10).Within(1e-3));
+        Assert.That(tips.RightMps, Is.EqualTo(Kmh8 * 4 / 10).Within(1e-3));
+    }
+
+    [Test]
+    public void In_a_left_hand_bend_it_is_the_right_tip_that_goes_faster()
+    {
+        var tips = DriveRound(radius: 10, clockwise: false, seconds: 3);
+
+        Assert.That(tips.LeftMps, Is.EqualTo(Kmh8 * 4 / 10).Within(1e-3));
+        Assert.That(tips.RightMps, Is.EqualTo(Kmh8 * 16 / 10).Within(1e-3));
+    }
+
+    [Test]
+    public void A_tip_going_backwards_reads_the_least_speed_and_a_fast_one_no_more_than_the_most_a_tip_is_told()
+    {
+        // a 12 m implement round a bend of 3 m: the right tip 3 m past the middle of the turn goes backwards, the left one
+        // on 9 m would go 3 times the tractor's speed
+        var tips = DriveRound(radius: 3, clockwise: true, seconds: 3);
+
+        Assert.That(tips.RightMps, Is.EqualTo(ToolTipSpeeds.MinMps).Within(1e-3));
+        Assert.That(tips.LeftMps, Is.EqualTo(ToolTipSpeeds.MaxTimesVehicle * Kmh8).Within(1e-3));
+    }
+
+    [Test]
+    public void Standing_still_both_tips_read_the_least_speed()
+    {
+        var tips = DriveRound(radius: 10, clockwise: true, seconds: 2);
+        for (int i = 0; i <= 300; i++)
+            Place(tips, new Vec2(5, 5), 1.0, 0, 2 + i / 100.0);
+
+        Assert.That(tips.LeftMps, Is.EqualTo(ToolTipSpeeds.MinMps).Within(1e-3));
+        Assert.That(tips.RightMps, Is.EqualTo(ToolTipSpeeds.MinMps).Within(1e-3));
+    }
+
+    [Test]
+    public void Reversing_both_tips_read_the_least_speed()
+    {
+        var tips = new ToolTipSpeeds();
+        for (int i = 0; i <= 300; i++)
+        {
+            double t = i / 100.0;
+            // the heading turned round in reverse, as the app's is: the tips go along it, the tractor is reversing
+            Place(tips, new Vec2(0, -Kmh8 * t), Math.PI, Kmh8, t, reversing: true);
+        }
+
+        Assert.That(tips.LeftMps, Is.EqualTo(ToolTipSpeeds.MinMps).Within(1e-3));
+        Assert.That(tips.RightMps, Is.EqualTo(ToolTipSpeeds.MinMps).Within(1e-3));
+    }
+
+    [Test]
+    public void The_way_across_a_gap_is_never_read_as_speed()
+    {
+        var tips = new ToolTipSpeeds();
+        for (int i = 0; i <= 300; i++)
+            Place(tips, new Vec2(0, Kmh8 * i / 100.0), 0, Kmh8, i / 100.0);
+        double before = tips.LeftMps;
+
+        // nothing for 2 s (no pose), then the tractor 50 m on: the first look starts again from there
+        Place(tips, new Vec2(0, 60), 0, Kmh8, 5.0);
+        Assert.That(tips.LeftMps, Is.EqualTo(before), "the jump was taken as a sample");
+
+        Place(tips, new Vec2(0, 60 + Kmh8 * 0.25), 0, Kmh8, 5.25);
+        Assert.That(tips.LeftMps, Is.EqualTo(Kmh8).Within(1e-3), "the next sample is the way since the gap");
+    }
+
+    [Test]
+    public void A_sample_is_taken_each_tenth_of_a_second_whatever_the_rate_it_is_asked_at()
+    {
+        var often = DriveRound(radius: 10, clockwise: true, seconds: 6, perSecond: 100);
+        var fixRate = DriveRound(radius: 10, clockwise: true, seconds: 6, perSecond: 10);
+
+        Assert.That(often.LeftMps, Is.EqualTo(fixRate.LeftMps).Within(1e-3));
+        Assert.That(often.RightMps, Is.EqualTo(fixRate.RightMps).Within(1e-3));
+    }
+
+    [Test]
+    public void Before_the_first_sample_nothing_is_told_and_a_look_that_is_no_number_starts_again()
+    {
+        var tips = new ToolTipSpeeds();
+        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
+
+        Place(tips, new Vec2(0, 0), 0, Kmh8, 0);
+        Assert.DoesNotThrow(() => Place(tips, new Vec2(double.NaN, 0), 0, Kmh8, 0.1));
+        Place(tips, new Vec2(0, 100), 0, Kmh8, 0.2); // a start again, not 100 m in a tenth of a second
+        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
+
+        Place(tips, new Vec2(0, 100 + Kmh8 * 0.15), 0, Kmh8, 0.35);
+        Assert.That(tips.LeftMps, Is.EqualTo(Kmh8 * ToolTipSpeeds.NewShare).Within(1e-9));
+
+        tips.Reset();
+        Assert.That((tips.LeftMps, tips.RightMps), Is.EqualTo((0.0, 0.0)));
+    }
+
+    // The tractor round a bend at 8 km/h with the implement's middle on it, the bend's middle at (0, 0).
+    private static ToolTipSpeeds DriveRound(double radius, bool clockwise, double seconds, int perSecond = 100)
+    {
+        var tips = new ToolTipSpeeds();
+        double turn = Kmh8 / radius * (clockwise ? 1 : -1);
+        for (int i = 0; i <= seconds * perSecond; i++)
+        {
+            double t = (double)i / perSecond;
+            double bearing = turn * t; // from the bend's middle to the tractor
+            var middle = new Vec2(radius * Math.Sin(bearing), radius * Math.Cos(bearing));
+            double heading = bearing + (clockwise ? Math.PI / 2 : -Math.PI / 2);
+            Place(tips, middle, heading, Kmh8, t);
+        }
+        return tips;
+    }
+
+    private static void Place(ToolTipSpeeds tips, Vec2 middle, double heading, double speed, double t, bool reversing = false)
+        => tips.Sample(Across(middle, heading, -HalfTool), Across(middle, heading, HalfTool), heading, speed, reversing, t);
+
+    // As SectionControlService.SectionWorldPosition: a distance across, right of the heading (+).
+    private static Vec2 Across(Vec2 middle, double heading, double right)
+    {
+        double perp = heading + Math.PI / 2;
+        return new Vec2(middle.Easting + Math.Sin(perp) * right, middle.Northing + Math.Cos(perp) * right);
+    }
+}

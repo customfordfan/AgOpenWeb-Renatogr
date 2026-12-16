@@ -983,6 +983,13 @@ public class AutoSteerService : IAutoSteerService
 
     public void SetSectionBits(ulong sectionBits) => _state.SectionStates = sectionBits;
 
+    /// <inheritdoc/>
+    public void SetToolTipSpeeds(double leftMps, double rightMps)
+    {
+        _state.ToolLeftSpeed = leftMps;
+        _state.ToolRightSpeed = rightMps;
+    }
+
     /// <summary>
     /// Set the current track for guidance.
     /// Called by MainViewModel when active track changes.

@@ -184,6 +184,14 @@ installs at AgOpenGPS's 1.0 s on / 0.5 s off (`ToolConfig.DefaultLookAheadOn/Off
 assumes a sprayer's valves take; saved profiles keep their own.
 The control loop sends the PGNs at 100 Hz, PGN 229 every tick whatever the section count (the
 ISOBUS task controller reads sections from 229 only).
+**PGN 229's tip speeds** (fork only): bytes 13 and 14 (Lspeed, Rspeed) are the implement's left and right tips' speed in
+tenths of m/s, as AgOpenGPS's `tool.farLeftSpeed` / `farRightSpeed`, for a rate controller's or planter drive's turn
+compensation. `ControlTick` samples the left edge of section 1 and the right edge of the last section where the tick
+placed the sections (`ToolTipSpeeds`, Models/Sections: the way over 0.1 s of the motion clock, at most 1.62 times the
+tractor's speed, backwards or under 0.1 m/s told as 0.1, 0.3 of each sample taken in, a gap over 1 s started afresh) and
+hands them to AutoSteer (`SetToolTipSpeeds`, `VehicleState.ToolLeftSpeed` / `ToolRightSpeed`). Both bytes were the
+tractor's speed in km/h × 10: the same on both sides in a bend and 3.6 times AgOpenGPS's figure (a tester's turn
+compensation, 16 Dec 2026; official develop the same). Tests: `ToolTipSpeedsTests` (Models), `ToolTipSpeedPgnTests`.
 A section away from the fence is "all inside" without the edge tests: `PolygonClearGrid` (10 m cells,
 built with the polygon's index) holds, for each cell inside the polygon, how many whole cells lie
 between it and the nearest cell an edge runs through, and the quick answer of

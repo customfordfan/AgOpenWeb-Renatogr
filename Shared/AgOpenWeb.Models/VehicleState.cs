@@ -154,6 +154,15 @@ public struct VehicleState
     /// </summary>
     public ulong SectionStates;
 
+    /// <summary>
+    /// How fast the implement's left tip goes (the left edge of section 1), m/s: PGN 229 byte 13 (fork only). Set by the
+    /// control tick (<c>ToolTipSpeeds</c>).
+    /// </summary>
+    public double ToolLeftSpeed;
+
+    /// <summary>How fast the implement's right tip goes (the right edge of the last section), m/s: PGN 229 byte 14.</summary>
+    public double ToolRightSpeed;
+
     /// <summary>Master section switch state</summary>
     public bool MasterSectionOn;
 

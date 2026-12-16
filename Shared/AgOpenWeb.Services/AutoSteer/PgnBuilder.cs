@@ -260,8 +260,8 @@ public static class PgnBuilder
     /// Byte 10: SC41to48
     /// Byte 11: SC49to56
     /// Byte 12: SC57to64
-    /// Byte 13: Lspeed (speed * 10, clamped 0–255)
-    /// Byte 14: Rspeed (speed * 10, clamped 0–255)
+    /// Byte 13: Lspeed (the implement's left tip, m/s * 10, clamped 0–255)
+    /// Byte 14: Rspeed (the implement's right tip, m/s * 10, clamped 0–255)
     /// Byte 15: CRC
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -282,13 +282,19 @@ public static class PgnBuilder
         for (int i = 0; i < 8; i++)
             buf[5 + i] = (byte)((sections >> (8 * i)) & 0xFF);
 
-        // L/R speed mirror PGN 239's speed byte (speed * 10, clamped to a byte)
-        byte speed = (byte)Math.Clamp((int)(state.SpeedKmh * 10), 0, 255);
-        buf[13] = speed;
-        buf[14] = speed;
+        // The implement's left and right tips' speed in m/s * 10, as AgOpenGPS (Sections.Designer.cs: tool.farLeftSpeed,
+        // farRightSpeed, set by the control tick's ToolTipSpeeds), for a rate controller's turn compensation. They were the
+        // tractor's speed in km/h * 10 in both, PGN 239's byte: the same on both sides in a bend, and 3.6 times AgOpenGPS's
+        // figure (fork only).
+        buf[13] = TipSpeedByte(state.ToolLeftSpeed);
+        buf[14] = TipSpeedByte(state.ToolRightSpeed);
 
         return WithCrc(buf);
     }
+
+    // A tip's speed in m/s as PGN 229 carries it: tenths of m/s, cut to the tenth below as AgOpenGPS's cast, held to a byte.
+    private static byte TipSpeedByte(double mps)
+        => double.IsFinite(mps) ? (byte)Math.Clamp((int)(mps * 10), 0, 255) : (byte)0;
 
     /// <summary>
     /// Build PGN 100 (0x64) — corrected position, AgOpenGPS's 24-byte layout
