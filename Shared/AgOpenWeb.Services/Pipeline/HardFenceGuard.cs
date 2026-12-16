@@ -240,8 +240,12 @@ public static class HardFenceGuard
         {
             if (ToMiddle.Length < edges)
             {
-                ToMiddle = new double[edges];
-                Near = new int[edges];
+                // Both made before either is kept: one that can't be made leaves the room as it was, never one array
+                // longer than the other (Sourcery on fork #686).
+                var toMiddle = new double[edges];
+                var near = new int[edges];
+                ToMiddle = toMiddle;
+                Near = near;
             }
         }
     }
@@ -270,7 +274,8 @@ public static class HardFenceGuard
     internal const int MostScratchEdges = 65_536;
 
     /// <summary>
-    /// How far each point of the implement is outside <paramref name="outer"/> now, from its left end (index 0)
+    /// How far each point of the implement is outside <paramref name="outline"/> (a copy of the hard fence's outline,
+    /// <see cref="FenceOutline"/>: the edges and the inside test of one outline), from its left end (index 0)
     /// to its right end, the points as <see cref="Over"/> looks at them: 0 inside, NaN for a place or a heading
     /// that is no number, and every point NaN for a reach wider than any implement (<see cref="MostReach"/>). Fills
     /// the first <see cref="PointsAcross"/> entries of <paramref name="over"/>, which must hold that many. The same
@@ -289,14 +294,37 @@ public static class HardFenceGuard
     /// that is no number is NaN at every point whatever the fence, one of under 3 corners too (Sourcery on fork #686:
     /// such a fence gave 0, read as inside). Fork only.</para>
     /// </summary>
+    public static void OverEach(FenceOutline outline, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch = null)
+        => OverEach(outline, toolCentre, toolHeading, reach, over, scratch, MostEdgesPerLook);
+
+    /// <summary><see cref="OverEach(FenceOutline, Vec3, double, double, Span{double}, OverScratch?)"/> on a copy of
+    /// <paramref name="outer"/>'s outline taken now (<see cref="FenceOutline.Copy"/>, allocated here): every point NaN
+    /// when it is too big to copy. Fork only.</summary>
     public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
         OverScratch? scratch = null)
         => OverEach(outer, toolCentre, toolHeading, reach, over, scratch, MostEdgesPerLook);
 
     /// <summary><see cref="OverEach(BoundaryPolygon, Vec3, double, double, Span{double}, OverScratch?)"/> with the most
+    /// edges one look measures, and the most edges its room holds, given (the tests give small ones). Fork only.</summary>
+    internal static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch, long mostEdges, int mostScratchEdges = MostScratchEdges)
+    {
+        var outline = FenceOutline.Copy(outer.Points, int.MaxValue, long.MaxValue);
+        if (outline is null)
+        {
+            int points = PointsAcross(reach);
+            if (over.Length < points) throw new ArgumentException($"room for {points} points needed", nameof(over));
+            over[..points].Fill(double.NaN);
+            return;
+        }
+        OverEach(outline, toolCentre, toolHeading, reach, over, scratch, mostEdges, mostScratchEdges);
+    }
+
+    /// <summary><see cref="OverEach(FenceOutline, Vec3, double, double, Span{double}, OverScratch?)"/> with the most
     /// edges one look measures, and the most edges its room holds, given: the tests give small ones, so a fence of more
     /// corners than that needs no millions of them. Fork only.</summary>
-    internal static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+    internal static void OverEach(FenceOutline outline, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
         OverScratch? scratch, long mostEdges, int mostScratchEdges = MostScratchEdges)
     {
         int points = PointsAcross(reach);
@@ -312,8 +340,9 @@ public static class HardFenceGuard
             each.Fill(double.NaN);
             return;
         }
-        var pts = outer.Points;
-        if (pts.Count < 3)
+        // The edges and the inside test are the copy's: one outline, whatever the fence is now.
+        var pts = outline.Corners;
+        if (pts.Length < 3)
         {
             each.Clear();
             return;
@@ -326,7 +355,7 @@ public static class HardFenceGuard
         {
             var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
             if (!double.IsFinite(e) || !double.IsFinite(n)) each[i] = double.NaN;
-            else if (outer.IsPointInside(e, n)) each[i] = 0;
+            else if (outline.IsInside(e, n)) each[i] = 0;
             else
             {
                 each[i] = -1; // outside: measured below
@@ -336,21 +365,21 @@ public static class HardFenceGuard
         if (!anyOutside) return;
         // A fence of more corners than one look measures is not walked at all, nor its room made: one walk of it from
         // the first block's middle is already past the limit. Each point outside is NaN, a point inside stays 0 (the
-        // inside test reads the outline's index, built once, as every guard's does; Sourcery on fork #686).
-        if (pts.Count > mostEdges)
+        // inside test reads the copy's index, built once with it; Sourcery on fork #686).
+        if (pts.Length > mostEdges)
         {
             NotMeasured(each, 0);
             return;
         }
 
-        if (pts.Count > mostScratchEdges)
+        if (pts.Length > mostScratchEdges)
         {
             WithoutRoom(pts, toolCentre, rightE, rightN, reach, each, mostEdges);
             return;
         }
 
         scratch ??= new OverScratch();
-        scratch.Hold(pts.Count);
+        scratch.Hold(pts.Length);
         var toMiddle = scratch.ToMiddle;
         var near = scratch.Near;
         long measured = 0;
@@ -360,7 +389,7 @@ public static class HardFenceGuard
             bool blockOutside = false;
             for (int i = first; i <= last && !blockOutside; i++) blockOutside = each[i] < 0;
             if (!blockOutside) continue;
-            if (measured + pts.Count > mostEdges)
+            if (measured + pts.Length > mostEdges)
             {
                 NotMeasured(each, first);
                 return;
@@ -373,14 +402,14 @@ public static class HardFenceGuard
 
             // The outline once from the block's middle.
             double nearest2 = double.MaxValue;
-            for (int k = 0, j = pts.Count - 1; k < pts.Count; j = k++)
+            for (int k = 0, j = pts.Length - 1; k < pts.Length; j = k++)
             {
                 double d2 = ToEdge2(pts[j], pts[k], me, mn);
                 toMiddle[k] = d2;
                 nearest2 = Math.Min(nearest2, d2); // a NaN stays NaN, as in ToOutline
             }
-            measured += pts.Count;
-            EdgesMeasured += pts.Count;
+            measured += pts.Length;
+            EdgesMeasured += pts.Length;
             if (double.IsNaN(nearest2))
             {
                 for (int i = first; i <= last; i++) if (each[i] < 0) each[i] = double.NaN;
@@ -391,7 +420,7 @@ public static class HardFenceGuard
             double limit = (Math.Sqrt(nearest2) + 2 * half) * (1 + 1e-9) + 1e-6;
             double limit2 = limit * limit;
             int nearCount = 0;
-            for (int k = 0; k < pts.Count; k++)
+            for (int k = 0; k < pts.Length; k++)
                 if (!(toMiddle[k] > limit2)) near[nearCount++] = k;
 
             for (int i = first; i <= last; i++)
@@ -407,7 +436,7 @@ public static class HardFenceGuard
                 for (int c = 0; c < nearCount; c++)
                 {
                     int k = near[c];
-                    best = Math.Min(best, ToEdge2(pts[k == 0 ? pts.Count - 1 : k - 1], pts[k], e, n));
+                    best = Math.Min(best, ToEdge2(pts[k == 0 ? pts.Length - 1 : k - 1], pts[k], e, n));
                 }
                 measured += nearCount;
                 EdgesMeasured += nearCount;
@@ -419,7 +448,7 @@ public static class HardFenceGuard
     /// <summary>A fence of more corners than <see cref="MostScratchEdges"/>: each point outside measured against the
     /// whole outline, as <see cref="OutsideBy"/> measures it, with no room made for the corners; past
     /// <paramref name="mostEdges"/> the points outside left are NaN.</summary>
-    private static void WithoutRoom(List<BoundaryPoint> pts, Vec3 toolCentre, double rightE, double rightN, double reach,
+    private static void WithoutRoom(BoundaryPoint[] pts, Vec3 toolCentre, double rightE, double rightN, double reach,
         Span<double> each, long mostEdges)
     {
         long measured = 0;
@@ -427,17 +456,17 @@ public static class HardFenceGuard
         for (int i = 0; i < points; i++)
         {
             if (!(each[i] < 0)) continue;
-            if (measured + pts.Count > mostEdges)
+            if (measured + pts.Length > mostEdges)
             {
                 NotMeasured(each, i);
                 return;
             }
             var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
             double best = double.MaxValue;
-            for (int k = 0, j = pts.Count - 1; k < pts.Count; j = k++)
+            for (int k = 0, j = pts.Length - 1; k < pts.Length; j = k++)
                 best = Math.Min(best, ToEdge2(pts[j], pts[k], e, n)); // a NaN stays NaN, as in ToOutline
-            measured += pts.Count;
-            EdgesMeasured += pts.Count;
+            measured += pts.Length;
+            EdgesMeasured += pts.Length;
             each[i] = Math.Sqrt(best);
         }
     }

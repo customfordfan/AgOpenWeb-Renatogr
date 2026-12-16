@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
@@ -31,6 +32,11 @@ public class FenceInTurnWatchTests
     };
 
     private const double Reach = 4.0;
+
+    // A fence of that many corners on a circle of 50 m round the origin.
+    private static List<BoundaryPoint> Round(int corners) => Enumerable.Range(0, corners)
+        .Select(i => new BoundaryPoint(50 * Math.Cos(2 * Math.PI * i / corners), 50 * Math.Sin(2 * Math.PI * i / corners), 0))
+        .ToList();
 
     // How many times AutoSteer has come on (GpsPipelineService counts them): the same number all through a turn.
     private const long On = 1;
@@ -159,21 +165,21 @@ public class FenceInTurnWatchTests
     [Test]
     public void The_starts_outline_changed_in_place_is_not_compared_and_the_start_is_measured_afresh()
     {
-        // The watch keeps the start's outline as its list, with a hash of every corner's exact place, and no copy of it
-        // (Sourcery on fork #686: a copy in proportion to the fence). The app puts a new list in place of an outline's;
-        // were the start's list changed in place, the next outline would be compared with corners the start was never
-        // measured on: here the east side moved 1 m in, and the new fence 4 mm from that would keep a start of 0 with
-        // the implement already 1.4 m over. The hash tells: the start is measured afresh on the new fence.
+        // The watch keeps a copy of the start's outline (FenceOutline), never the fence's list itself: the app puts a new
+        // list in place of an outline's, and were the start's list changed in place, the next outline would be compared
+        // with corners the start was never measured on (Sourcery on fork #686): here the east side moved 1 m in, and the
+        // new fence 4 mm from that would keep a start of 0 with the implement already 1.4 m over. The copy is of the
+        // corners the start was measured on: the start is measured afresh on the new fence.
         var start = Square();
         var watch = new FenceInTurnWatch();
         Assert.That(watch.Look(start, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, all inside");
-        ulong before = FenceInTurnWatch.HashOf(start.Points);
+        ulong before = FenceOutline.HashOf(start.Points);
         start.Points[1] = new BoundaryPoint(49, -50, 0);
         start.Points[2] = new BoundaryPoint(49, 50, 0);
         var replaced = Square(east: 49.004);
         Assert.Multiple(() =>
         {
-            Assert.That(FenceInTurnWatch.HashOf(start.Points), Is.Not.EqualTo(before), "the list changed in place: another hash");
+            Assert.That(FenceOutline.HashOf(start.Points), Is.Not.EqualTo(before), "the list changed in place: another hash");
             Assert.That(watch.Look(replaced, new Vec3(46.4, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
                 "1.396 m over the new fence: measured afresh, not held to the start's 0");
             Assert.That(watch.Look(replaced, new Vec3(46.8, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
@@ -189,7 +195,7 @@ public class FenceInTurnWatchTests
     public void The_outlines_hash_is_of_every_corners_exact_place_and_how_many()
     {
         var corners = Square().Points;
-        ulong hash = FenceInTurnWatch.HashOf(corners);
+        ulong hash = FenceOutline.HashOf(corners);
         var copy = Square().Points;
         var nudged = Square().Points;
         nudged[2] = new BoundaryPoint(Math.BitIncrement(50.0), 50, 0);
@@ -199,10 +205,10 @@ public class FenceInTurnWatchTests
         shorter.RemoveAt(3);
         Assert.Multiple(() =>
         {
-            Assert.That(FenceInTurnWatch.HashOf(copy), Is.EqualTo(hash), "the same corners: the same hash");
-            Assert.That(FenceInTurnWatch.HashOf(nudged), Is.Not.EqualTo(hash), "a corner moved by its last bit");
-            Assert.That(FenceInTurnWatch.HashOf(swapped), Is.Not.EqualTo(hash), "two corners in each other's place");
-            Assert.That(FenceInTurnWatch.HashOf(shorter), Is.Not.EqualTo(hash), "a corner fewer");
+            Assert.That(FenceOutline.HashOf(copy), Is.EqualTo(hash), "the same corners: the same hash");
+            Assert.That(FenceOutline.HashOf(nudged), Is.Not.EqualTo(hash), "a corner moved by its last bit");
+            Assert.That(FenceOutline.HashOf(swapped), Is.Not.EqualTo(hash), "two corners in each other's place");
+            Assert.That(FenceOutline.HashOf(shorter), Is.Not.EqualTo(hash), "a corner fewer");
         });
     }
 
@@ -226,6 +232,77 @@ public class FenceInTurnWatchTests
             Assert.That(watch.Look(moved, new Vec3(46.52, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
                 "0.524 m over the moved fence");
         });
+    }
+
+    [Test]
+    public void A_fence_moved_more_than_a_centimetre_within_its_centimetre_steps_measures_the_start_afresh()
+    {
+        // Every corner moved 9.8 mm east and 9.8 mm north: 13.9 mm as the crow flies, yet each coordinate stays in its
+        // centimetre, so the outline's stamp is the same (Sourcery on fork #686: the stamp kept the start). Compared
+        // corner by corner, the start is measured afresh on the moved fence.
+        static BoundaryPolygon Fence(double shift) => new()
+        {
+            Points = new[] { (-50.0049, -50.0049), (49.9951, -50.0049), (49.9951, 49.9951), (-50.0049, 49.9951) }
+                .Select(p => new BoundaryPoint(p.Item1 + shift, p.Item2 + shift, 0)).ToList(),
+            IsHard = true,
+        };
+        var fence = Fence(0);
+        var moved = Fence(0.0098);
+        var watch = new FenceInTurnWatch();
+        Assert.Multiple(() =>
+        {
+            Assert.That(moved.OutlineStamp, Is.EqualTo(fence.OutlineStamp), "moved within every centimetre: the same stamp");
+            Assert.That(watch.Look(fence, new Vec3(46.2951, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "the start, the right end 0.3 m over");
+            Assert.That(watch.Look(moved, new Vec3(46.2951, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "the fence moved 13.9 mm: a new start, 0.2902 m over it");
+            Assert.That(watch.Look(moved, new Vec3(46.8001, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
+                "0.505 m further than the new start (0.495 m than the old one, which the stamp kept)");
+            Assert.That(watch.OverAtStart, Is.EqualTo(0.2902).Within(1e-9).Or.EqualTo(0.0402).Within(1e-9),
+                "the worst point's own start on the moved fence (the end or the point a step in); 0.3 or 0.05 on the old one");
+        });
+    }
+
+    [Test]
+    public void Forget_lets_every_copy_of_the_outline_go()
+    {
+        var watch = new FenceInTurnWatch();
+        Assert.That(watch.Look(Square(), new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start");
+        Assert.That(watch.Look(Square(east: 49.996), new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+            "a fence within a centimetre of the start's");
+        Assert.That(watch.HoldsAnOutline, Is.True, "the start's copy, the one found close to it, and the last one, held");
+        watch.Forget();
+        Assert.That(watch.HoldsAnOutline, Is.False, "Forget lets them all go: nothing of a fence is held between turns (Sourcery on fork #686)");
+
+        var fence = Square();
+        Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a new start");
+        watch.Forget();
+        int copied = watch.OutlinesCopied;
+        watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On);
+        Assert.That(watch.OutlinesCopied, Is.EqualTo(copied + 1), "the next turn's first look copies the same fence again");
+        Assert.That(watch.Look(Square(), new Vec3(double.NaN, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Unread));
+        Assert.That(watch.HoldsAnOutline, Is.False, "a look that can't measure forgets every copy too");
+    }
+
+    [Test]
+    public void The_outline_is_copied_once_for_each_outline_the_fence_holds()
+    {
+        var fence = Square();
+        var watch = new FenceInTurnWatch();
+        for (int i = 0; i < 5; i++) watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On);
+        Assert.That(watch.OutlinesCopied, Is.EqualTo(1), "five looks at the same fence: one copy");
+
+        fence.Points[1].Easting = 50.002; // a corner moved in place, 2 mm
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine));
+            Assert.That(watch.OutlinesCopied, Is.EqualTo(2), "the list changed in place: copied again");
+            Assert.That(watch.Watching, Is.True, "2 mm from the start's outline: the start kept");
+        });
+
+        fence.Points = Square().Points; // a new list, the same corners as the start's
+        for (int i = 0; i < 3; i++) watch.Look(fence, new Vec3(40, 0, 0), 0, Reach, On);
+        Assert.That(watch.OutlinesCopied, Is.EqualTo(3), "a new list: copied once");
     }
 
     [Test]
@@ -347,11 +424,11 @@ public class FenceInTurnWatchTests
     }
 
     [Test]
-    public void A_fence_replaced_just_before_a_look_measures_it_is_never_held_to_the_old_fence_s_start()
+    public void A_fence_replaced_while_a_look_measures_it_is_measured_as_it_was_copied()
     {
-        // The host loop replaces the outline's points while the cycle looks (Sourcery on fork #686): the stamp read
-        // before the measure is the old fence's and the measure the new one's, so held to the start inside the old
-        // fence the right end, 1 m over the new one, stopped AutoSteer though it had not moved.
+        // The host loop replaces the outline's points while the cycle looks (Sourcery on fork #686): the look measures
+        // the copy it took, edges and inside test of one outline, and the next look copies the new fence and measures
+        // the start afresh on it.
         var fence = Square();
         var watch = new FenceInTurnWatch();
         Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, the right end 2 m inside");
@@ -359,67 +436,99 @@ public class FenceInTurnWatchTests
         watch.BeforeMeasure = () => { fence.Points = movedIn; watch.BeforeMeasure = null; };
         Assert.Multiple(() =>
         {
+            Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
+                "replaced after the copy: the right end measured on the copy, 1.4 m inside it");
+            Assert.That(watch.Watching, Is.True, "the start kept: the copy is the start's outline");
             Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "replaced before the measure: nothing from this look");
-            Assert.That(watch.Watching, Is.False, "the start is forgotten");
-            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a new start: 1 m over");
+                "the new fence copied: a new start, 1 m over");
             Assert.That(watch.Look(fence, new Vec3(44.4, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "1.4 m over");
             Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver),
                 "1.6 m over: held to the new fence's start");
+            Assert.That(watch.OutlinesCopied, Is.EqualTo(2), "one copy for each outline");
         });
     }
 
     [Test]
-    public void A_fence_replaced_while_a_look_measures_it_gives_no_start_from_that_look()
+    public void A_copy_of_the_outline_measures_the_same_whatever_is_done_to_the_fence_after_it()
     {
-        // Measured on the old fence and stamped with the new one, the start was the old fence's under the new
-        // fence's stamp, and the next look on the new fence read the right end 1 m further over though it had not
-        // moved (Sourcery on fork #686).
+        // Edges and inside test are the copy's: the fence's list replaced, a corner of it moved in place, or the list
+        // put back, the copy measures what it measured (Sourcery on fork #686: a point was tested inside one outline and
+        // measured against another's edges).
         var fence = Square();
-        var watch = new FenceInTurnWatch();
-        Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, the right end 2 m inside");
-        var movedIn = Square(east: 47).Points;
-        watch.AfterMeasure = () => { fence.Points = movedIn; watch.AfterMeasure = null; };
+        var copy = FenceOutline.Copy(fence.Points)!;
+        var place = new Vec3(47.6, 0, 0);
+        var asCopied = new double[HardFenceGuard.PointsAcross(Reach)];
+        HardFenceGuard.OverEach(copy, place, 0, Reach, asCopied);
+        var original = fence.Points;
+        original[1].Easting = 45; // the corner object itself moved
+        original[2].Easting = 45;
+        fence.Points = Square(east: 47).Points;
+        var after = new double[asCopied.Length];
+        HardFenceGuard.OverEach(copy, place, 0, Reach, after);
+        fence.Points = original;
+        var putBack = new double[asCopied.Length];
+        HardFenceGuard.OverEach(copy, place, 0, Reach, putBack);
+        var onTheFenceNow = new double[asCopied.Length];
+        HardFenceGuard.OverEach(fence, place, 0, Reach, onTheFenceNow);
         Assert.Multiple(() =>
         {
-            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "replaced after the measure: nothing from this look");
-            Assert.That(watch.Watching, Is.False, "no start kept from a measure of the old fence");
-            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a new start: 1 m over");
-            Assert.That(watch.Look(fence, new Vec3(44.4, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "1.4 m over");
-            Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.6 m over");
+            Assert.That(asCopied.Max(), Is.EqualTo(1.6).Within(1e-9), "the right end 1.6 m over the copied fence (E 50)");
+            Assert.That(after, Is.EqualTo(asCopied), "the fence replaced: the copy measures the same");
+            Assert.That(putBack, Is.EqualTo(asCopied), "the list put back, its corners moved: the copy measures the same");
+            Assert.That(onTheFenceNow.Max(), Is.EqualTo(6.6).Within(1e-9), "the fence as it is now: its right end 6.6 m over E 45");
+            Assert.That(copy.IsOutlineOf(original), Is.False, "the list changed in place is not the copy's outline any more");
         });
     }
 
     [Test]
-    public void A_fence_that_can_t_be_measured_is_said_only_once_it_is_the_fence_whose_stamp_was_read()
+    public void A_fence_that_can_t_be_measured_is_said_at_the_look_that_copies_it()
     {
-        // The host loop replaces the outline's points while the cycle looks: a fence that can't be measured read under
-        // the stamp of the one before was said as that one, and stopped AutoSteer though the next look might have read
-        // a good fence (Sourcery on fork #686).
+        // Whether the fence can be measured is its copy's: a good fence replaced by one that can't be measured after a
+        // look copied it gives that look the good copy's answer, and the next look copies the bad one and says so.
         var fence = Square();
         var watch = new FenceInTurnWatch();
         Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "the start, the right end 2 m inside");
         var broken = Square().Points;
         broken[1] = new BoundaryPoint(double.NaN, -50, 0);
-        watch.BeforeCheck = () => { fence.Points = broken; watch.BeforeCheck = null; };
+        watch.BeforeMeasure = () => { fence.Points = broken; watch.BeforeMeasure = null; };
         Assert.Multiple(() =>
         {
             Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "replaced after its stamp was read: nothing from this look");
-            Assert.That(watch.Watching, Is.False, "the start is forgotten");
+                "replaced after the copy: the good copy measured");
             Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Unread),
-                "the next look reads the fence that can't be measured, and says so");
+                "the next look copies the fence that can't be measured, and says so");
+            Assert.That(watch.Watching, Is.False, "the start is forgotten");
         });
 
-        // One that can't be measured, replaced by a good one between the two reads, is measured at the next look.
-        watch.BeforeCheck = () => { fence.Points = Square(east: 47).Points; watch.BeforeCheck = null; };
+        // One that can't be measured, replaced by a good one, is measured at the next look.
+        fence.Points = Square(east: 47).Points;
         Assert.Multiple(() =>
         {
-            Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine),
-                "replaced by a good fence after its stamp was read: nothing from this look");
             Assert.That(watch.Look(fence, new Vec3(44, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "a new start: 1 m over");
             Assert.That(watch.Look(fence, new Vec3(44.6, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.FurtherOver), "1.6 m over");
+        });
+    }
+
+    [Test]
+    public void A_fence_too_big_to_copy_is_said_and_nothing_is_built_for_it()
+    {
+        // The watch copies no fence of more corners than it holds, nor one whose inside test would be huge (Sourcery on
+        // fork #686: the fence's own index was built in the GPS cycle for it); it can't be measured, and says so.
+        var watch = new FenceInTurnWatch(mostCorners: 8);
+        var big = new BoundaryPolygon { Points = Round(9), IsHard = true };
+        var fits = new BoundaryPolygon { Points = Round(8), IsHard = true };
+        var oneCornerFarAway = Square().Points;
+        oneCornerFarAway[2] = new BoundaryPoint(10_000_000, 50, 0); // 10 000 km east: 2 million strips of 5 m
+        Assert.Multiple(() =>
+        {
+            Assert.That(watch.Look(big, new Vec3(0, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Unread), "9 corners: not copied");
+            Assert.That(watch.OutlinesCopied, Is.EqualTo(0), "nothing copied");
+            Assert.That(watch.Look(fits, new Vec3(0, 0, 0), 0, Reach, On), Is.EqualTo(FenceInTurnWatch.Verdict.Fine), "8 corners: copied and measured");
+            Assert.That(watch.OutlinesCopied, Is.EqualTo(1));
+            Assert.That(FenceOutline.Copy(oneCornerFarAway), Is.Null, "a corner 10 000 km away: no copy, no index");
+            // The square's inside test: its south and north edges in each of its 21 strips, its east and west in one.
+            Assert.That(FenceOutline.Copy(Square().Points, mostStripEntries: 44), Is.Not.Null, "44 entries: copied");
+            Assert.That(FenceOutline.Copy(Square().Points, mostStripEntries: 43), Is.Null, "44 entries over a bound of 43: no copy");
         });
     }
 

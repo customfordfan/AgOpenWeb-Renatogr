@@ -2537,7 +2537,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                         _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m at that point when it started): AutoSteer off",
                             _fenceInTurn.OverNow, _fenceInTurn.OverAtStart);
                     else
-                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place, a heading or a tool offset that is not a finite number, a fence of more corners than one look measures, or an implement width of {Width} m): AutoSteer off",
+                        _logger.LogWarning("[AutoSteer] The implement's place against the hard boundary can't be read in a U-turn (a corner, a place, a heading or a tool offset that is not a finite number, a fence too big to copy or of more corners than one look measures, or an implement width of {Width} m): AutoSteer off",
                             toolWidth);
                     autoSteerEngaged = false;
                     autoSteerDisengaged = true;
