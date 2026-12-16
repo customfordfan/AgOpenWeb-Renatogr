@@ -111,12 +111,13 @@ public class JobWorkTypeLaterPageTests
         Assert.That((read.Task, read.WorkType), Is.EqualTo(("2026-12-16", "seeding")));
     }
 
-    /// <summary>The page's new words are in the English list the translations start from.</summary>
+    /// <summary>The page's new words are in the English list the translations start from
+    /// (Tools/i18n-extract.py; the host's toast is plain text, like the other wiring toasts).</summary>
     [Test]
     public void Its_words_are_in_the_English_list()
     {
         using var en = JsonDocument.Parse(Page(Path.Combine("i18n", "en.json")));
-        foreach (var k in new[] { "Work Type", "Set on Job", "Give the job picked in the list this work type", "Type or pick a work type first" })
+        foreach (var k in new[] { "Work Type", "Set on Job", "Give the job picked in the list this work type" })
             Assert.That(en.RootElement.TryGetProperty(k, out var v) && v.GetString() == k, Is.True, k);
     }
 }
