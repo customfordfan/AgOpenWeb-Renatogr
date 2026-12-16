@@ -664,6 +664,41 @@ public class HardObstacleGuardPipelineTests
     }
 
     [Test]
+    public void AutoSteer_off_by_a_guard_of_the_cycle_and_on_again_before_the_next_measures_the_turn_from_then()
+    {
+        // A guard of the cycle switches AutoSteer off by writing the pipeline's own field (no reset pending for the
+        // next cycle), and a screen switches it on again before the next cycle: the in-turn check saw it on in both
+        // cycles, but AutoSteer came on again, and the turn is measured from there (Sourcery on fork #686: kept, the
+        // turn's first start stopped it at once). Pushed again while on (the view model's sync does it with every
+        // command), it has not come on again: still measured from there, so it still stops.
+        var engaged = typeof(GpsPipelineService).GetField("_autoSteerEngaged",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.That(engaged, Is.Not.Null, "the pipeline's AutoSteer field was renamed: this test writes it as a guard does");
+        Open(pass: 4, hardFence: true);
+        double overWhenSwitched = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (double.IsNaN(overWhenSwitched) && _driving!.FenceOverInTurn >= 0.3)
+            {
+                overWhenSwitched = _driving.FenceOverInTurn;
+                engaged!.SetValue(_pipeline, false);   // as a guard of the cycle switches it off
+                _pipeline.SetAutoSteerEngaged(true);
+            }
+            else if (!double.IsNaN(overWhenSwitched))
+                _pipeline.SetAutoSteerEngaged(true);   // the same state pushed again
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenSwitched, Is.Not.NaN, "AutoSteer was switched off and on in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenSwitched + HardFenceGuard.Margin).And.LessThan(overWhenSwitched + 0.8),
+                "half a metre further over than when AutoSteer came on again, a cycle's travel more at most");
+        });
+    }
+
+    [Test]
     public void A_U_turn_driven_wide_over_a_soft_fence_is_left_alone()
     {
         // A soft fence keeps nothing out: the same turn driven wide goes on over it, as before.

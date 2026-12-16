@@ -5,6 +5,7 @@
 using System;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Configuration;
 
 namespace AgOpenWeb.Services.Pipeline;
 
@@ -22,13 +23,21 @@ namespace AgOpenWeb.Services.Pipeline;
 /// The margin is the fence guard's own: a measured place moves a few centimetres from fix to fix, and a turn that
 /// starts with the implement at the fence must not be stopped by that.
 /// The start is measured afresh when the fence changes (its <see cref="BoundaryPolygon.OutlineStamp"/>), when the
-/// implement's width changes the points looked at, and after <see cref="Forget"/> (no turn driven, AutoSteer off,
-/// no hard fence). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
+/// implement's width changes, when AutoSteer has come on again (the pipeline's count of the times it came on, so a
+/// switch off by another guard of the cycle and on again before the next cycle counts too), and after
+/// <see cref="Forget"/> (no turn driven, no hard fence). A width that is no number, under 0 or wider than any
+/// implement the settings take (<see cref="MostReach"/>) is <see cref="Verdict.Unread"/>: looked at only at its
+/// centre, or at millions of points, it would pass or stall the cycle (Sourcery on fork #686). Thread: owned by the GPS cycle's thread (GpsPipelineService runs every look and every forget
 /// there); nothing else reads or writes it, so it takes no lock. Its arrays are made again only when the implement
 /// needs more points than they hold: nothing is allocated per cycle.
 /// </summary>
 public sealed class FenceInTurnWatch
 {
+    /// <summary>Half the widest implement the settings take: 64 sections of 50 m (<see cref="ToolConfig.MaxSections"/>,
+    /// <c>VehicleToolLimits</c>' section width). A reach past it is no implement, and at a point every
+    /// <see cref="HardFenceGuard.ObstacleStep"/> it is 12 801 points at most.</summary>
+    public const double MostReach = ToolConfig.MaxSections * 50.0 / 2;
+
     public enum Verdict
     {
         /// <summary>Nothing to say: the start kept, or no point further over than it allows.</summary>
@@ -47,6 +56,8 @@ public sealed class FenceInTurnWatch
     private double[] _now = Array.Empty<double>();
     private int _points; // 0 = no start kept
     private long _fenceStamp;
+    private double _reach;
+    private long _engagement;
 
     /// <summary>Whether a turn's start is kept (a turn being watched).</summary>
     public bool Watching => _points > 0;
@@ -64,13 +75,16 @@ public sealed class FenceInTurnWatch
     /// <summary>
     /// One look, in a cycle with a U-turn driven forward with AutoSteer on and <paramref name="fence"/> the hard outer
     /// boundary: the implement is the line <paramref name="reach"/> either side of <paramref name="toolCentre"/>,
-    /// across <paramref name="toolHeading"/> (radians). A <see cref="Verdict.FurtherOver"/> or
-    /// <see cref="Verdict.Unread"/> forgets the start: AutoSteer goes off with it.
+    /// across <paramref name="toolHeading"/> (radians). <paramref name="engagement"/> is how many times AutoSteer has
+    /// come on (<c>GpsPipelineService</c> counts them): another number than the start's is a turn AutoSteer came on
+    /// again in, measured from then. A <see cref="Verdict.FurtherOver"/> or <see cref="Verdict.Unread"/> forgets the
+    /// start: AutoSteer goes off with it.
     /// </summary>
-    public Verdict Look(BoundaryPolygon fence, Vec3 toolCentre, double toolHeading, double reach)
+    public Verdict Look(BoundaryPolygon fence, Vec3 toolCentre, double toolHeading, double reach, long engagement)
     {
         if (!fence.IsFinite || !double.IsFinite(toolHeading)
-            || !double.IsFinite(toolCentre.Easting) || !double.IsFinite(toolCentre.Northing))
+            || !double.IsFinite(toolCentre.Easting) || !double.IsFinite(toolCentre.Northing)
+            || !(reach >= 0 && reach <= MostReach))
         {
             Forget();
             return Verdict.Unread;
@@ -88,12 +102,14 @@ public sealed class FenceInTurnWatch
             }
 
         long stamp = fence.OutlineStamp;
-        if (_points != points || _fenceStamp != stamp)
+        if (_points != points || _fenceStamp != stamp || _reach != reach || _engagement != engagement)
         {
             if (_start.Length < points) _start = new double[points];
             now.CopyTo(_start);
             _points = points;
             _fenceStamp = stamp;
+            _reach = reach;
+            _engagement = engagement;
             return Verdict.Fine;
         }
 
