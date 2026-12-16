@@ -133,7 +133,8 @@ public class HardObstacleGuardPipelineTests
     private static readonly (double E, double N)[] Square = { (-22, -60), (-18, -60), (-18, -56), (-22, -56) };
 
     private void Open(int pass, bool hard = true, (double E, double N)[]? obstacle = null, ObstacleAction at = ObstacleAction.Turn,
-        bool low = false, bool boomPassesOverLow = false, (double E, double N)[]? extra = null)
+        bool low = false, bool boomPassesOverLow = false, (double E, double N)[]? extra = null, bool hardFence = false,
+        double nudge = 0)
     {
         _obstacle = obstacle ?? Square;
         ConfigurationStore.Instance.Tool.PassesOverLowObstacles = boomPassesOverLow;
@@ -143,6 +144,7 @@ public class HardObstacleGuardPipelineTests
             {
                 Points = new[] { (-50.0, -200.0), (-50.0, 200.0), (50.0, 200.0), (50.0, -200.0) }
                     .Select(p => new BoundaryPoint(p.Item1, p.Item2, 0)).ToList(),
+                IsHard = hardFence,
             },
         };
         boundary.InnerBoundaries.Add(new BoundaryPolygon
@@ -164,7 +166,7 @@ public class HardObstacleGuardPipelineTests
             Name = "AB",
             Points = new List<Vec3> { new(-50, -150, 0), new(-50, 150, 0) },
             Type = Models.Track.TrackType.ABLine,
-        }, passNumber: pass, nudgeOffset: 0);
+        }, passNumber: pass, nudgeOffset: nudge);
         _pipeline.SetHasActiveField(true);
         _pipeline.SetYouTurnConfig(uTurnSkipRows: 0, isSkipWorkedMode: false, headlandCalculatedWidth: 0, headlandDistance: 0, isAlternateSkipMode: false);
         _pipeline.SetYouTurnEnabled(true);
@@ -194,6 +196,8 @@ public class HardObstacleGuardPipelineTests
         public double E, N, H;
         public double WorstIn; // the deepest a point of the boom got into the square, m
         public double TractorIn; // the deepest a wheel of the tractor got into it, m
+        public double FenceOver; // the furthest a point of the boom got over the outer fence, m
+        public double FenceOverInTurn; // the same while a U-turn was driven, m
         public double MinE = double.MaxValue, MaxE = double.MinValue; // where the pivot went across the passes
         public GpsCycleResult Last = null!;
         public double? OffAtN;
@@ -209,6 +213,13 @@ public class HardObstacleGuardPipelineTests
         double e0 = box.Min(p => p.E), e1 = box.Max(p => p.E), n0 = box.Min(p => p.N), n1 = box.Max(p => p.N);
         double d = Math.Min(Math.Min(e - e0, e1 - e), Math.Min(n - n0, n1 - n));
         return Math.Max(0, d);
+    }
+
+    // How far outside the field's outer boundary (E -50 to 50, N -200 to 200) a point is, 0 inside.
+    private static double OutsideField(double e, double n)
+    {
+        double de = Math.Max(0, Math.Max(-50 - e, e - 50)), dn = Math.Max(0, Math.Max(-200 - n, n - 200));
+        return Math.Sqrt(de * de + dn * dn);
     }
 
     /// <summary>Drive a bicycle north on the cycle's steer angle, <paramref name="cycles"/> tenths of a
@@ -231,6 +242,13 @@ public class HardObstacleGuardPipelineTests
                 d.WorstIn = Math.Max(d.WorstIn, InSquare(
                     d.E + Math.Sin(d.H) * Hitch + Math.Cos(d.H) * a,
                     d.N + Math.Cos(d.H) * Hitch - Math.Sin(d.H) * a, measure));
+            for (double a = -Reach; a <= Reach; a += 0.25)
+            {
+                double over = OutsideField(d.E + Math.Sin(d.H) * Hitch + Math.Cos(d.H) * a,
+                    d.N + Math.Cos(d.H) * Hitch - Math.Sin(d.H) * a);
+                d.FenceOver = Math.Max(d.FenceOver, over);
+                if (r.YouTurn is { IsExecuting: true }) d.FenceOverInTurn = Math.Max(d.FenceOverInTurn, over);
+            }
             // The tractor's four wheels: the rear ones beside the pivot, the front ones a wheelbase ahead, half the track out.
             double halfTrack = ConfigurationStore.Instance.Vehicle.TrackWidth / 2;
             foreach (double ahead in new[] { 0.0, Wheelbase })
@@ -577,6 +595,54 @@ public class HardObstacleGuardPipelineTests
             Assert.That(d.WorstIn, Is.LessThan(0.6), "off as the boom is 0.3 m in, a cycle's travel more at most");
         });
         _audio.Received().Play(SoundEffect.UTurnTooClose);
+    }
+
+    // Pass 4 (E 4) in the middle of the field, its U-turn at the north fence (N 200). As planned the
+    // turn keeps the boom inside the fence; with the wheels turning 45 % of the angle asked it goes
+    // wide and takes the boom 1.74 m over the fence. The fence guard is off while a U-turn is driven
+    // (the turn was planned to keep the implement inside), so AutoSteer stayed on: the beta robot
+    // (Tapada da Casa, simulator, the night of 15 Dec 2026) had a planner turn driven wide take an 8 m
+    // front boom 2.3 m over a hard fence with AutoSteer on.
+
+    [Test]
+    public void A_U_turn_driven_wide_over_a_hard_fence_takes_AutoSteer_off_with_the_boom_half_a_metre_over()
+    {
+        Open(pass: 4, hardFence: true);
+        var asPlanned = DriveNorth(4, 120, 900);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_results.Any(r => r.YouTurn is { IsExecuting: true }), Is.True, "the turn at the fence was driven");
+            Assert.That(asPlanned.OffAtN, Is.Null, asPlanned.Last.DisengageReason);
+            Assert.That(asPlanned.FenceOver, Is.EqualTo(0), "driven as planned, the boom stays inside the fence");
+        });
+
+        TearDown(); SetUp();
+        Open(pass: 4, hardFence: true);
+        var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer stayed on with the boom over the fence");
+            Assert.That(_results[^2].YouTurn is { IsExecuting: true }, Is.True, "the turn was being driven the cycle before");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(HardFenceGuard.Margin).And.LessThan(0.8),
+                "off as the boom is half a metre over, a cycle's travel more at most");
+        });
+        _audio.Received().Play(SoundEffect.UTurnTooClose);
+    }
+
+    [Test]
+    public void A_U_turn_driven_wide_over_a_soft_fence_is_left_alone()
+    {
+        // A soft fence keeps nothing out: the same turn driven wide goes on over it, as before.
+        Open(pass: 4, hardFence: false);
+        var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_results.Select(r => r.DisengageReason), Has.None.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOverInTurn, Is.GreaterThan(1.0), "the turn driven wide took the boom over the soft fence");
+        });
     }
 
     // A hard obstacle chosen as Go around, 9 m right of pass 3 (E -8): too far for the pass to bend

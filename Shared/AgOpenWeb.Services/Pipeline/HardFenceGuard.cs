@@ -187,6 +187,30 @@ public static class HardFenceGuard
     }
 
     /// <summary>
+    /// How far outside <paramref name="outer"/> (a hard fence) the furthest point of the implement is now,
+    /// 0 with all of it inside. The implement as in <see cref="In"/>: the line <paramref name="reach"/>
+    /// either side of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every
+    /// <see cref="ObstacleStep"/>, so a spike of the fence between the implement's two ends is seen. Nothing
+    /// is looked at ahead: in a U-turn the turn was planned to keep the implement inside, and this says only
+    /// how far a turn driven wide of its path has taken it out (the pipeline's in-turn fence check). A reach
+    /// that is no number or below 0 is the centre alone. Fork only.
+    /// </summary>
+    public static double Over(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach)
+    {
+        if (outer.Points.Count < 3) return 0;
+        if (!(reach > 0) || !double.IsFinite(reach)) reach = 0;
+        double rightE = Math.Cos(toolHeading), rightN = -Math.Sin(toolHeading);
+        int parts = Math.Max(1, (int)Math.Ceiling(2 * reach / ObstacleStep));
+        double worst = 0;
+        for (int i = 0; i <= parts; i++)
+        {
+            double across = -reach + 2 * reach * i / parts;
+            worst = Math.Max(worst, OutsideBy(outer, toolCentre.Easting + across * rightE, toolCentre.Northing + across * rightN));
+        }
+        return worst;
+    }
+
+    /// <summary>
     /// A trailed or TBT implement, for the look-ahead to pull along the curve: its <see cref="Geometry"/>
     /// (<see cref="RigGeometry.Geometry"/>) and, for a TBT tool, the tank's heading now (radians). The
     /// implement's own heading is the one the look-ahead is given. Its working centre follows the hitch as

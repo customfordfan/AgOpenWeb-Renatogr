@@ -309,4 +309,51 @@ public class HardFenceGuardTests
                 $"the strip from E {e:F2}");
         }
     }
+
+    // How far the implement is over the fence now, for the check while a U-turn is driven (fork only).
+
+    [Test]
+    public void Over_is_how_far_the_implement_is_over_the_fence_now()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(0, 0, 0), 0, Reach), Is.EqualTo(0), "in the middle of the field");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - Reach, 0, 0), 0, Reach), Is.EqualTo(0).Within(1e-9), "the right end on the fence");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - Reach + 1.3, 0, 0), 0, Reach), Is.EqualTo(1.3).Within(1e-9), "1.3 m over");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(-50 + Reach - 0.6, 0, 0), 0, Reach), Is.EqualTo(0.6).Within(1e-9), "the left end over the west fence");
+            // Square to the east fence near it, the implement lies along it, its ends inside.
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(49, 0, Rad(90)), Rad(90), Reach), Is.EqualTo(0), "turned along the fence");
+            // Over a corner, the furthest point is the end past both fences.
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(51 - Reach, 51, 0), 0, Reach), Is.EqualTo(Math.Sqrt(2)).Within(1e-9), "over a corner");
+        });
+    }
+
+    [Test]
+    public void Over_sees_a_bay_of_the_fence_between_the_implements_ends()
+    {
+        // The north fence comes down in a bay 2 m wide to 1 m south of the implement's line, at its
+        // middle; the implement's two ends are well inside the field.
+        var bay = new BoundaryPolygon
+        {
+            Points = new[] { (-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (1.0, 50.0), (1.0, 9.0), (-1.0, 9.0), (-1.0, 50.0), (-50.0, 50.0) }
+                .Select(p => new BoundaryPoint(p.Item1, p.Item2, 0)).ToList(),
+            IsHard = true,
+        };
+        Assert.Multiple(() =>
+        {
+            Assert.That(HardFenceGuard.Over(bay, new Vec3(0, 10, 0), 0, Reach), Is.EqualTo(1.0).Within(1e-9), "its middle on a point looked at");
+            Assert.That(HardFenceGuard.Over(bay, new Vec3(0.125, 10, 0), 0, Reach), Is.EqualTo(0.875).Within(1e-9), "its middle between two");
+        });
+    }
+
+    [Test]
+    public void Over_with_a_reach_that_is_no_number_is_the_centre_alone()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, double.NaN), Is.EqualTo(0), "NaN");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(50 - 2, 0, 0), 0, -3), Is.EqualTo(0), "below 0");
+            Assert.That(HardFenceGuard.Over(Fence, new Vec3(51, 0, 0), 0, double.PositiveInfinity), Is.EqualTo(1).Within(1e-9), "infinite, the centre 1 m over");
+        });
+    }
 }

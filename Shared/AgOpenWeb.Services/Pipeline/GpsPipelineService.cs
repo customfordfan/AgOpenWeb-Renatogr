@@ -186,12 +186,23 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private double _sideStepNudge;
     private Models.Track.Track? _sideStepTrack;
 
+    // ── A hard fence while a U-turn is driven (fork only) ───────────────
+    // How far the implement was over the hard outer fence (HardFenceGuard.Over) when the U-turn now
+    // driven started with AutoSteer on; NaN with no turn driven, AutoSteer off or no hard fence.
+    // Cycle-owned.
+    private double _fenceOverAtTurnStart = double.NaN;
+
     // ── The way through the headland at a dead end (fork only) ──────────
     // No U-turn at the end of the pass ahead: a way on through the headland to a pass still to do,
     // looked for in the background, offered or driven (HeadlandWayStep). Driven, it is the way onto
     // a line above (_lineEntryPath). Cycle-owned.
     private readonly HeadlandWayStep _headlandWay;
     private readonly Func<HeadlandWayInput?> _prepareHeadlandWay;
+
+    /// <summary>AutoSteer off when a U-turn driven wide of its path takes the implement more than
+    /// <see cref="HardFenceGuard.Margin"/> further over a hard fence than it was at the turn's start.</summary>
+    public const string FenceInTurnReason =
+        "AutoSteer off: the U-turn is taking the implement over the hard boundary. Steer by hand.";
 
     /// <summary>AutoSteer off when it joins a line beside a hard fence and no S onto it keeps the implement inside.</summary>
     public const string SideStepNoRoomReason =
@@ -2443,6 +2454,44 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 _audioService.Play(SoundEffect.UTurnTooClose);
             }
         }
+
+        // (5b'''') While a U-turn is driven the guard above is off: the turn was planned to keep the
+        // implement the U-turn distance inside a hard fence. A turn driven wide of its path (wheels
+        // slower than the turn asks, a slope, a turn started off its path) had nothing to stop it: the
+        // beta robot (Tapada da Casa, simulator, the night of 15 Dec 2026, an 8 m front boom) had a
+        // planner turn driven wide take the boom 2.3 m over the fence with AutoSteer on, until the turn
+        // was handed back and the guard above stopped it. Now an implement more than HardFenceGuard.Margin
+        // further over the fence than it was when the turn started takes AutoSteer off with the alarm
+        // (nothing looked at ahead, as the hard obstacle check below does in a turn, Sourcery on fork
+        // #317). Measured from the turn's start, so a turn started with the implement over (a manual
+        // turn on a pass along the fence) may go on as long as it takes it no further out. Not measured
+        // while reversing (the start kept); started afresh each time AutoSteer comes on in a turn. Fork only.
+        if (autoSteerEngaged && _uTurnStep.IsExecuting
+            && boundary?.OuterBoundary is { IsHard: true, IsValid: true } turnFence
+            && _toolPositionService.HasPosition)
+        {
+            if (!_poseStep.IsReverse)
+            {
+                double offset = double.IsFinite(config.Tool.Offset) ? config.Tool.Offset : 0;
+                var toolCentre = new Vec3(toolPos.Easting + Math.Cos(toolHeading) * offset,
+                    toolPos.Northing - Math.Sin(toolHeading) * offset, toolPos.Heading);
+                double over = HardFenceGuard.Over(turnFence, toolCentre, toolHeading, toolWidth / 2);
+                if (double.IsNaN(_fenceOverAtTurnStart)) _fenceOverAtTurnStart = over;
+                else if (over > _fenceOverAtTurnStart + HardFenceGuard.Margin)
+                {
+                    _logger.LogWarning("[AutoSteer] The implement is {Over:F2} m over the hard boundary in a U-turn ({Start:F2} m when it started): AutoSteer off",
+                        over, _fenceOverAtTurnStart);
+                    autoSteerEngaged = false;
+                    autoSteerDisengaged = true;
+                    disengageReason = FenceInTurnReason;
+                    lock (_stateLock) _autoSteerEngaged = false;
+                    _audioService.Play(SoundEffect.UTurnTooClose);
+                    _fenceOverAtTurnStart = double.NaN;
+                }
+            }
+        }
+        else
+            _fenceOverAtTurnStart = double.NaN;
 
         // (5b'''') The same for a hard obstacle while AutoSteer is bringing the tractor onto a
         // line from the side (engaged off it, a lateral move, another track): on the line the pass
