@@ -924,6 +924,10 @@ public static partial class RemoteServerWiring
                                 case "field.fromExisting": case "field.fromIsoXml": case "field.fromKml":
                                     ApplyFieldCommand(vm, cmd, arg);
                                     return;
+                                // A job's work type after it was started (fork): the job service, not the VM.
+                                case "field.setWorkType": // field \t taskName \t workType
+                                    server.ShowToast(ApplyJobWorkType(services.GetRequiredService<IJobService>(), arg));
+                                    return;
                                 case "field.resumeLast": ExecCmd(vm.ResumeLastJobCommand); return;
                                 case "field.driveIn": ExecCmd(vm.DriveInCommand); return;
                                 case "field.driveInOpen": vm.DriveInOpen(arg); return; // pick-list choice (#109)
