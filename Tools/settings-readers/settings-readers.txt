@@ -1274,6 +1274,8 @@ tool.defaultSectionWidth
   app      GoAroundPasses.LowKeepOutFor  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.EntryPassLine  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.EntryPassLine  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.LinedUpOnPass  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.LinedUpOnPass  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
@@ -1630,6 +1632,8 @@ tool.numSections
   app      GoAroundPasses.LowKeepOutFor  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.EntryPassLine  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.EntryPassLine  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.LinedUpOnPass  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.LinedUpOnPass  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanLineEntry  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
@@ -1893,6 +1897,7 @@ tool.overlap
   app      ContourStep.ProcessContour
   app      GoAroundPasses.IsPassDriven
   app      GpsPipelineService.EntryPassLine
+  app      GpsPipelineService.LinedUpOnPass
   app      GpsPipelineService.PlanLineEntry
   app      GpsPipelineService.PlanSideStep
   app      GpsPipelineService.UpdateHeadlandWay
@@ -1959,6 +1964,7 @@ tool.overlapSide
   app      ContourStep.ProcessContour
   app      GoAroundPasses.IsPassDriven
   app      GpsPipelineService.EntryPassLine
+  app      GpsPipelineService.LinedUpOnPass
   app      GpsPipelineService.PlanLineEntry
   app      GpsPipelineService.PlanSideStep
   app      GpsPipelineService.UpdateHeadlandWay
@@ -2098,6 +2104,7 @@ tool.sectionWidth
   app      GoAroundPasses.KeepOut  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GoAroundPasses.LowKeepOutFor  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.EntryPassLine  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      GpsPipelineService.LinedUpOnPass  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanLineEntry  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlanSideStep  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      GpsPipelineService.PlannerObstacleWithoutTurn  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)

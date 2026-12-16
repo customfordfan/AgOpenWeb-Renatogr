@@ -70,6 +70,44 @@ public partial class YouTurnCreationService
 
     private const double LineEntrySpacing = 0.25;
 
+    /// <summary>Lined up on a pass by hand: heading within this angle of the way the pass is driven
+    /// into the cultivated area (<see cref="IsLinedUpOn"/>), degrees. Renato on Tapada da Casa
+    /// (15 Dec 2026) engaged 23 to 36 degrees off the pass he had turned onto.</summary>
+    public const double LineEntryLinedUpDeg = 45.0;
+
+    /// <summary>
+    /// Is the tractor lined up on the pass, to drive into the cultivated area along it (fork only):
+    /// within <paramref name="within"/> of the line, heading within <see cref="LineEntryLinedUpDeg"/>
+    /// of the way it is driven, and that way enters the cultivated area ahead of the tractor within
+    /// <see cref="LineEntryMaxReach"/> (<see cref="EntryLine.FindStart"/>). A tractor facing the fence
+    /// or crossing the passes is not lined up on one.
+    /// </summary>
+    /// <param name="pivot">The tractor's pivot, heading in radians.</param>
+    /// <param name="passFor">The pass line, as for <see cref="PlanLineEntry"/>.</param>
+    /// <param name="headlandLine">The headland line (the cultivated area's edge).</param>
+    /// <param name="within">Off the line by no more than this, m.</param>
+    /// <param name="passRunOn">As for <see cref="PlanLineEntry"/>: a start on the run-on past the
+    /// pass's end does not count.</param>
+    public bool IsLinedUpOn(Vec3 pivot, Func<bool, IReadOnlyList<Vec3>?> passFor, IReadOnlyList<Vec3> headlandLine,
+        double within, double passRunOn = 0)
+    {
+        if (headlandLine == null || headlandLine.Count < 3) return false;
+        foreach (bool sameWay in new[] { true, false })
+        {
+            var pass = passFor(sameWay);
+            if (pass == null || pass.Count < 2) continue;
+            var line = EntryLine.Build(pass, reverse: !sameWay);
+            if (line == null) continue;
+            line.Project(pivot.Easting, pivot.Northing, out _, out double xte, out double lineHeading);
+            if (Math.Abs(xte) > within
+                || Math.Abs(AngleDiff(pivot.Heading, lineHeading)) > LineEntryLinedUpDeg * Math.PI / 180.0)
+                continue;
+            if (line.FindStart(headlandLine, pivot, passRunOn) && line.StartDistance <= LineEntryMaxReach)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Plan the way from the tractor to the start of a pass through the headland, for AutoSteer
     /// joining a new line (GuidanceConfig.LineEntryMode; fork only). The tractor must be in the
