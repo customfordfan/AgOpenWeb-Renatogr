@@ -418,18 +418,6 @@ ground under the tractor*). Docs/GPS_RECEIVERS.md. Tests: `ImplementSteerStepTes
 `ImplementSteerFullRigTests` (the realistic simulator through the real cycle: 2.4 cm mean against tractor-only's 5.8),
 `ImplementSteerServiceTests`, `ProfileChainTests`, `LineWindowTests` (Models), `AgOpenGpsElevationGateTests` (slide simulator).
 
-**Nothing is learned while the implement is lifted** (fork only, 12 Dec 2026; T: "it should only learn in working position"). A trailed
-implement lifted runs on its wheels and slides nothing like it does working, and what it taught then was carried into the work.
-`ImplementSteerStep.InWorkingPosition` says whether it is in work: the implement board's WORK input when the board sent it
-within 2 s (W1, closed, is work: the board's own reading; with *Its WORK input is the work switch* on, Tool › Switches says which
-level is work), else a section on. Each tractor fix carries it (`SteerTractorFix.InWork`); `ImplementSteerCore.LearnsFrom` is the
-time work began plus `WorkSettleSeconds` (3 s), +infinity while lifted, and every learner takes only what happened from then on: the
-ground's slip memory and its baseline (`GroundLearning.AddTractor`), the gain's replays and so the stronger learning's training
-(`MemoryGainLearner.Add`'s gates: a replay that crosses a lift is not scored), its on/off trials (`FillLearned`) and the aim's trim.
-Steering itself goes on as before, and what was learned earlier is still used. Tests: `GroundLearningTests`
-(`Nothing_is_read_into_the_memory_while_the_implement_is_lifted`), `ImplementSteerStepTests`
-(`The_implement_is_in_its_working_position_...`).
-
 **The stronger learning** (fork only, phase 11, 10 Dec 2026): beside phase 7's linear model (`MemoryGainLearner`), a sparse
 Gaussian process (`SparseGp`, `Models/ImplementSteer`) fitted to the same 2 s replays' misses, as a change of the
 implement's live bias with the conditions ahead (`SlipFeatures`: cross slope, grade, v²κ, curve, speed, η; read 2.5 s
