@@ -25,7 +25,8 @@ public static class WireCodec
         FieldOps = 12, AgShare = 13, AppInfo = 14, FieldTools = 15, RecordedPath = 16, Boundary = 17,
         Sound = 18, Pong = 19, CoverageEdge = 20, ViewPrefs = 21, Prompt = 22, Toast = 23, DrivePick = 24, HardwareMessage = 25,
         Vt = 26, VtImage = 27, NtripMountpoints = 28, WebCards = 29,
-        HandTests = 100; // fork only: kept clear of the numbers the official frames take next
+        HandTests = 100, // fork only: kept clear of the numbers the official frames take next
+        GpsOut = 101; // fork only: GPS_Out started with the app (GpsOutService)
 
     /// <summary>One-shot alert: tells the client to play sound effect
     /// <paramref name="effectId"/> (the <c>SoundEffect</c> enum value). Pushed
@@ -280,6 +281,17 @@ public static class WireCodec
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         w.Write(HandTests);
+        WriteStr(w, json);
+        return ms.ToArray();
+    }
+
+    /// <summary>GPS_Out started with the app (fork only, <c>GpsOutService</c>): one JSON object (on Windows, the path,
+    /// start with the app, running, the last thing said). Sent in the seed and again when it changes.</summary>
+    public static byte[] EncodeGpsOut(string json)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(GpsOut);
         WriteStr(w, json);
         return ms.ToArray();
     }

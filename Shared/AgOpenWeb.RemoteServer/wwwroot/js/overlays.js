@@ -1077,11 +1077,14 @@ function renderRightNav() {
   RN.contourLock.style.display = op.contour ? '' : 'none';
   rnIcon(RN.contourLockI, scene.contourLocked ? 'ColorLocked.png' : 'ColorUnlocked.png');
   RN.youturnI.parentElement.style.display = op.contour ? 'none' : '';
-  // Track picking (#336), AgOpenGPS's rule: two or more visible tracks, one active, no contour.
+  // Track picking (#336): shown as soon as the field has a line to pick, out of contour mode.
+  // AgOpenGPS shows them only with a track active, so with none chosen yet (a field just
+  // opened) there was no button to choose one by: two or more visible tracks, or one with
+  // none active (the cycle buttons pick it, Auto Track picks the closest).
   const tl = scene.trackList || [];
   const visible = tl.filter(t => t.visible);
   const activeName = tick.activeTrackName || '';
-  const showPick = visible.length > 1 && !!activeName && !op.contour;
+  const showPick = (visible.length > 1 || (visible.length === 1 && !activeName)) && !op.contour;
   for (const b of [RN.cycle, RN.cycleBack, RN.autoTrack]) b.style.display = showPick ? '' : 'none';
   rnIcon(RN.autoTrackI, tick.tools && tick.tools.autoTrack ? 'AutoTrack.png' : 'AutoTrackOff.png');
   // Name and "n/total" after a cycle tap, like AgOpenGPS's guidance-line label.

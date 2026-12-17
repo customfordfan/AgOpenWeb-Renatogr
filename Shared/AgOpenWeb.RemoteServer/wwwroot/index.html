@@ -1062,6 +1062,18 @@
       <input type="checkbox" class="nio-chk" id="nio-pgn100" data-key="conn.sendCorrectedPosition">
       <span class="nio-mod">Send corrected position</span>
     </label>
+    <!-- GPS_Out started with the app (fork only, Windows only; GpsOutService). Shown when the host runs on Windows. -->
+    <div id="nio-gpsout" hidden>
+      <label class="nio-bcrow" title="Opens AgOpenGPS's GPS_Out program each time AgOpenWeb starts, to send NMEA to another device on a serial port">
+        <input type="checkbox" id="nio-gpsout-auto">
+        <span class="nio-mod">Start GPS_Out with AgOpenWeb</span>
+      </label>
+      <input id="nio-gpsout-path" class="cfg-text" type="text" autocomplete="off" spellcheck="false" translate="no"
+        placeholder="C:\AgOpenGPS\GPS_Out.exe">
+      <div class="sa-hint">Where GPS_Out.exe is: the folder or the file. Empty: the GPS_Out that comes with AgOpenWeb.</div>
+      <button id="nio-gpsout-start" class="cfg-act cfg-actwide">Start GPS_Out now</button>
+      <div class="sa-hint" id="nio-gpsout-msg"></div>
+    </div>
     <hr class="nio-rule">
     <div class="nio-ntriprow">
       <span class="nio-dot" id="nio-ntrip-dot"></span>
@@ -2101,8 +2113,8 @@
   <div id="rightnav">
     <button id="rn-contour" class="rn-btn" data-bb="contour"><img id="rn-contour-i" class="rn-ic" alt="Contour"></button>
     <button id="rn-contourlock" class="rn-btn" data-bb="contour" style="display:none"><img id="rn-contourlock-i" class="rn-ic" alt="Contour lock"></button>
-    <!-- Track picking, as AgOpenGPS's right panel (#336): shown with two or more visible
-         tracks and an active one, out of contour mode. -->
+    <!-- Track picking, as AgOpenGPS's right panel (#336): shown as soon as the field has a
+         line to pick (renderRightNav), out of contour mode. -->
     <button id="rn-cycle" class="rn-btn" data-bb="nextTrack" style="display:none" title="Next track"><img class="rn-ic" src="/icons/ABLineCycle.png" alt="Next track"></button>
     <button id="rn-cycleback" class="rn-btn" data-bb="nextTrack" style="display:none" title="Previous track"><img class="rn-ic" src="/icons/ABLineCycleBk.png" alt="Previous track"></button>
     <button id="rn-autotrack" class="rn-btn" data-bb="autoTrack" style="display:none" title="Auto track: pick the closest track"><img id="rn-autotrack-i" class="rn-ic" alt="Auto track"></button>

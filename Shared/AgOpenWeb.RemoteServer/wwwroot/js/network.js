@@ -106,6 +106,26 @@ function renderNetworkIo() {
   nioSubnetBtn.classList.toggle('disabled', !iHoldControl);
 }
 
+// ---- GPS_Out started with the app (fork only, Windows only): the host's GpsOutService sends its state in its own
+// frame; the card sends gpsout.path, gpsout.auto and gpsout.start. Hidden when the host is not on Windows. ----
+const nioGoBox = document.getElementById('nio-gpsout'), nioGoAuto = document.getElementById('nio-gpsout-auto');
+const nioGoPath = document.getElementById('nio-gpsout-path'), nioGoMsg = document.getElementById('nio-gpsout-msg');
+nioGoAuto.addEventListener('change', () => transport.send('gpsout.auto|' + (nioGoAuto.checked ? '1' : '0')));
+nioGoPath.addEventListener('change', () => transport.send('gpsout.path|' + nioGoPath.value));
+nioGoPath.addEventListener('keydown', e => { if (e.key === 'Enter') nioGoPath.blur(); });
+document.getElementById('nio-gpsout-start').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  transport.send('gpsout.path|' + nioGoPath.value); // a path typed and not yet left counts
+  transport.send('gpsout.start');
+});
+function renderGpsOut(s) {
+  nioGoBox.hidden = !s.windows;
+  if (document.activeElement !== nioGoAuto) nioGoAuto.checked = !!s.auto;
+  if (document.activeElement !== nioGoPath) nioGoPath.value = s.path || '';
+  // The host's own words (they name a path); with nothing said, whether it runs.
+  nioGoMsg.textContent = s.message || (s.running ? tr('GPS_Out is running.') : '');
+}
+
 // ---- A GPS on a trailed implement (fork only): an AiO board in its Implement role sends its positions to UDP 9990.
 // The host puts each beside the tractor's fix of the same instant and works out where the implement really is
 // (ImplementGpsService); here its numbers and its own measures. The map draws it (implementGpsSk). ----

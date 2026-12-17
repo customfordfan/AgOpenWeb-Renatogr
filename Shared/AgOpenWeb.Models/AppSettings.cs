@@ -166,6 +166,12 @@ namespace AgOpenWeb.Models
         /// <summary>Send PGN 100 (corrected position) for seed monitors and rate controllers.</summary>
         public bool SendCorrectedPosition { get; set; } = false;
 
+        /// <summary>Where GPS_Out.exe is on this computer (GpsOutService): typed on Network IO, "" for none.</summary>
+        public string GpsOutPath { get; set; } = "";
+
+        /// <summary>Start GPS_Out with the app, as AgIO's "Auto run GPS_Out" (Windows only; GpsOutService).</summary>
+        public bool GpsOutAutoStart { get; set; } = false;
+
         /// <summary>NTRIP on/off (Network IO). Off: the app does not connect to a caster.</summary>
         public bool NtripEnabled { get; set; } = true;
 

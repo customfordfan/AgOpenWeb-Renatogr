@@ -45,6 +45,13 @@ It runs as LocalSystem, so its data lives under
 `C:\Windows\System32\config\systemprofile\Documents\AgOpenWeb`. This is the server/appliance
 mode; for a normal desktop, just double-click the exe (above) instead.
 
+## GPS_Out (NMEA out to another device)
+
+The `GPS_Out` folder holds AgOpenGPS's GPS_Out program, for a display, seed monitor or rate
+controller that reads NMEA on a serial port. In AgOpenWeb, Network IO › tick **Start GPS_Out
+with AgOpenWeb** (or press **Start GPS_Out now**) and leave the path empty: it starts this copy.
+Its own `README.txt` says where it was built from; `LICENSE.txt` is its licence (Apache 2.0).
+
 ## Notes
 
 - **Closing the window stops the host** and saves your config + field state first.

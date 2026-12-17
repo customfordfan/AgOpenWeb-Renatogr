@@ -192,6 +192,11 @@ public sealed class WebBackend
         // The calibration history of the vehicle profile in use, after the profiles are loaded (fork only; a rig
         // without it keeps none).
         sp.GetService<Services.Calibration.CalibrationHistoryService>()?.Start();
+        if (sp.GetService<Services.GpsOut.GpsOutService>() is { } gpsOut)
+        {   // GPS_Out started with the app when ticked (fork only, Windows only); what it says as a toast
+            gpsOut.Notice += vm.ReportFailure;
+            gpsOut.Start();
+        }
         // The whole day's logs (fork only): its writer takes the GPS cycles and the log's lines once a second, the log
         // from its first line, so where it starts makes no difference. A rig without it writes none.
         sp.GetService<Services.Logging.DayLogService>()?.Start();
@@ -214,6 +219,11 @@ public sealed class WebBackend
         // a roll zero by turning round under way ends with its record before the history stops following the store
         sp.GetRequiredService<Services.Implement.ImplementGpsService>().EndRollZeroTurn(TimeSpan.FromSeconds(2));
         sp.GetService<Services.AutoSteer.TractorRollTurnZeroService>()?.Stop(TimeSpan.FromSeconds(2)); // the tractor's too
+        if (sp.GetService<Services.GpsOut.GpsOutService>() is { } gpsOut)
+        {   // the GPS_Out this app started asked to close, as AgIO does on exit (fork only)
+            gpsOut.Stop();
+            gpsOut.Notice -= vm.ReportFailure;
+        }
         sp.GetService<Services.Calibration.CalibrationHistoryService>()?.Stop();
         sp.GetService<Services.AutoSteer.SteerTrimService>()?.Stop(); // nothing added any more (fork only)
         sp.GetService<Services.Extras.ForkExtrasService>()?.Stop(); // no longer follows the store's choice (fork only)

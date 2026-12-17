@@ -242,6 +242,14 @@ public static class BackendServices
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
 
+        // GPS_Out started with the app, as AgIO's "Auto run GPS_Out" (fork only; Windows only).
+        services.AddSingleton(sp => new AgOpenWeb.Services.GpsOut.GpsOutService(
+            sp.GetRequiredService<ISettingsService>(),
+            sp.GetRequiredService<IConfigurationService>(),
+            sp.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(),
+            sp.GetRequiredService<IUiDispatcher>(), sp.GetRequiredService<IUiTimerFactory>(),
+            logs: sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+
         // The Fork Extras page's switches: saved per computer, put in force at the start (fork only).
         services.AddSingleton<AgOpenWeb.Services.Extras.ForkExtrasService>();
 

@@ -9,7 +9,9 @@ using AgOpenWeb.Models.Track;
 namespace AgOpenWeb.ViewModels.Tests;
 
 /// <summary>#111: Auto Track follows AgOpenGPS — while AutoSteer is off and a track is
-/// active it switches to the closest aligned track; with none active it does nothing.</summary>
+/// active it switches to the closest aligned track; with none active it does nothing, unless its
+/// button has just turned it on: then it picks the closest (fork only: the button is shown on a
+/// field just opened, before any line is chosen).</summary>
 [TestFixture]
 public class AutoTrackSwitchTests
 {
@@ -49,5 +51,50 @@ public class AutoTrackSwitchTests
         vm.IsAutoSteerEngaged = true;
         vm.UpdateAutoTrackSelection(Near(19));
         Assert.That(vm.SelectedTrack?.Name, Is.EqualTo("West"));
+    }
+
+    [Test]
+    public void TheButtonWithNoLineChosen_PicksTheClosestAtOnce()
+    {
+        var vm = Vm();
+        vm.IsAutoTrackEnabled = false;
+        vm.ToggleAutoTrackCommand!.Execute(null);
+        vm.UpdateAutoTrackSelection(Near(19));
+        Assert.That(vm.SelectedTrack?.Name, Is.EqualTo("East"));
+    }
+
+    [Test]
+    public void TheButtonWithNoLineChosen_WaitsForOneTheTractorFaces()
+    {
+        var vm = Vm();
+        vm.IsAutoTrackEnabled = false;
+        vm.ToggleAutoTrackCommand!.Execute(null);
+        vm.UpdateAutoTrackSelection(new Position { Easting = 19, Northing = 50, Heading = 90 });
+        Assert.That(vm.SelectedTrack, Is.Null, "no line lies east-west");
+        vm.UpdateAutoTrackSelection(Near(1));
+        Assert.That(vm.SelectedTrack?.Name, Is.EqualTo("West"), "picked once the tractor faces one, without waiting a second");
+    }
+
+    [Test]
+    public void AfterTheFirstPick_TurningTheLineOffSticks()
+    {
+        var vm = Vm();
+        vm.IsAutoTrackEnabled = false;
+        vm.ToggleAutoTrackCommand!.Execute(null);
+        vm.UpdateAutoTrackSelection(Near(19));
+        vm.SelectedTrack = null;
+        vm.UpdateAutoTrackSelection(Near(1));
+        Assert.That(vm.SelectedTrack, Is.Null);
+    }
+
+    [Test]
+    public void OneLineOnly_IsPickedWithNoneChosen()
+    {
+        var vm = new MainViewModelBuilder().Build();
+        vm.SavedTracks.Add(Track.FromABLine("Only", new Vec3(0, 0, 0), new Vec3(0, 100, 0)));
+        vm.IsAutoTrackEnabled = false;
+        vm.ToggleAutoTrackCommand!.Execute(null);
+        vm.UpdateAutoTrackSelection(Near(5));
+        Assert.That(vm.SelectedTrack?.Name, Is.EqualTo("Only"));
     }
 }
