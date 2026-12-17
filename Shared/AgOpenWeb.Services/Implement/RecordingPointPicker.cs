@@ -19,7 +19,7 @@ namespace AgOpenWeb.Services.Implement;
 /// second. Otherwise it says why and gives no point, and the tractor's is never put in its place: a line with some of
 /// its points from one and some from the other would be neither.</para>
 ///
-/// <para><b>Thread.</b> Host loop only, as the view model that owns it: <see cref="Choice"/> is set by the web command
+/// <para><b>Thread.</b> Host loop only, as the service that owns it: <see cref="Choice"/> is set by the web command
 /// and read by the creators and the GPS handling, all there. The implement's view is the one object
 /// <see cref="ImplementGpsService.View"/> replaces whole.</para>
 /// </summary>
@@ -29,26 +29,23 @@ public sealed class RecordingPointPicker
     public const long MaxPoseAgeMs = 1000;
 
     private readonly Func<ImplementGpsView> _view;
-    private readonly Func<ToolPose> _tool;
     private readonly Func<long> _nowMs;
     private bool _gapTold;
 
     /// <param name="view">The implement GPS's view (<see cref="ImplementGpsService.View"/>).</param>
-    /// <param name="tool">The model's tool pose (<see cref="IToolPositionService.Pose"/>).</param>
     /// <param name="nowMs">The clock the view's sample time is on (<see cref="Environment.TickCount64"/>).</param>
-    public RecordingPointPicker(Func<ImplementGpsView> view, Func<ToolPose> tool, Func<long>? nowMs = null)
+    public RecordingPointPicker(Func<ImplementGpsView> view, Func<long>? nowMs = null)
     {
         _view = view;
-        _tool = tool;
         _nowMs = nowMs ?? (() => Environment.TickCount64);
     }
 
     /// <summary>The point the operator chose. Not saved: the tractor's each time the app starts.</summary>
     public RecordingPoint Choice { get; set; } = RecordingPoint.Tractor;
 
-    /// <summary>The point of this moment: the tractor's as given, or the implement's. False with <paramref name="why"/>
+    /// <summary>The point of this moment (<paramref name="tool"/>: the model's tool pose, <see cref="IToolPositionService.Pose"/>): the tractor's as given, or the implement's. False with <paramref name="why"/>
     /// (plain words for the operator) when the implement's is chosen and not known.</summary>
-    public bool TryGet(double tractorEasting, double tractorNorthing, double tractorHeadingDeg,
+    public bool TryGet(ToolPose tool, double tractorEasting, double tractorNorthing, double tractorHeadingDeg,
         out double easting, out double northing, out double headingDeg, out string? why)
     {
         why = null;
@@ -61,7 +58,6 @@ public sealed class RecordingPointPicker
         var v = _view();
         if (!v.Enabled) { why = "The implement's GPS is off: choose the tractor or switch it on in Network IO"; return false; }
         if (!v.Heard) { why = "The implement's GPS is not heard: no implement position to record"; return false; }
-        var tool = _tool();
         if (!tool.HasPosition) { why = "The implement has no position yet"; return false; }
         if (!v.HasPose || v.SampleMs == 0 || _nowMs() - v.SampleMs > MaxPoseAgeMs)
         {
@@ -90,6 +86,21 @@ public sealed class RecordingPointPicker
         return true;
     }
 
-    /// <summary>A new recording starts with nothing told.</summary>
-    public void ForgetGap() => _gapTold = false;
+}
+
+/// <summary>A point a line is recorded from (the pivot's or the implement's), easting and northing in metres, the
+/// heading in degrees.</summary>
+public readonly record struct RecordingFix(double Easting, double Northing, double HeadingDeg);
+
+/// <summary>What the operator is told when the point asked for is not known (<see cref="ImplementGpsService.TryRecordingPoint(ToolPose, double, double, double, out RecordingFix, RecordingUse)"/>).</summary>
+public enum RecordingUse
+{
+    /// <summary>One point asked for (Drive AB's A or B, the start of a curve): told why, at once.</summary>
+    Point,
+    /// <summary>The A+ line: told why and that no line is made.</summary>
+    APlus,
+    /// <summary>A point that is only a bonus (a curve's last point): nothing told.</summary>
+    Quiet,
+    /// <summary>A point at each fix of a curve being recorded: told once when it goes missing, not at every fix.</summary>
+    EachFix,
 }

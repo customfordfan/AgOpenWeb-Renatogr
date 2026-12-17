@@ -33,14 +33,14 @@ public class RecordingPointPickerTests
     {
         _view = Good();
         _tool = new ToolPose(new Vec3(100, 200, 0), 0, true);
-        _picker = new RecordingPointPicker(() => _view, () => _tool, () => Now);
+        _picker = new RecordingPointPicker(() => _view, () => Now);
     }
 
     [Test]
     public void The_tractor_is_the_default_and_gives_the_pivot_as_it_is()
     {
         Assert.That(_picker.Choice, Is.EqualTo(RecordingPoint.Tractor));
-        Assert.That(_picker.TryGet(1, 2, 3, out var e, out var n, out var h, out var why), Is.True);
+        Assert.That(_picker.TryGet(_tool, 1, 2, 3, out var e, out var n, out var h, out var why), Is.True);
         Assert.Multiple(() => { Assert.That(e, Is.EqualTo(1)); Assert.That(n, Is.EqualTo(2)); Assert.That(h, Is.EqualTo(3)); Assert.That(why, Is.Null); });
     }
 
@@ -48,14 +48,14 @@ public class RecordingPointPickerTests
     public void The_tractor_choice_needs_no_implement_gps_at_all()
     {
         _view = ImplementGpsView.Off;
-        Assert.That(_picker.TryGet(1, 2, 3, out _, out _, out _, out _), Is.True);
+        Assert.That(_picker.TryGet(_tool, 1, 2, 3, out _, out _, out _, out _), Is.True);
     }
 
     [Test]
     public void The_implement_choice_gives_its_working_centre_and_its_own_heading()
     {
         _picker.Choice = RecordingPoint.Implement;
-        Assert.That(_picker.TryGet(0, 0, 0, out var e, out var n, out var h, out _), Is.True);
+        Assert.That(_picker.TryGet(_tool, 0, 0, 0, out var e, out var n, out var h, out _), Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(e, Is.EqualTo(100.5).Within(1e-9));
@@ -69,7 +69,7 @@ public class RecordingPointPickerTests
     {
         _picker.Choice = RecordingPoint.Implement;
         _view = spoil(Good());
-        Assert.That(_picker.TryGet(7, 8, 9, out var e, out var n, out var h, out var why), Is.False, what);
+        Assert.That(_picker.TryGet(_tool, 7, 8, 9, out var e, out var n, out var h, out var why), Is.False, what);
         Assert.Multiple(() =>
         {
             Assert.That(why, Is.Not.Null.And.Not.Empty, "the operator is told");
@@ -94,7 +94,7 @@ public class RecordingPointPickerTests
     {
         _picker.Choice = RecordingPoint.Implement;
         _tool = new ToolPose(new Vec3(0, 0, 0), 0, false);
-        Assert.That(_picker.TryGet(1, 2, 3, out _, out _, out _, out var why), Is.False);
+        Assert.That(_picker.TryGet(_tool, 1, 2, 3, out _, out _, out _, out var why), Is.False);
         Assert.That(why, Is.Not.Null);
     }
 

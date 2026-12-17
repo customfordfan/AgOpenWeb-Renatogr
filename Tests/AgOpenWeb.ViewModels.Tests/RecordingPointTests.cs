@@ -109,7 +109,7 @@ public class RecordingPointTests
     // a line driven north from n0 to n0 + 100: the first point's easting and the line's, with the point chosen
     private double DriveLineEasting(RecordingPoint point, double slipM)
     {
-        _vm.RecordingPoint.Choice = point;
+        _builder.ImplementGps.Recording.Choice = point;
         _vm.StartDriveABCommand!.Execute(null);
         TractorAndImplementAt(0, 50, slipM);
         TractorAndImplementAt(1, 50, slipM);
@@ -142,7 +142,7 @@ public class RecordingPointTests
     [Test]
     public void Drive_AB_from_the_implement_with_no_implement_gps_sets_no_point_and_says_why()
     {
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.State.Vehicle.Northing = 50;
         _vm.StartDriveABCommand!.Execute(null);
         _vm.SetABPointCommand!.Execute(null);
@@ -158,7 +158,7 @@ public class RecordingPointTests
     [Test]
     public void A_curve_from_the_implement_does_not_start_without_the_implements_gps()
     {
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.State.Vehicle.Northing = 50;
         _vm.StartCurveRecordingCommand!.Execute(null);
 
@@ -176,7 +176,7 @@ public class RecordingPointTests
         ImplementGpsOn();
         TractorAndImplementAt(0, 50, 0.5);
         TractorAndImplementAt(1, 50, 0.5);
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.StartCurveRecordingCommand!.Execute(null);
 
         Assert.That(_vm.CurrentABCreationMode, Is.EqualTo(ABCreationMode.Curve), _failure);
@@ -189,11 +189,11 @@ public class RecordingPointTests
         ImplementGpsOn();
         TractorAndImplementAt(0, 50, 0.5);
         TractorAndImplementAt(1, 50, 0.5);
-        _vm.RecordingPoint.Choice = RecordingPoint.Tractor;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Tractor;
         _vm.CreateAPlusLine(0);
         double tractor = _vm.SavedTracks[^1].Points[0].Easting;
         _vm.SavedTracks.Clear();
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.CreateAPlusLine(0);
         Assert.That(_vm.SavedTracks[^1].Points[0].Easting - tractor, Is.EqualTo(0.5).Within(0.01), _failure);
     }
@@ -201,7 +201,7 @@ public class RecordingPointTests
     [Test]
     public void A_plus_from_the_implement_with_no_implement_gps_makes_no_line()
     {
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.State.Vehicle.Easting = 5; _vm.State.Vehicle.Northing = 50;
         _vm.CreateAPlusLine(0);
         Assert.Multiple(() =>
@@ -228,7 +228,7 @@ public class RecordingPointTests
         _builder.MapService.SetRecordingPoints(Arg.Do<IReadOnlyList<(double Easting, double Northing)>>(p => recorded = p));
         TractorAndImplementAt(0, 50, 0.5);
         TractorAndImplementAt(1, 50, 0.5);
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.StartCurveRecordingCommand!.Execute(null);
         for (int i = 1; i <= 3; i++)
         {
@@ -248,7 +248,7 @@ public class RecordingPointTests
         _builder.MapService.SetRecordingPoints(Arg.Do<IReadOnlyList<(double Easting, double Northing)>>(p => recorded = p));
         TractorAndImplementAt(0, 50, 0.5);
         TractorAndImplementAt(1, 50, 0.5);
-        _vm.RecordingPoint.Choice = RecordingPoint.Implement;
+        _builder.ImplementGps.Recording.Choice = RecordingPoint.Implement;
         _vm.StartCurveRecordingCommand!.Execute(null);
         var told = new List<string>();
         _vm.FailureReported += told.Add;

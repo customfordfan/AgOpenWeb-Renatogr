@@ -525,7 +525,7 @@ public static partial class RemoteServerWiring
                                     return;
                                 case "track.recordPoint": // Quick AB. arg = tractor|implement: the point new lines and curves are
                                     // recorded from; sent before A+ / Drive AB / Curve, and only with the implement's GPS heard (fork only)
-                                    vm.RecordingPoint.Choice = arg == "implement"
+                                    implementGps.Recording.Choice = arg == "implement"
                                         ? AgOpenWeb.Models.Track.RecordingPoint.Implement
                                         : AgOpenWeb.Models.Track.RecordingPoint.Tractor;
                                     return;

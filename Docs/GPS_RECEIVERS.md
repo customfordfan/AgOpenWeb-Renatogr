@@ -590,7 +590,7 @@ solve budget is 8800 model steps (p99 8080, from 7360). Tests: `BodyHeadingTests
 
 ## Recording a line from the tractor or from the implement (fork only)
 
-Quick AB › *Record from* (`track.recordPoint|tractor|implement`, `MainViewModel.RecordingPoint`, `RecordingPointPicker` in
+Quick AB › *Record from* (`track.recordPoint|tractor|implement`, `ImplementGpsService.Recording` and `TryRecordingPoint`, `RecordingPointPicker` in
 `Services/Implement`, `ImplementRecordingPlace` in `Models/Track`). The choice is on the dialog only while the implement's
 GPS is heard (`statusBar.implementGps.heard`, `renderQabPoint` in `js/tracks.js`) and goes back to *Tractor* when it is
 not, and each time the dialog opens. Not saved. *Tractor* is the pivot, as AgOpenGPS records. *Implement* is the
