@@ -2036,18 +2036,13 @@
     <button class="cfg-act cfg-actwide fj-primary" id="br-submit" style="margin-top:10px">Create Bug Report</button>
     <div class="sa-hint" id="br-status" style="margin-top:6px"></div>
     <div id="br-sendbox" style="display:none">
-      <!-- Fork only: this build is Renato's version, so Send Report sends to his version's own report
-           service (an issue on renatorgr/AgOpenWeb, the zip in a private repository). The official
-           maintainers' service takes only builds of the official repository (Chris, 17 Dec 2026): there
-           is no choice of who it goes to. -->
-      <div class="sa-hint" style="margin-top:8px">This AgOpenWeb is Renato's version (renatorgr/AgOpenWeb), with changes the official one does not have. Send Report sends this report to Renato: an issue on his GitHub, the zip kept where only he can open it.</div>
-      <div class="sa-hint" style="margin-top:4px">The official maintainers take reports only from the official AgOpenWeb, not from this version.</div>
-      <div>
-        <div class="cfg-label" style="margin-top:8px">GitHub username</div>
+      <!-- Fork only (customfordfan/claudesteer): reports are not sent to a service. Save the Report puts the
+           zip on this device, to be emailed or messaged to whoever gave you this version. The old Send Report
+           controls stay in the page, hidden (css/panels.css, .br-nosend), for the code and tests that name them. -->
+      <div class="sa-hint" style="margin-top:8px">After you save the report, send the zip file to whoever gave you this version of AgOpenWeb, by email or message. Nothing is sent from the app.</div>
+      <div class="br-nosend">
         <input class="cfg-num fj-tx" id="br-ghuser" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <div class="cfg-label" style="margin-top:8px">or email</div>
         <input class="cfg-num fj-tx" id="br-email" type="email" autocapitalize="off" autocomplete="email" spellcheck="false">
-        <div class="sa-hint" style="margin-top:4px">Renato needs one of the two to reply. An email goes only to him, in the zip, never into the public issue.</div>
       </div>
       <div class="cfg-label" style="margin-top:8px">Screenshots or files (optional)</div>
       <div id="br-files"></div>
@@ -2055,15 +2050,14 @@
       <button class="cfg-act cfg-actwide" id="br-attach" style="margin-top:4px">Add Screenshot or File</button>
       <input type="file" id="br-file" multiple hidden>
       <div class="sa-hint" id="br-attachstatus" style="margin-top:4px">Attachments go into the zip with the rest of the report.</div>
-      <div>
-        <button class="cfg-act cfg-actwide fj-primary" id="br-send" style="margin-top:8px">Send Report</button>
-        <div class="sa-hint" id="br-need" style="margin-top:6px"></div>
-        <div class="sa-hint" id="br-sendstatus" style="margin-top:6px"></div>
-        <button class="cfg-act cfg-actwide" id="br-openissue" style="margin-top:6px;display:none">Open Issue</button>
+      <div class="br-nosend">
+        <button class="cfg-act cfg-actwide" id="br-send">Send Report</button>
+        <div class="sa-hint" id="br-need"></div>
+        <div class="sa-hint" id="br-sendstatus"></div>
+        <button class="cfg-act cfg-actwide" id="br-openissue" style="display:none">Open Issue</button>
       </div>
       <div>
-        <div class="sa-hint" style="margin-top:10px">With no internet the report waits in the app and is sent by itself later. A build of your own can't be sent: save the report on this device.</div>
-        <button class="cfg-act cfg-actwide" id="br-forksave" style="margin-top:6px">Save the Report</button>
+        <button class="cfg-act cfg-actwide fj-primary" id="br-forksave" style="margin-top:10px">Save the Report</button>
         <div class="sa-hint" id="br-forkstatus" style="margin-top:6px"></div>
       </div>
     </div>
