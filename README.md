@@ -1,9 +1,29 @@
-# AgOpenWeb with a sprayer readout
+# AgOpenWeb: passive implement steering fork
 
-This is a fork of [AgOpenGPS-Official/AgOpenWeb](https://github.com/AgOpenGPS-Official/AgOpenWeb).
+This is a fork of [renatorgr/AgOpenWeb](https://github.com/renatorgr/AgOpenWeb) (Renato's fork), which is itself a fork of [AgOpenGPS-Official/AgOpenWeb](https://github.com/AgOpenGPS-Official/AgOpenWeb). It is kept at [customfordfan/claudesteer](https://github.com/customfordfan/claudesteer). Everything in Renato's fork is here too; Renato's changes are described below, and what this fork adds on top of them comes first.
+
+**Beta build of this fork:** [customfordfan/claudesteer releases › beta](https://github.com/customfordfan/claudesteer/releases/tag/beta)
+
+## What is different from Renato's fork
+
+This fork's goal is the best precision the system can reach when the implement is pulled behind the tractor and is not steered itself (a "passive" implement, such as a trailed seed drill), and never worse than steering the tractor alone. The main additions:
+
+- **A GPS on the implement.** A second receiver on the implement (Network IO › Implement GPS, off by default) tells where the implement really is, including when it slides downhill on a slope. Its settings are in Tool, the setup wizard has a step for it, and it has its own card on the top bar. The implement is drawn where its GPS puts it, and its roll shows on the roll gauge beside the tractor's.
+- **Sections and painting follow the implement.** With the implement's GPS trusted, the sections switch and the map paints where the implement really is, and the fence and obstacle safety stops look there too.
+- **Steering the tractor for the implement.** An optional setting (off by default) that steers the tractor so the implement's working point stays on the line, on AB lines, curves, contour passes and U-turns. It learns each tractor and implement pair as it works, and Tool › Type has a *Reset implement learning* button. Every stop it makes takes AutoSteer off with an alarm and a message; it never falls back to plain line guidance.
+- **Which distance is whose.** The light bar shows the tractor's distance from the line and, under it, the implement's.
+- **Realistic simulator.** A tick box on the simulator bar adds roll, pitch and side draft on average ground, and the simulator can send an implement GPS, so this can be tried without a tractor. The simulator never steers a real steer module.
+- **Data written for field trials.** The implement GPS day file records how far the implement is from its pass, so trials can be judged afterwards.
+- **Zeroing the roll by turning round**, for the implement and for the tractor.
+- **Show all lines**, **Quick AB** recording from the tractor or the implement, **Check for Updates** (Windows) that installs this fork's beta or stable release, and the tractor's tip speeds in PGN 229.
+- **Documentation:** this fork's `CLAUDE.md` and the pages in `Docs/` describe each of these in detail.
+
+## From Renato's fork
+
+The rest of this README is Renato's fork, which this one builds on.
 
 > [!TIP]
-> **Easier to read:** [the fork's documentation site](https://renatorgr.github.io/AgOpenWeb-Fork-Doc/) explains each of this fork's changes in short pages, with pictures, where to find it in the menus, and which ones are not in the beta yet. This README lists the same changes in full.
+> **Easier to read:** [Renato's documentation site](https://renatorgr.github.io/AgOpenWeb-Fork-Doc/) explains his fork's changes in short pages, with pictures. It does not cover what this fork adds.
 
 - It adds a **sprayer readout**: boom pressure, flow and alarms from the sprayer's machine module, shown in a strip above the section buttons.
 - It also carries [some changes that the official version doesn't have yet](#other-changes-in-this-fork).
@@ -368,7 +388,7 @@ So a bug report holds the numbers without a screenshot of each result, with a po
 
 ## Download
 
-Get the [Beta build of this fork](https://github.com/renatorgr/AgOpenWeb/releases/tag/beta).
+Get the [Beta build of this fork](https://github.com/customfordfan/claudesteer/releases/tag/beta).
 
 - It has the official Beta's files for Windows, Linux and Android (see "Download & run" below), but no macOS `.dmg`. The macOS row of that table is for the official build only: on a Mac, build this fork from source (see "Building from source" below).
 - Its title shows when it was built and from which commit.
