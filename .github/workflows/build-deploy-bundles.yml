@@ -23,6 +23,9 @@ name: Build Deployment Bundles
 #   - workflow_dispatch: build on demand, then by the `publish` input:
 #       beta (default) — refresh the rolling "beta" prerelease now from the default branch
 #                        (default branch only);
+#       stable            — refresh the rolling "stable" release from the commit this run is on (pick the
+#                           branch or tag in the Run workflow box: the build you have tested). It is what the
+#                           app's "Check for updates" offers as Stable;
 #       release           — publish the Release named by `release_tag`;
 #       none              — just upload build artifacts (a dry run — no Release).
 # renatorgr fork: there is no daily schedule here; the beta is only rebuilt when someone runs
@@ -38,7 +41,7 @@ on:
       publish:
         description: 'What to publish after building'
         type: choice
-        options: [beta, release, none]
+        options: [beta, stable, release, none]
         default: beta
       release_tag:
         description: 'Release tag (e.g. v26.6.7) — only for publish = release'
@@ -350,6 +353,16 @@ jobs:
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "beta=true" >> "$GITHUB_OUTPUT"
             echo "banner=> ⚠️ Unversioned prerelease of the latest \`${DEFAULT_BRANCH}\` (${TRIGGER} build of [\`${SHORT_SHA}\`](${REPO_URL}/commit/${GITHUB_SHA})) — may be unstable." >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$PUBLISH" = "stable" ]; then
+            # Rolling stable: one reused "stable" tag/release, refreshed on purpose from the ref this
+            # run was started on (the build the owner has tested), never by a schedule. It carries the
+            # same files as the beta; the app's update button reads it. `beta=true` below only means
+            # "rolling tag": the old one is deleted first, and no per-PR notes are generated.
+            echo "tag=stable" >> "$GITHUB_OUTPUT"
+            echo "name=Stable ($(date -u +'%Y-%m-%d') · ${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "beta=true" >> "$GITHUB_OUTPUT"
+            echo "banner=> ✅ The build chosen as stable (\`${GITHUB_REF_NAME}\`, [\`${SHORT_SHA}\`](${REPO_URL}/commit/${GITHUB_SHA}))." >> "$GITHUB_OUTPUT"
           else
             if [ "$EVENT" = "workflow_dispatch" ]; then
               if [ -z "$RELEASE_TAG" ]; then
@@ -394,12 +407,13 @@ jobs:
         run: find dist -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.dmg' -o -name '*.apk' \)
 
       # The beta reuses one tag/release; delete the prior one so assets don't accumulate.
-      - name: Refresh rolling beta
+      - name: Refresh rolling beta or stable
         if: steps.meta.outputs.beta == 'true'
         run: |
-          gh release delete beta --yes --cleanup-tag || true
+          gh release delete "$TAG" --yes --cleanup-tag || true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
 
       - name: Publish Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4, pinned: this step can publish releases

@@ -250,6 +250,11 @@ public static class BackendServices
             sp.GetRequiredService<IUiDispatcher>(), sp.GetRequiredService<IUiTimerFactory>(),
             logs: sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
 
+        // The app menu's "Check for updates": looks on GitHub only when asked, downloads, checks and swaps the
+        // files (Windows launcher only; fork only).
+        services.AddSingleton(sp => new AgOpenWeb.Services.Update.UpdateService(
+            logs: sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+
         // The Fork Extras page's switches: saved per computer, put in force at the start (fork only).
         services.AddSingleton<AgOpenWeb.Services.Extras.ForkExtrasService>();
 
