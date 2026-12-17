@@ -17,18 +17,6 @@
     <RuntimeIdentifiers>android-arm;android-arm64;android-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
-  <!-- Fork only (renatorgr/AgOpenWeb): the fork's app is an app of its own on Android, installed beside the
-       official one with its own data folder (Android/data/com.agopenweb.android.fork/files/AgOpenWeb), and named
-       "AgOpenWeb (fork)" in the app list and the installer. With the official ID and another signing key, Android
-       refused to install the fork's APK over the official app, and the only way was to uninstall it, which deletes
-       its folder with the fields. Set here, after the official values above, so the later value wins and the
-       official lines (beside the version a release bumps) stay as they are for the daily sync. At a sync keep
-       this group. Tests: ForkNameTests. -->
-  <PropertyGroup>
-    <ApplicationId>com.agopenweb.android.fork</ApplicationId>
-    <ApplicationTitle>AgOpenWeb (fork)</ApplicationTitle>
-  </PropertyGroup>
-
   <ItemGroup>
     <!-- Native libSkiaSharp for the server's imagery work (same version as RemoteServer's
          SkiaSharp). -->

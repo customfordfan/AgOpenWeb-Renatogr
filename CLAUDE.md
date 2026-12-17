@@ -2104,24 +2104,12 @@ press, and on a click with no pointer, `detail` 0: Enter on the focused link, a 
 `css/fork-extras.css`), and *With changes not in the official version*. Every title says
 `AgOpenWeb (fork)`: the page's `<title>` (a browser tab on another device), the desktop window's
 (`LauncherEntry.WindowTitle`), the desktop supervisor page's title and heading (`ConsolePage`), the Android app's name under
-its icon and in the recent apps (`MainActivity`'s `Label`), its name in the app list and the installer (`ApplicationTitle`),
-the Android host's notification and its channel (`BackendService`), the iOS app's name
+its icon and in the recent apps (`MainActivity`'s `Label`; the Android csproj's `ApplicationTitle` is left as official's, as
+it sits on the line beside the version a release bumps, and the daily sync would conflict there), the Android host's
+notification and its channel (`BackendService`), the iOS app's name
 (`ApplicationTitle` in `AgOpenWeb.iOS.csproj`, two lines from its version) and the installed page's names
 (`manifest.webmanifest`, read as JSON by the test). It has no Fork Extras switch:
 it says which build this is, whatever is switched off. At a sync keep the fork's on those lines. Tests: `ForkNameTests`.
-
-**The Android app is an app of its own** (17 Dec 2026): `ApplicationId` `com.agopenweb.android.fork` and `ApplicationTitle`
-`AgOpenWeb (fork)`, in a `PropertyGroup` of their own after the official one in `AgOpenWeb.Android.csproj` (MSBuild takes
-the last value; the official lines sit beside the version a release bumps, so the daily sync merges them untouched). With
-the official app's ID, and signed with the runner's throwaway debug key (the fork had no `ANDROID_KEYSTORE_BASE64`
-secret), the fork's APK would not install over the official app, and a tester was told to uninstall it, which deletes its
-folder with every field; nor would one beta install over the one before. Now the fork's app installs beside the official
-one with its own folder (`Android/data/com.agopenweb.android.fork/files/AgOpenWeb`; fields come across by copying the
-folder from a computer), and the fork's beta is signed with the fork's own key (secrets `ANDROID_KEYSTORE_BASE64` and
-`ANDROID_KEYSTORE_PASSWORD`, alias `agopenweb`): `build-deploy-bundles.yml` stops in this repository when they are not set,
-rather than ship an APK that would not install over the last one, and so does a key that is not the fork's (the certificate's SHA-256 is pinned in the job, `FORK_CERT_SHA256`, and checked on the keystore before the build and on the APK after it; a key replaced on purpose is a change of that line: Sourcery on fork #694, another valid keystore in the secret would have shipped), and CI checks the APK's ID (`build-and-release.yml`,
-*The APK is the fork's own app*, and the beta's own build): the whole ID, read from the manifest's `package`
-(`Tools/apk-package-id.py`), never a piece of it (Sourcery on fork #694: `com.agopenweb.android.fork.debug` passed).
 
 ## ISOBUS virtual terminal (VT card)
 The VT cards show ISOBUS implements' own screens. `Shared/AgOpenWeb.VirtualTerminal`
