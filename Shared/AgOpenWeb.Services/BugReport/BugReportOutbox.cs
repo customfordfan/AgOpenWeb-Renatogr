@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -53,7 +54,19 @@ public sealed class BugReportOutbox
     private readonly Uri _endpoint;
     private readonly HttpClient _http;
     private readonly Func<DateTime> _utcNow;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    // Fork only: one pass at a time in each reports folder, whichever outbox runs it: on Android and iOS the process
+    // outlives the backend, and the next backend's outbox started its pass while the last one's was still sending
+    // (Sourcery on fork #693). Kept by the folder's full path, as the app names it.
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _gate;
+    // Fork only: a sidecar is written by Enqueue (a screen's command) while a pass may hold the one it read, so each
+    // write and each removal is made under this, by every outbox in the process, and a pass removes or rewrites a
+    // sidecar only while it is still the one it read (Sourcery on fork #693).
+    private static readonly object Files = new();
+    // Fork only: the dumps a pass is sending now, by full path, in every outbox of the process (under Files). One on its
+    // way is not queued again: Enqueue rewrites its contact.txt, so the zip changed under the upload, and the service,
+    // which tells a report by its zip's end, took the next try for another report (Sourcery on fork #693).
+    private static readonly HashSet<string> Sending = new(StringComparer.Ordinal);
     private readonly Func<string, string?>? _whyNotToOwnService;
 
     /// <summary>The most a report may be: the services' own limit (Tools/bugreport-worker, <c>MAX_BYTES</c>, 50 MB,
@@ -68,6 +81,7 @@ public sealed class BugReportOutbox
         Uri? endpoint = null, Func<DateTime>? utcNow = null, Func<string, string?>? whyNotToOwnService = null)
     {
         _dir = reportsDirectory;
+        _gate = Gates.GetOrAdd(Path.GetFullPath(reportsDirectory), _ => new SemaphoreSlim(1, 1));
         _whyNotToOwnService = whyNotToOwnService;
         _endpoint = endpoint ?? DefaultEndpoint;
         _http = handler != null ? new HttpClient(handler) : new HttpClient();
@@ -101,24 +115,30 @@ public sealed class BugReportOutbox
 
     /// <summary>Queue a dump (a zip in the reports directory) to send now. Fork only:
     /// <paramref name="endpoint"/> sends it to another service than the outbox's (kept with it,
-    /// so a retry after a restart goes there too).</summary>
-    public void Enqueue(string zipName, BugReportMeta meta, Uri? endpoint = null)
+    /// so a retry after a restart goes there too). Returns false, and changes nothing, when a pass is sending that
+    /// dump now (fork only): its result tells how it went.</summary>
+    public bool Enqueue(string zipName, BugReportMeta meta, Uri? endpoint = null)
     {
         if (zipName != Path.GetFileName(zipName) || !File.Exists(Path.Combine(_dir, zipName)))
             throw new FileNotFoundException("No such bug report", zipName);
         string zipPath = Path.Combine(_dir, zipName);
         RefuseTooLarge(zipPath);
-        WriteContact(zipPath, meta.Email.Trim());
-        RefuseTooLarge(zipPath); // with the email in it too (Sourcery on fork #646)
-        Directory.CreateDirectory(OutboxDir);
-        var now = _utcNow();
-        Save(new Entry
+        lock (Files)
         {
-            Zip = zipName, Title = meta.Title, Description = meta.Description,
-            GitHub = meta.GitHub, Language = meta.Language,
-            Endpoint = endpoint?.AbsoluteUri ?? "",
-            CreatedUtc = now, NextAttemptUtc = now,
-        });
+            if (Sending.Contains(Path.GetFullPath(zipPath))) return false;
+            WriteContact(zipPath, meta.Email.Trim());
+            RefuseTooLarge(zipPath); // with the email in it too (Sourcery on fork #646)
+            Directory.CreateDirectory(OutboxDir);
+            var now = _utcNow();
+            Save(new Entry
+            {
+                Zip = zipName, Title = meta.Title, Description = meta.Description,
+                GitHub = meta.GitHub, Language = meta.Language,
+                Endpoint = endpoint?.AbsoluteUri ?? "",
+                CreatedUtc = now, NextAttemptUtc = now,
+            });
+        }
+        return true;
     }
 
     /// <summary>Send every queued report that is due. Returns each one's result (zip name →
@@ -135,13 +155,27 @@ public sealed class BugReportOutbox
         {
             foreach (var path in Directory.GetFiles(OutboxDir, "*.json").OrderBy(p => p, StringComparer.Ordinal))
             {
-                Entry? e;
-                try { e = JsonSerializer.Deserialize<Entry>(File.ReadAllText(path), Json); }
-                catch (Exception) { e = null; }
+                Entry? e = null;
+                string? read = null; // kept when it does not read as an entry, so a sidecar written again meanwhile stays
+                lock (Files)
+                {
+                    try { read = File.ReadAllText(path); e = JsonSerializer.Deserialize<Entry>(read, Json); }
+                    catch (Exception) { e = null; }
+                }
                 var zip = Path.Combine(_dir, e?.Zip ?? "");
                 if (e == null || e.Zip.Length == 0 || !File.Exists(zip))
                 {
-                    Remove(path); // the reporter deleted the zip, or the sidecar is unreadable
+                    RemoveIfStill(path, read); // the reporter deleted the zip, or the sidecar is unreadable
+                    continue;
+                }
+                // Asked whether due or not: an earlier build's entry for the official service waiting out its backoff
+                // is taken out at the first pass, not at its next try (Sourcery on fork #693).
+                if (e.Endpoint.Length == 0 && _whyNotToOwnService?.Invoke(zip) is { } why)
+                {
+                    // Sent again meanwhile (to the service that takes it): the new entry stands, and its own pass says
+                    // how it went, so nothing is told of the one refused.
+                    if (RemoveIfStill(path, read))
+                        results.Add((e.Zip, new BugReportSendResult(BugReportOutcome.Rejected, Message: why)));
                     continue;
                 }
                 var now = _utcNow();
@@ -150,28 +184,36 @@ public sealed class BugReportOutbox
                 if (!due) continue;
                 e.LastAttemptUtc = now;
 
-                if (e.Endpoint.Length == 0 && _whyNotToOwnService?.Invoke(zip) is { } why)
+                string sending = Path.GetFullPath(zip);
+                lock (Files)
                 {
-                    Remove(path);
-                    results.Add((e.Zip, new BugReportSendResult(BugReportOutcome.Rejected, Message: why)));
-                    continue;
+                    if (!StillThere(path, read!)) continue; // queued again since it was read: the next pass sends that
+                    Sending.Add(sending);
                 }
-                var r = await PostAsync(zip, e, ct).ConfigureAwait(false);
-                if (r.Outcome == BugReportOutcome.Retry)
+                BugReportSendResult r;
+                // Kept as sending until its sidecar is removed or holds its next try: let go after the post, the same
+                // zip sent again in between wrote a sidecar of its own, which the removal left, and a later pass sent
+                // the report a second time (Sourcery on fork #693).
+                try
                 {
-                    e.Attempts++;
-                    if (now - e.CreatedUtc >= GiveUpAfter)
+                    r = await PostAsync(zip, e, ct).ConfigureAwait(false);
+                    if (r.Outcome == BugReportOutcome.Retry)
                     {
-                        Remove(path);
-                        r = new BugReportSendResult(BugReportOutcome.Rejected, Message: "Gave up after 14 days: " + r.Message);
+                        e.Attempts++;
+                        if (now - e.CreatedUtc >= GiveUpAfter)
+                        {
+                            RemoveIfStill(path, read);
+                            r = new BugReportSendResult(BugReportOutcome.Rejected, Message: "Gave up after 14 days: " + r.Message);
+                        }
+                        else
+                        {
+                            e.NextAttemptUtc = now + Backoff[Math.Min(e.Attempts, Backoff.Length) - 1];
+                            SaveIfStill(path, read!, e);
+                        }
                     }
-                    else
-                    {
-                        e.NextAttemptUtc = now + Backoff[Math.Min(e.Attempts, Backoff.Length) - 1];
-                        Save(e);
-                    }
+                    else RemoveIfStill(path, read);
                 }
-                else Remove(path);
+                finally { lock (Files) Sending.Remove(sending); }
                 results.Add((e.Zip, r));
             }
         }
@@ -207,6 +249,39 @@ public sealed class BugReportOutbox
 
     private void Save(Entry e) =>
         AtomicJsonFile.WriteJson(Path.Combine(OutboxDir, e.Zip + ".json"), e, Json);
+
+    // Fork only: a pass removes a sidecar, or writes its next try into it, only while it is still the one the pass
+    // read (read null: its text could not be read, and it goes only while it still cannot be). Written again by
+    // Enqueue meanwhile (the same zip sent again), the newer entry is left for the next pass: removed, a report sent
+    // again to Renato's service as an earlier build's entry for the official one was refused was never sent
+    // (Sourcery on fork #693).
+    internal static bool RemoveIfStill(string path, string? read)
+    {
+        lock (Files)
+        {
+            if (read != null ? !StillThere(path, read) : Readable(path)) return false;
+            Remove(path);
+            return true;
+        }
+    }
+
+    private void SaveIfStill(string path, string read, Entry e)
+    {
+        lock (Files)
+            if (StillThere(path, read)) Save(e);
+    }
+
+    private static bool StillThere(string path, string read)
+    {
+        try { return File.ReadAllText(path) == read; }
+        catch (Exception) { return false; }
+    }
+
+    private static bool Readable(string path)
+    {
+        try { File.ReadAllText(path); return true; }
+        catch (Exception) { return false; }
+    }
 
     private async Task<BugReportSendResult> PostAsync(string zipPath, Entry e, CancellationToken ct)
     {

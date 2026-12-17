@@ -211,6 +211,13 @@ jobs:
     needs: changed
     if: needs.changed.outputs.build == 'true'
     runs-on: ubuntu-26.04
+    env:
+      # renatorgr fork: the SHA-256 of the certificate every beta of the fork is signed with (the key behind the
+      # ANDROID_KEYSTORE_BASE64 secret, alias agopenweb). Android installs a beta over the one before only when both
+      # are signed with the same certificate; otherwise the only way is to uninstall, which deletes the app's folder
+      # with the fields. So a keystore or an APK with another certificate stops the build. A key replaced on purpose
+      # (lost) is a change of this line, made knowing that every tablet then has to uninstall.
+      FORK_CERT_SHA256: "27:92:1A:B9:E4:D3:B1:A6:76:A0:F6:84:A9:71:E6:8D:06:85:CD:D7:F2:70:9B:FE:0A:5E:3C:9C:83:7E:FA:BA"
     steps:
       - uses: actions/checkout@v7
 
@@ -255,6 +262,13 @@ jobs:
             echo "path=$RUNNER_TEMP/agopenweb-release.keystore" >> "$GITHUB_OUTPUT"
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
+            # renatorgr fork: the fork's APK is signed with the fork's own key, so each beta installs over the one
+            # before and keeps the fields. Signed with a throwaway debug key it would not, and the only way would be
+            # to uninstall, which deletes the app's folder with the fields. So here a missing secret stops the build.
+            if [ "${{ github.repository }}" = "renatorgr/AgOpenWeb" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 secret not set. The fork's APK must be signed with the fork's own key (Settings > Secrets and variables > Actions: ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD, alias agopenweb)."
+              exit 1
+            fi
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — APK signed with the runner's ephemeral debug key (won't update over differently-signed installs)."
           fi
@@ -281,6 +295,14 @@ jobs:
             exit 1
           fi
           echo "OK: store password valid and alias 'agopenweb' present."
+          # renatorgr fork: the key must be the fork's own (FORK_CERT_SHA256, the job's env): another valid keystore in
+          # the secret would sign a beta that does not install over the last one.
+          if [ "${{ github.repository }}" = "renatorgr/AgOpenWeb" ]; then
+            CERT=$(keytool -list -v -keystore "$KS" -storepass "$KS_PASS" -alias agopenweb 2>/dev/null | awk '/SHA256:/ { print $2; exit }')
+            [ "$CERT" = "$FORK_CERT_SHA256" ] \
+              || { echo "::error::The keystore's certificate (SHA-256 ${CERT:-not read}) is not the fork's ($FORK_CERT_SHA256): a beta signed with it would not install over the last one."; exit 1; }
+            echo "OK: the keystore's certificate is the fork's."
+          fi
 
       - name: Build Android APK
         env:
@@ -303,6 +325,17 @@ jobs:
           APK=$(find publish/android -type f -name "*-Signed.apk" | head -1)
           [ -n "$APK" ] || { echo "No signed APK found!"; exit 1; }
           cp "$APK" dist/agopenweb-android.apk
+          # renatorgr fork: the fork's app has an ID of its own, so it installs beside the official app (see the
+          # Android csproj). The whole ID is read from the APK's manifest and compared, never a piece of it.
+          if [ "${{ github.repository }}" = "renatorgr/AgOpenWeb" ]; then
+            ID=$(python3 Tools/apk-package-id.py dist/agopenweb-android.apk) || { echo "::error::The APK's app ID can't be read."; exit 1; }
+            [ "$ID" = "com.agopenweb.android.fork" ] \
+              || { echo "::error::The APK installs as $ID, not as the fork's own app (com.agopenweb.android.fork)."; exit 1; }
+            # And it is signed with the fork's key, and that one only (its v1 signature: minSdk 23 keeps it).
+            CERTS=$(keytool -printcert -jarfile dist/agopenweb-android.apk 2>/dev/null | awk '/SHA256:/ { print $2 }' | sort -u)
+            [ "$CERTS" = "$FORK_CERT_SHA256" ] \
+              || { echo "::error::The APK is signed with ${CERTS:-no certificate read}, not with the fork's key ($FORK_CERT_SHA256): it would not install over the last beta."; exit 1; }
+          fi
 
       - name: Upload bundle artifact
         uses: actions/upload-artifact@v7

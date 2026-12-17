@@ -63,8 +63,9 @@ log (dashboard → Workers → `agopenweb-bugreports` → Logs) shows each start
 
 ## Renato's version (fork only)
 
-renatorgr/AgOpenWeb has its own service: the app's *Renato (this version)* sends there
-(`app.bugReport.sendFork`). `src/fork-reports.js`, config `wrangler.fork.toml`.
+renatorgr/AgOpenWeb has its own service: the app's *Send Report* always sends there
+(`app.bugReport.sendFork`; the official service above takes only builds of the official repository, so the fork's app
+never sends to it). `src/fork-reports.js`, config `wrangler.fork.toml`.
 
 - The issue is opened on the fork, as `reports.js` opens it on the official repository.
 - The dump is not kept in R2: R2 and Cloudflare Access ask for a payment method even on the
