@@ -54,6 +54,7 @@ public class ImplementSteerTurnRigTests
     private List<GpsCycleResult> _results = null!;
     private TestClock _clock = null!;
     private PipelineIntents _intents = null!;
+    private bool _withPlanner;
 
     [SetUp]
     public void SetUp()
@@ -88,7 +89,8 @@ public class ImplementSteerTurnRigTests
                 new YouTurnPathingService(NullLogger<YouTurnPathingService>.Instance, c),
                 NullLogger<YouTurnStateMachine>.Instance, c),
             Substitute.For<IAudioService>(), _intents = new PipelineIntents(), new GpsHeadingFusionService(c),
-            NullLogger<GpsPipelineService>.Instance, c, new PositionEstimator());
+            NullLogger<GpsPipelineService>.Instance, c, new PositionEstimator(),
+            _withPlanner ? new TurnPlannerService(NullLogger<TurnPlannerService>.Instance, inline: true) : null);
         _plane = new LocalPlane(Start, new SharedFieldProperties());
         _pipeline.SetLocalPlane(_plane);
         _pipeline.SynchronousMode = true;
@@ -256,6 +258,32 @@ public class ImplementSteerTurnRigTests
             Assert.That(forImplement.MeanM, Is.LessThanOrEqualTo(tractorOnly.MeanM), "mean: never worse than tractor-only");
             Assert.That(forImplement.P95M, Is.LessThanOrEqualTo(tractorOnly.P95M), "p95: never worse than tractor-only");
             Assert.That(forImplement.AfterP95M, Is.LessThanOrEqualTo(tractorOnly.AfterP95M), "on the next pass: never worse");
+        });
+    }
+
+    [Test]
+    public void Out_of_a_planner_turn_the_drill_settles_on_the_next_pass_and_does_not_swing_past_it()
+    {
+        // T, 17 Dec 2026: with steering for the implement, coming out of a U-turn onto the line the tractor swung past
+        // it and took the neighbouring line. The search planner hands the turn over slanting, so the drill's target
+        // path read onto the line jumped by metres; the drill swung 60 cm past the line and back (95 cm in the worst
+        // case) where tractor-only settles within 8 cm.
+        Run tractorOnly, forImplement;
+        try
+        {
+            _withPlanner = true;
+            TearDown(); SetUp();
+            tractorOnly = Drive(false);
+            TearDown(); SetUp();
+            forImplement = Drive(true);
+        }
+        finally { _withPlanner = false; }
+        TestContext.Out.WriteLine($"next pass p95: tractor-only {tractorOnly.AfterP95M * 100:F1} cm, for the implement {forImplement.AfterP95M * 100:F1} cm");
+        Assert.Multiple(() =>
+        {
+            Assert.That(tractorOnly.Completed && forImplement.Completed, "both turns made");
+            Assert.That(forImplement.Stopped, Is.Null, "no stop");
+            Assert.That(forImplement.AfterP95M, Is.LessThanOrEqualTo(0.15), "settled on the next pass");
         });
     }
 

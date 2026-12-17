@@ -262,7 +262,12 @@ public sealed class PlannedPathTarget
             if (idx < from) continue;
             double st = line.Project(_we[j], _wn[j], ref hint, out double lat);
             line.PointAt(st, out _, out _, out double h);
-            _sig[m] = m > 0 && st < _sig[m - 1] ? _sig[m - 1] : st;
+            // A path that comes in slanting (a planned turn handed over while the working point is still metres to one
+            // side) has working points that project onto the line at one station, or back along it. The target read
+            // between them jumps by metres and swung the drill past the line and onto the next pass: such a path gives
+            // no target, and the line is steered as after any other path the target does not fit.
+            if (m > 0 && !(st > _sig[m - 1] + 1e-3)) return false;
+            _sig[m] = st;
             _lat[m] = lat;
             _dh[m] = ChainModel.Wrap(_wh[j] - h);
             m++;
