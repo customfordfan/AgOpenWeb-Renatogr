@@ -192,7 +192,7 @@ public partial class MainViewModel
         // Add curve point if curve recording is active
         if (CurrentABCreationMode == ABCreationMode.Curve)
         {
-            AddCurvePoint(pivotE, pivotN, pivotHeading);
+            if (_implementGps.TryRecordingPoint(_toolPositionService.Pose, pivotE, pivotN, pivotHeading, out var rec, Services.Implement.RecordingUse.EachFix)) AddCurvePoint(rec.Easting, rec.Northing, rec.HeadingDeg);
         }
 
         // Add contour point if contour recording is active

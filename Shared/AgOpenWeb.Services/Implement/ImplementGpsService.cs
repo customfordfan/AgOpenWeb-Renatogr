@@ -10,6 +10,8 @@ using AgOpenWeb.Models.Calibration;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Models.GPS;
 using AgOpenWeb.Models.State;   // GpsCycleResult
+using AgOpenWeb.Models.Track;   // RecordingPoint
+using AgOpenWeb.Models.Base;   // GeoCoord
 using AgOpenWeb.Models.Tool;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Threading;
@@ -209,6 +211,7 @@ public sealed class ImplementGpsService : IDisposable
         _sectionControl = sectionControl;
         _dispatcher = uiDispatcher;
         _logger = logger;
+        Recording = new RecordingPointPicker(() => _view);
         _statusTimer = uiTimerFactory.Create();
         _statusTimer.Interval = StatusInterval;
         _statusTimer.Tick += (_, _) => StatusTick();
@@ -320,6 +323,39 @@ public sealed class ImplementGpsService : IDisposable
             OwnerThread.Assert(_dispatcher, "The implement GPS's roll zero");
             return _turnZero.Step != RollTurnStep.Idle;
         }
+    }
+
+    /// <summary>Which point new AB lines and curves are recorded from (fork only; <c>track.recordPoint</c>).</summary>
+    public RecordingPointPicker Recording { get; }
+
+    /// <summary>The point a line is recorded from now: the tractor's as given or, when the implement's is chosen, its
+    /// working centre. False, and the operator told as <paramref name="use"/> says, when the implement's is chosen and
+    /// not known: the tractor's is never put in its place. Host loop.</summary>
+    public bool TryRecordingPoint(ToolPose tool, double easting, double northing, double headingDeg, out RecordingFix fix,
+        RecordingUse use = RecordingUse.Point)
+    {
+        OwnerThread.Assert(_dispatcher, "The implement GPS's recording point");
+        bool got = Recording.TryGet(tool, easting, northing, headingDeg, out var e, out var n, out var h, out var why);
+        fix = new RecordingFix(e, n, h);
+        if (got) { if (use == RecordingUse.EachFix) Recording.ShouldTellGap(true); return true; }
+        if (use == RecordingUse.APlus) FailureReported?.Invoke($"{why} - cannot create A+ line");
+        else if (use == RecordingUse.EachFix) { if (Recording.ShouldTellGap(false)) FailureReported?.Invoke($"{why} - no points are recorded until it is"); }
+        else if (use == RecordingUse.Point) FailureReported?.Invoke(why!);
+        return false;
+    }
+
+    /// <summary>Drive AB: the point to set (with its latitude and longitude) as <see cref="TryRecordingPoint(ToolPose, double, double, double, out RecordingFix, RecordingUse)"/>.</summary>
+    public bool TryRecordingPoint(ToolPose tool, ref Position point)
+    {
+        if (!TryRecordingPoint(tool, point.Easting, point.Northing, point.Heading, out var fix)) return false;
+        if (Recording.Choice != RecordingPoint.Implement) return true;
+        point = point with { Easting = fix.Easting, Northing = fix.Northing, Heading = fix.HeadingDeg };
+        if (_plane is { } plane)
+        {
+            var wgs = plane.ConvertGeoCoordToWgs84(new GeoCoord(fix.Northing, fix.Easting));
+            point = point with { Latitude = wgs.Latitude, Longitude = wgs.Longitude };
+        }
+        return true;
     }
 
     /// <summary>Something the operator must be told (a toast), on the host loop. The view model shows it.</summary>

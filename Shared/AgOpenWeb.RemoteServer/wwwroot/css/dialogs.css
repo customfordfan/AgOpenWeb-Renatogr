@@ -116,6 +116,8 @@
 .qab-heading .cfg-num { width: 80px; }
 .qab-side { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 4px; color: var(--text-muted); font: 600 12px system-ui, sans-serif; }
+.qab-point { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px;
+  color: var(--text-muted); font: 600 13px system-ui, sans-serif; }
 .ln-seg-v { flex-direction: column; }
 .ln-seg-v .ln-segbtn { padding: 6px 14px; }
 .ll-pt { margin-top: 10px; }

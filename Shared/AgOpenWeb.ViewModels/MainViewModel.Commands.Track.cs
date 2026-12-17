@@ -260,17 +260,18 @@ public partial class MainViewModel
         StartCurveRecordingCommand = new RelayCommand(() =>
         {
             State.UI.CloseDialog();
+            var v0 = State.Vehicle; // the cycle's pivot, as the points that follow (AgOpenGPS ptAa = pivotAxlePos)
+            if (!_implementGps.TryRecordingPoint(_toolPositionService.Pose, v0.Easting, v0.Northing, v0.Heading, out var first)) return; // implement chosen, not known
             _recordingPivot = false;
             CurrentABCreationMode = ABCreationMode.Curve;
             _recordedCurvePoints.Clear();
             _lastCurvePoint = null;
 
             // Capture first point immediately at current position
-            var v0 = State.Vehicle; // the cycle's pivot, as the points that follow (AgOpenGPS ptAa = pivotAxlePos)
             if (v0.Easting != 0 || v0.Northing != 0)
             {
-                var headingRadians = v0.Heading * Math.PI / 180.0;
-                var firstPoint = new Vec3(v0.Easting, v0.Northing, headingRadians);
+                var headingRadians = first.HeadingDeg * Math.PI / 180.0;
+                var firstPoint = new Vec3(first.Easting, first.Northing, headingRadians);
                 _recordedCurvePoints.Add(firstPoint);
                 _lastCurvePoint = firstPoint;
 
@@ -295,11 +296,11 @@ public partial class MainViewModel
             // The curve runs to where B was pressed, not to the last point recorded up to a metre
             // before it (AgOpenGPS records every fix, so its last point is the B press).
             var v = State.Vehicle;
-            if ((v.Easting != 0 || v.Northing != 0) && _recordedCurvePoints.Count > 0)
+            if ((v.Easting != 0 || v.Northing != 0) && _recordedCurvePoints.Count > 0 && _implementGps.TryRecordingPoint(_toolPositionService.Pose, v.Easting, v.Northing, v.Heading, out var end, Services.Implement.RecordingUse.Quiet))
             {
                 var lastRec = _recordedCurvePoints[^1];
-                if (Math.Sqrt(Math.Pow(v.Easting - lastRec.Easting, 2) + Math.Pow(v.Northing - lastRec.Northing, 2)) >= 0.3)
-                    _recordedCurvePoints.Add(new Vec3(v.Easting, v.Northing, v.Heading * Math.PI / 180.0));
+                if (Math.Sqrt(Math.Pow(end.Easting - lastRec.Easting, 2) + Math.Pow(end.Northing - lastRec.Northing, 2)) >= 0.3)
+                    _recordedCurvePoints.Add(new Vec3(end.Easting, end.Northing, end.HeadingDeg * Math.PI / 180.0));
             }
 
             // Need at least 3 points for a valid curve
@@ -540,14 +541,8 @@ public partial class MainViewModel
                 // The pivot the cycle wrote (AgOpenGPS btnALine/btnBLine take pivotAxlePos), not
                 // the 5 Hz status mirror, which sat up to 200 ms behind the tractor.
                 var v = State.Vehicle;
-                pointToSet = new Position
-                {
-                    Latitude = v.Latitude,
-                    Longitude = v.Longitude,
-                    Easting = v.Easting,
-                    Northing = v.Northing,
-                    Heading = v.Heading
-                };
+                pointToSet = new Position { Latitude = v.Latitude, Longitude = v.Longitude, Easting = v.Easting, Northing = v.Northing, Heading = v.Heading };
+                if (!_implementGps.TryRecordingPoint(_toolPositionService.Pose, ref pointToSet)) return; // implement chosen, not known: no point set
                 _logger.LogDebug($"[SetABPointCommand] DriveAB - GPS position: E={Easting:F2}, N={Northing:F2}");
             }
             else if (CurrentABCreationMode == ABCreationMode.DrawAB && param is Position mapPos)
@@ -1570,8 +1565,9 @@ public partial class MainViewModel
             ReportFailure("No GPS position - cannot create A+ line");
             return;
         }
-        double deg = headingDeg is double h && double.IsFinite(h) ? WrapDegrees(h) : v.Heading;
-        var (e, n) = ShiftRight(v.Easting, v.Northing, deg * Math.PI / 180.0, RefSideOffset());
+        if (!_implementGps.TryRecordingPoint(_toolPositionService.Pose, v.Easting, v.Northing, v.Heading, out var at, Services.Implement.RecordingUse.APlus)) return;
+        double deg = headingDeg is double h && double.IsFinite(h) ? WrapDegrees(h) : WrapDegrees(at.HeadingDeg);
+        var (e, n) = ShiftRight(at.Easting, at.Northing, deg * Math.PI / 180.0, RefSideOffset());
         var track = AddABTrack($"A+ {DateTime.Now:HH:mm}", e, n, deg);
         StatusMessage = $"A+ line '{track.Name}' created at heading {deg:F1}";
     }
