@@ -29,7 +29,8 @@ public class ImplementAntennaSettingsTests
         {
             int at = html.IndexOf("id=\"" + id + "\"", StringComparison.Ordinal);
             Assert.That(at, Is.GreaterThan(tool), id + " is in the Tool panel");
-            Assert.That(html[at..Math.Min(html.Length, at + 120)], Does.Contain("data-unit=\"m\""), id + " follows the unit setting");
+            Assert.That(html, Does.Contain("id=\"" + id + "-ft\""), id + " has a feet box");
+            Assert.That(html, Does.Contain("id=\"" + id + "-in\""), id + " has an inches box");
         }
         foreach (var gone in new[] { "nio-impl-h", "nio-impl-r", "nio-impl-b\"" })
             Assert.That(html, Does.Not.Contain("id=\"" + gone), gone + " is no longer in Network IO");
@@ -39,7 +40,7 @@ public class ImplementAntennaSettingsTests
     public void The_measures_follow_metric_and_imperial_and_are_sent_in_metres_and_the_box_gives_a_reminder()
     {
         string shown = Node("""
-            const el = id => els[id] ??= { id, textContent: '', value: '', checked: false, hidden: false, style: {}, dataset: {}, listeners: {},
+            const el = id => els[id] ??= { id, textContent: '', value: '', checked: false, hidden: false, parentElement: {}, style: {}, dataset: {}, listeners: {},
               addEventListener(t, f) { (this.listeners[t] ??= []).push(f); }, getAttribute() { return null },
               querySelector(q) { return el(id + ' ' + q); }, querySelectorAll() { return []; } };
             const els = {};
@@ -52,19 +53,20 @@ public class ImplementAntennaSettingsTests
             globalThis.cfgSend = (k, v) => sent.push(k + ':' + v);
             const core = SRC_CORE.slice(SRC_CORE.indexOf('const UNIT_DEFS'), SRC_CORE.indexOf('applyUnits();   // fill'));
             const net = SRC_NET;
-            const part = net.slice(net.indexOf('const iaH'), net.indexOf('// Tool › Hitch › Implement GPS antenna, drawn'))
+            const part = net.slice(net.indexOf('const IA_KEYS'), net.indexOf('// Tool › Hitch › Implement GPS antenna, drawn'))
               + net.slice(net.indexOf('function renderToolImplAntenna'), net.indexOf("// ---- The implement's roll zero by turning round: its own card"));
             eval(core + `
               let statusBar = { isMetric: true, implementGps: { antennaHeight: 3.2, antennaRight: -0.5, antennaBehindHitch: 2, trailed: true } };
               let iHoldControl = true, shownTitle = '';
               function showConfirm(t) { shownTitle = t; } function lnOpen() {} function populateToolCfg() {}
-              for (const i of ['tc-ia-h', 'tc-ia-r', 'tc-ia-b']) el(i).dataset.unit = 'm';
               ` + part + `
               renderToolImplAntenna();
-              out.push('m ' + iaH.value + ' ' + iaR.value + ' ' + iaB.value);
+              const sh = k => ia[k].m.parentElement.hidden + '/' + ia[k].ft.parentElement.hidden;
+              out.push('m ' + ia.h.m.value + ' ' + ia.r.m.value + ' ' + ia.b.m.value + ' ' + sh('h'));
               statusBar.isMetric = false; renderToolImplAntenna();
-              out.push('i ' + iaH.value + ' ' + iaR.value + ' ' + iaB.value);
-              iaH.value = '10.5'; for (const f of iaH.listeners.change) f();
+              out.push('i ' + ia.h.ft.value + "'" + ia.h.inch.value + ' ' + ia.r.ft.value + "'" + ia.r.inch.value + ' ' + ia.b.ft.value + "'" + ia.b.inch.value + ' ' + sh('h'));
+              ia.h.ft.value = '10'; ia.h.inch.value = '6'; for (const f of ia.h.ft.listeners.change) f();
+              ia.r.ft.value = '-1'; ia.r.inch.value = '7.5'; for (const f of ia.r.inch.listeners.change) f();
               out.push(sent.join('|'));
               const on = el('nio-impl-on'); for (const f of on.listeners.change) f({ target: { checked: false } });
               out.push('off:' + shownTitle);
@@ -75,9 +77,9 @@ public class ImplementAntennaSettingsTests
             """);
         Assert.That(shown.Split('\n'), Is.EqualTo(new[]
         {
-            "m 3.2 -0.5 2",
-            "i 10.5 -1.64 6.56",
-            "conn.implementGpsAntennaHeight:3.2",
+            "m 3.2 -0.5 2 false/true",
+            "i 10'6 -1'7.7 6'6.7 true/false",
+            "conn.implementGpsAntennaHeight:3.2|conn.implementGpsAntennaRight:-0.495",
             "off:",
             "on:Implement GPS: set the antenna measures",
         }));

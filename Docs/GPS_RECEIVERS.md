@@ -132,7 +132,7 @@ until that one is silent for 5 s. A second one (another board left in the Implem
 says so with its address. The same position arriving twice is taken once, and more than 50 a second are not taken.
 If another program already has the port, the app says so and tries again every 5 s.
 
-**The measures** (the three antenna measures are in Tool › Hitch › *Implement GPS antenna*, with the implement's other settings, shown with Implement GPS on, in the units the app is set to, feet or metres, and kept in metres; the rest are in Network IO › Implement GPS). Switching Implement GPS on in Network IO shows a reminder to set the antenna measures, with a button that opens Tool › Hitch:
+**The measures** (the three antenna measures are in Tool › Hitch › *Implement GPS antenna*, with the implement's other settings, shown with Implement GPS on, in the units the app is set to (only that system is shown: one box in metres, or a feet box and an inches box) and kept in metres; the rest are in Network IO › Implement GPS). Switching Implement GPS on in Network IO shows a reminder to set the antenna measures, with a button that opens Tool › Hitch:
 
 | Setting | What |
 |---|---|
