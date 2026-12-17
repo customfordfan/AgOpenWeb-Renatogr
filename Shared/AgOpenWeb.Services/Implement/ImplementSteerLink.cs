@@ -132,4 +132,34 @@ public sealed class ImplementSteerLink
         get { lock (_stops) return _learned; }
         set { lock (_stops) _learned = value; }
     }
+
+    private int _resets;
+
+    /// <summary>How many times the operator reset what was learned (the host loop's reset, read by the cycle). The
+    /// settings are replaced before the count goes up, so a cycle that reads the count first never builds from the
+    /// learning that was reset.</summary>
+    public int Resets => Volatile.Read(ref _resets);
+
+    /// <summary>The host loop forgetting what was learned: the live copy emptied and the count moved on, in one step
+    /// with the cycle's own writes (<see cref="TryKeepLearned"/>).</summary>
+    public void ForgetLearned()
+    {
+        lock (_stops)
+        {
+            _learned = null;
+            Interlocked.Increment(ref _resets);
+        }
+    }
+
+    /// <summary>The cycle keeping what it learned, only while no reset has happened since it started from the
+    /// count it gives (a copy made just before a reset is not written back over it). False: not kept.</summary>
+    public bool TryKeepLearned(string pair, MemoryGainState state, int resetsSeen)
+    {
+        lock (_stops)
+        {
+            if (resetsSeen != Volatile.Read(ref _resets)) return false;
+            _learned = (pair, state);
+            return true;
+        }
+    }
 }

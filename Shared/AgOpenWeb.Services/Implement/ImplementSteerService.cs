@@ -124,6 +124,49 @@ public sealed class ImplementSteerService
         return null;
     }
 
+    /// <summary>The operator forgetting what was learned for the vehicle and tool pair in use (the simulator's own
+    /// pair while it drives): its file deleted, the live copy emptied, and the steering started again from the physics
+    /// alone. Refused (and the reason returned, also told) with the setting off or AutoSteer on: the steering is never
+    /// changed under the tractor. No backup is kept. Another pair's learning is not touched.</summary>
+    public string? ResetLearning()
+    {
+        OwnerThread.Assert(_host, "Implement steering's reset of what was learned");
+        string? refused = null;
+        if (_pipeline?.IsAutoSteerEngaged == true)
+            refused = "Turn AutoSteer off first: the steering is never changed under the tractor";
+        else if (!_store.Connections.ImplementSteerEnabled)
+            refused = "Steering for the implement is not switched on";
+        if (refused is not null)
+        {
+            string text = "What the implement learned was not reset: " + refused;
+            _log?.LogInformation("[Implement steer] {Text}", text);
+            Notice?.Invoke(text);
+            return refused;
+        }
+        string pair = PairName(_store.ActiveVehicleProfileName, _store.ActiveToolProfileName);
+        if (_pipeline?.IsSimulatorEnabled == true) pair = SimulatorPairName(pair);
+        try
+        {
+            string file = FileFor(pair);
+            if (File.Exists(file)) File.Delete(file);
+            if (File.Exists(file + ".new")) File.Delete(file + ".new");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            string text = "What the implement learned was not reset: the file could not be deleted (" + ex.Message + ")";
+            _log?.LogWarning("[Implement steer] {Text}", text);
+            Notice?.Invoke(text);
+            return text;
+        }
+        _saved = null;
+        // the settings first, then the count: the cycle reads them the other way round
+        if (Link.Settings is { } now && now.Pair == pair) Link.Settings = now with { Learned = null };
+        Link.ForgetLearned();
+        _log?.LogInformation("[Implement steer] What {Pair} learned was reset by the operator", pair);
+        Notice?.Invoke("What this implement learned was forgotten: the steering starts again from the physics alone");
+        return null;
+    }
+
     /// <summary>The 5 Hz look: the settings for the cycle, the stops told, what was learned saved.</summary>
     internal void Tick()
     {

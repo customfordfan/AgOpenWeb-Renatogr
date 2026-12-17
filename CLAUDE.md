@@ -451,6 +451,13 @@ replaced whole, fixes and stops queued; the implement receiver hands it each fix
 What each vehicle and tool pair learned (`MemoryGainState`) is kept in `<data folder>/ImplementSteer/<vehicle>+<tool>.json`; with the simulator as the GPS source in
 `<vehicle>+<tool>+simulator.json` (`ImplementSteerService.SimulatorPairName`, `IGpsPipelineService.IsSimulatorEnabled`), so
 the simulator's lessons never reach the field (`ImplementSteerServiceTests`).
+**Reset implement learning** (Tool › Type, `implementSteer.reset`, `ImplementSteerService.ResetLearning`; T asked 17 Dec 2026): the
+button shows only while the setting is on, asks first, and deletes the file of the pair in use (the simulator's own while it
+drives; no backup, no other pair touched), empties the live copy and starts the cycle again with nothing learned. Refused
+with AutoSteer on or the setting off, with a toast. The host loop replaces the settings, then moves `ImplementSteerLink.Resets`
+on; the cycle reads the count before the settings, rebuilds on a new count and keeps what it learns only while its count is
+current (`TryKeepLearned`), so a copy made just before the reset is never written back. The ground map is not touched.
+Tests: `ImplementSteerServiceTests` (`Reset_...`), `ImplementSteerStepTests` (`A_reset_makes_the_cycle_...`).
 The Status frame ends with `ImplementSteerDto` (after the simulator's realistic byte); the map draws the predicted path
 (`implementSteerPathSk`). **Which distance is whose** (10 Dec 2026, T: "how do I know which number is the implement's and which the tractor's"): with it on and the implement's distance from the line known, the light bar's big readout gets a small green *Tractor* on its left (`lb-who`) and, under it, the implement's own distance in the predicted path's cyan (`#lb-impl`, "Implement: ◀ 3 cm", its arrow the way to steer as the big readout's; `updateImplementLine` in `js/overlays.js`); Network IO names both. **The implement's roll** on the roll gauge: with a board that sends roll, a cyan bar under the tractor's green one and the implement's degrees under the gauge (the gauge's own number is the tractor's) (`renderRoll` in `js/hud-tools.js`, from `implementGps.rollUsed`); no roll sensor, the gauge as before. AgOpenGPS's `Elevation.txt` rows are read as AgOpenGPS wrote them (*The elevation log is the
 ground under the tractor*). Docs/GPS_RECEIVERS.md. Tests: `ImplementSteerStepTests` (every stop), `ImplementSteerPipelineTests`,

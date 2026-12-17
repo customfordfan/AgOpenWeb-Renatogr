@@ -454,6 +454,13 @@ nioImplSteer.addEventListener('change', () => {
     lines.push(tr('Turn the Elevation Log on (File › App Settings): the ground map it builds lets the steering see side hills before the implement gets there.'));
   showConfirm(tr('Steer the tractor for the implement?'), lines.join('\n\n'), () => implSteerAsk(true));
 });
+// Tool › Type › Reset implement learning: asked first, and the host refuses it with AutoSteer on.
+document.getElementById('tc-implreset-btn').addEventListener('click', () => {
+  if (!iHoldControl) return;
+  showConfirm(tr('Reset what this implement learned?'),
+    tr('The steering forgets everything it learned for this tractor and this implement and starts again from the physics alone. This can\'t be undone. Other implements keep theirs. AutoSteer must be off.'),
+    () => transport.send('implementSteer.reset'));
+});
 // What borrowing the tractor's roll can cost (BorrowedRoll.CostText on the host): the antenna's height times the roll's error.
 function implSteerBorrowedText(h) {
   const height = Number.isFinite(h) && h > 0 ? h : 2;
@@ -463,6 +470,8 @@ function implSteerBorrowedText(h) {
 }
 function renderImplementSteer(s, g) {
   const st = s.implementSteer, on = !!st;
+  const resetBox = document.getElementById('tc-implreset');
+  if (resetBox) resetBox.hidden = !on;   // Tool › Type › Reset implement learning, only while it steers for the implement
   if (implSteerAsked && (implSteerAsked.on === on || performance.now() - implSteerAsked.at > HOLD_TAP_MS)) implSteerAsked = null;
   nioImplSteer.checked = implSteerAsked ? implSteerAsked.on : on;
   const dot = document.getElementById('nio-impl-steer-dot');

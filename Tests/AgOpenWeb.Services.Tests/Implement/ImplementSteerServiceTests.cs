@@ -262,4 +262,106 @@ public class ImplementSteerServiceTests
         Assert.That(ImplementSteerService.PairName("a/../b", "c"), Does.Not.Contain("/"));
         Assert.That(ImplementSteerService.PairName("", "x"), Is.EqualTo("%+x"));
     }
+
+    // ---- Reset implement learning (Tool › Type; T asked 17 Dec 2026) ----
+
+    private void LearnedAndSaved(string pair, double gain)
+    {
+        _service.Link.Learned = (pair, new MemoryGainState(gain, new[] { 0.1, 0.2 }, 4));
+        _service.Stop();
+    }
+
+    [Test]
+    public void Reset_deletes_the_pairs_file_and_empties_what_the_cycle_holds()
+    {
+        GoodFix();
+        _service.Start();
+        Assert.That(_service.Set(true), Is.Null);
+        LearnedAndSaved("Puma+Drill 3m", 0.9);
+        Assert.That(File.Exists(_service.FileFor("Puma+Drill 3m")), Is.True);
+        var next = new ImplementSteerService(_store, new InlineUiDispatcher(), new ManualUiTimerFactory(), _pipeline, folder: _folder);
+        next.Start();
+        Assert.That(next.Link.Settings.Learned, Is.Not.Null, "it was learned");
+        int before = next.Link.Resets;
+
+        Assert.That(next.ResetLearning(), Is.Null);
+        Assert.That(File.Exists(next.FileFor("Puma+Drill 3m")), Is.False, "no backup is kept");
+        Assert.That(next.Link.Settings.Learned, Is.Null);
+        Assert.That(next.Link.Learned, Is.Null);
+        Assert.That(next.Link.Resets, Is.EqualTo(before + 1), "the cycle is told to start again");
+    }
+
+    [Test]
+    public void What_the_cycle_held_before_a_reset_is_not_written_back_over_it()
+    {
+        GoodFix();
+        _service.Start();
+        _service.Set(true);
+        int seen = _service.Link.Resets;
+        _service.ResetLearning();
+        // a copy the cycle made just before the reset arrives after it
+        Assert.That(_service.Link.TryKeepLearned("Puma+Drill 3m", new MemoryGainState(1.5, new[] { 0.3 }, 2), seen), Is.False);
+        Assert.That(_service.Link.Learned, Is.Null);
+        _service.Stop();
+        Assert.That(File.Exists(_service.FileFor("Puma+Drill 3m")), Is.False, "nothing saved 30 seconds later");
+        // one made by a cycle that started after it is kept
+        Assert.That(_service.Link.TryKeepLearned("Puma+Drill 3m", new MemoryGainState(0.2, new[] { 0.3 }, 1), _service.Link.Resets), Is.True);
+    }
+
+    [Test]
+    public void Reset_is_refused_with_AutoSteer_on_and_keeps_everything()
+    {
+        GoodFix();
+        _service.Start();
+        _service.Set(true);
+        _service.Link.Learned = ("Puma+Drill 3m", new MemoryGainState(0.9, new[] { 0.1 }, 4));
+        _service.Stop();
+        _told.Clear();
+        _pipeline.IsAutoSteerEngaged.Returns(true);
+        Assert.That(_service.ResetLearning(), Does.Contain("AutoSteer off first"));
+        Assert.That(File.Exists(_service.FileFor("Puma+Drill 3m")), Is.True);
+        Assert.That(_service.Link.Resets, Is.EqualTo(0));
+        Assert.That(_told, Has.Count.EqualTo(1), "the operator is told why");
+    }
+
+    [Test]
+    public void Reset_is_refused_while_steering_for_the_implement_is_off()
+    {
+        Assert.That(_service.ResetLearning(), Does.Contain("not switched on"));
+        Assert.That(_service.Link.Resets, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void Reset_clears_only_the_pair_in_use_and_never_the_simulators_or_another_implements()
+    {
+        GoodFix();
+        _service.Start();
+        _service.Set(true);
+        _service.Link.Learned = ("Puma+Drill 3m", new MemoryGainState(0.9, new[] { 0.1 }, 4));
+        _service.Stop();
+        // other files in the same folder
+        File.WriteAllText(_service.FileFor("Puma+Drill 3m+simulator"), "{}");
+        File.WriteAllText(_service.FileFor("Puma+Boom 8m"), "{}");
+        var next = new ImplementSteerService(_store, new InlineUiDispatcher(), new ManualUiTimerFactory(), _pipeline, folder: _folder);
+        next.Start();
+        Assert.That(next.ResetLearning(), Is.Null);
+        Assert.That(File.Exists(next.FileFor("Puma+Drill 3m")), Is.False);
+        Assert.That(File.Exists(next.FileFor("Puma+Drill 3m+simulator")), Is.True);
+        Assert.That(File.Exists(next.FileFor("Puma+Boom 8m")), Is.True);
+    }
+
+    [Test]
+    public void While_the_simulator_drives_reset_clears_the_simulators_file_only()
+    {
+        GoodFix();
+        _pipeline.IsSimulatorEnabled.Returns(true);
+        _service.Start();
+        _service.Set(true);
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(_service.FileFor("Puma+Drill 3m"), "{}");
+        File.WriteAllText(_service.FileFor("Puma+Drill 3m+simulator"), "{}");
+        Assert.That(_service.ResetLearning(), Is.Null);
+        Assert.That(File.Exists(_service.FileFor("Puma+Drill 3m+simulator")), Is.False);
+        Assert.That(File.Exists(_service.FileFor("Puma+Drill 3m")), Is.True, "the field's own is kept");
+    }
 }
