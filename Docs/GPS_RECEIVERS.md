@@ -503,6 +503,10 @@ the rest is steered for the implement too: U-turns, the way onto a pass, the S b
   with a measure missing, without a tractor fix in the last 2 s, without the tractor's roll (a dual antenna or an IMU)
   or without RTK fixed (`ImplementSteerService.Set`). Before it goes on the page says what borrowed roll costs (an
   implement with no roll sensor of its own) and reminds that the elevation log feeds the map preview.
+- **Switching Implement GPS off switches this off too** (`ImplementSteerService.Tick`, the 5 Hz look): the box is
+  unticked, the cycle is not asked to steer for the implement and nothing is told. With AutoSteer on it waits: the
+  cycle takes AutoSteer off with its alarm, and the box is unticked at the next look. Switching Implement GPS on again
+  does not tick it back.
 - **Every stop takes AutoSteer off**, with the alarm, a toast in words and an `[Implement steer]` block of the last 10 s
   in the log (`SteerSupervisor`, `SteerStops`): the implement's fix lost, the implement or the tractor no longer RTK
   fixed, the tractor's roll lost, a roll sensor on the implement gone silent (never swapped for borrowed roll), the
