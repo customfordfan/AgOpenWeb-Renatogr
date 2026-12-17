@@ -603,6 +603,13 @@
           <label>Passes over low obstacles</label><button class="cfg-tgl" data-key="tool.passesOverLow">Off</button>
         </div>
         <div class="sa-hint" data-show="rigid" data-fx="obstacles" id="tc-lowhint">On: this implement goes over obstacles marked Low in the boundary list, as a sprayer's boom over a ditch. The tractor's wheels always keep out. Hard obstacles stay hard.</div>
+        <!-- Steering the tractor for the implement (Network IO): forgets what it learned for this tractor and
+             implement. Shown only while that setting is on; refused with AutoSteer on (fork only). -->
+        <div id="tc-implreset" hidden>
+          <div class="cfg-label">Implement steering</div>
+          <button id="tc-implreset-btn" class="cfg-act">Reset implement learning</button>
+          <div class="sa-hint">Forgets what the steering learned for this tractor and this implement, so it starts again from the physics alone. Turn AutoSteer off first. Other implements keep theirs.</div>
+        </div>
       </div>
       <div id="tcs-hitch" class="cfg-body" data-strip="tc-sub" hidden>
         <div class="vc-diagrow">

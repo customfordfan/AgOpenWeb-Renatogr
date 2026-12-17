@@ -69,6 +69,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
     private readonly ImplementSteerLink _link;
     private ImplementSteerCore? _core;
     private int _coreStamp;
+    private int _resetsSeen;
     private string _pair = "";
     private ImplementSteerSettings? _settingsUsed;
     private readonly LinePreview _line = new();
@@ -141,6 +142,9 @@ public sealed class ImplementSteerStep : IImplementLineSteering
         bool steeredLine = _steered && !_planned;
         _onLine = false; _steered = false; _planned = false;
         _haveFix = false;
+        // the count before the settings: the host loop replaces the settings, then moves the count on, so a count
+        // seen here always comes with settings that no longer hold what was reset
+        int resets = _link.Resets;
         var s = _link.Settings;
         _link.SawTractorFix(data.ImuValid || data.HasDualHeading, data.FixQuality == 4);
         _engaged = autoSteerEngaged;
@@ -160,7 +164,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
             while (_link.TryTakeFix(out _)) { }
             return;
         }
-        if (_core is null || s.Stamp != _coreStamp || s.Pair != _pair) Build(s);
+        if (_core is null || s.Stamp != _coreStamp || s.Pair != _pair || resets != _resetsSeen) Build(s, resets);
         _settingsUsed = s;
         if (!ReferenceEquals(plane, _plane)) { _plane = plane; Restart(); }
         if (plane is null) return;
@@ -371,7 +375,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
         if (t - _lastLearnedT >= LearnedEvery && core.Ground?.Learner is { } learner)
         {
             _lastLearnedT = t;
-            _link.Learned = (_pair, learner.Save());
+            _link.TryKeepLearned(_pair, learner.Save(), _resetsSeen);
         }
         Publish(t, s, force: _stop != SteerStop.None);
         if (_stop != SteerStop.None && _stop != SteerStop.NotSetUp)
@@ -391,7 +395,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
         return stop;
     }
 
-    private void Build(ImplementSteerSettings s)
+    private void Build(ImplementSteerSettings s, int resets)
     {
         var c = s.Chain!;
         _core = new ImplementSteerCore(c.Geometry, c.Steering, c.Tuning, c.MaxSteerDeg, c.MaxJointDeg)
@@ -402,6 +406,7 @@ public sealed class ImplementSteerStep : IImplementLineSteering
         };
         _coreStamp = s.Stamp;
         _pair = s.Pair;
+        _resetsSeen = resets;
         Restart();
     }
 

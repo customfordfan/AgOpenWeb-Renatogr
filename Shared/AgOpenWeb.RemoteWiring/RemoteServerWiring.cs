@@ -163,6 +163,9 @@ public static partial class RemoteServerWiring
                                 case "implementSteer.set": // Network IO › Implement GPS › Steer the tractor for the implement (fork only)
                                     services.GetService<AgOpenWeb.Services.Implement.ImplementSteerService>()?.Set(arg == "1");
                                     return;
+                                case "implementSteer.reset": // Tool › Type › Reset implement learning (fork only)
+                                    services.GetService<AgOpenWeb.Services.Implement.ImplementSteerService>()?.ResetLearning();
+                                    return;
                                 case "buttons.hide": // the Bar Buttons page (fork only)
                                     forkExtras?.SetButton(arg);
                                     return;

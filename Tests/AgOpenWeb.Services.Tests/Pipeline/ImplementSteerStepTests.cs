@@ -326,6 +326,26 @@ public class ImplementSteerStepTests
         Assert.That(rig.Link.Learned!.Value.Pair, Is.EqualTo("rig"));
     }
 
+    /// <summary>The operator's reset (Tool › Type › Reset implement learning): the cycle drops what it holds and starts
+    /// again from the physics alone, and never writes its old copy back.</summary>
+    [Test]
+    public void A_reset_makes_the_cycle_start_again_with_nothing_learned()
+    {
+        var rig = new Rig();
+        Assert.That(rig.Run(25), Is.EqualTo(SteerStop.None));
+        Assert.That(rig.Link.Learned, Is.Not.Null);
+        // what the host loop does: the settings with nothing learned, then the count
+        rig.Link.Settings = rig.Link.Settings with { Learned = new MemoryGainState(2.5, new[] { 0.9 }, 9) };
+        rig.Link.Settings = rig.Link.Settings with { Learned = null };
+        rig.Link.ForgetLearned();
+        Assert.That(rig.Link.Learned, Is.Null);
+        Assert.That(rig.Run(25), Is.EqualTo(SteerStop.None));
+        var again = rig.Link.Learned;
+        Assert.That(again, Is.Not.Null, "it learns again from the start");
+        Assert.That(again!.Value.State.Gain, Is.LessThan(2.5));
+        Assert.That(again.Value.State.Replays, Is.LessThan(9));
+    }
+
     /// <summary>Nothing is learned while the implement is lifted: its board's WORK input says so when it has sent it,
     /// else a section on is the implement at work.</summary>
     [Test]
