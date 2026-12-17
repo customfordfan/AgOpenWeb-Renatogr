@@ -122,7 +122,7 @@ public sealed class ObstacleScenarioRig : IDisposable
                 new YouTurnPathingService(LoggerFor<YouTurnPathingService>(), c),
                 LoggerFor<YouTurnStateMachine>(), c),
             Substitute.For<IAudioService>(), Intents, _headingFusion,
-            LoggerFor<GpsPipelineService>(), c, new PositionEstimator(), goAround);
+            LoggerFor<GpsPipelineService>(), c, new PositionEstimator(), goAround: goAround);
 
         Plane = new LocalPlane(new Wgs84(39.4225, -7.5319), new SharedFieldProperties());
         Pipeline.SetLocalPlane(Plane);

@@ -80,7 +80,8 @@ public abstract class SwitchGatedWizardStep : WizardStepViewModel
     /// <summary>
     /// Sends <paramref name="text"/> to <see cref="Log"/> under the step's title, a line at a
     /// time (a result is several lines on the page). Empty text, as when a result is cleared,
-    /// writes nothing.
+    /// writes nothing. Best-effort: a log that throws never stops a test or its clean-up (a
+    /// test's start is logged before its <c>try</c>, Sourcery on fork #287).
     /// </summary>
     protected void LogLines(string text)
     {
@@ -88,7 +89,16 @@ public abstract class SwitchGatedWizardStep : WizardStepViewModel
         if (log == null || string.IsNullOrWhiteSpace(text))
             return;
         foreach (string line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            log($"{Title}: {line}");
+        {
+            try
+            {
+                log($"{Title}: {line}");
+            }
+            catch (Exception)
+            {
+                // The page has the text; the log's own fault is not the test's.
+            }
+        }
     }
 
     /// <summary>True when hardware is connected and sending data.</summary>

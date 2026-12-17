@@ -25,7 +25,8 @@ document.getElementById('tc-picsel').addEventListener('blur', e => {
 });
 function tcPicListKey(t) { return (t.type | 0) + ':' + (cfgGet('vehicle.type') | 0) + ':' + (t.picture | 0); }
 // The implement's colour on the map (tool.pictureColor, 0xRRGGBB hex; red by default; fork only): a few plain colours by
-// name (no maker's name), or any colour from the picker beside the list.
+// name (no maker's name), or any colour from the picker beside the list. A combine's header left red is drawn in the
+// combine's colour (headerColour in map-draw.js), so for a header on a combine with a brand the red is named so.
 const IMPLEMENT_COLOURS = [
   ['c8322b', () => tr('Red')], ['9b1b1e', () => tr('Dark red')], ['e0661b', () => tr('Orange')], ['e3b505', () => tr('Yellow')],
   ['7ab800', () => tr('Light green')], ['3b8a3a', () => tr('Green')], ['1f5a2a', () => tr('Dark green')],
@@ -33,9 +34,10 @@ const IMPLEMENT_COLOURS = [
   ['2a2c2f', () => tr('Black')], ['f4f6f7', () => tr('White')],
 ];
 const tcPicCol = document.getElementById('tc-piccol'), tcPicColSel = document.getElementById('tc-piccolsel');
-function tcPicColOptions() {
+function tcPicColOptions(combineColour) {
   const add = (v, label) => { const o = document.createElement('option'); o.value = v; o.textContent = label; return o; };
-  tcPicColSel.replaceChildren(...IMPLEMENT_COLOURS.map(([v, n]) => add(v, n())), add('', tr('Another colour: pick it')));
+  tcPicColSel.replaceChildren(...IMPLEMENT_COLOURS.map(([v, n], i) => add(v, combineColour && !i ? tr('The combine\'s colour') : n())),
+    add('', tr('Another colour: pick it')));
 }
 tcPicColSel.addEventListener('change', () => {
   if (tcPicColSel.value) cfgSend('tool.pictureColor', tcPicColSel.value);
@@ -121,7 +123,8 @@ function populateToolCfg(force) {
   document.querySelector('#tc-piccolrow .vc-colourrow').style.display = photo ? 'none' : '';
   const pcol = typeof t.pictureColor === 'number' && t.pictureColor >= 0 ? t.pictureColor & 0xFFFFFF : 0xC8322B;
   if (document.activeElement !== tcPicColSel) {
-    tcPicColOptions();
+    const vc = config.vehicle && typeof config.vehicle.color === 'number' ? config.vehicle.color & 0xFFFFFF : 0xFFFFFF;
+    tcPicColOptions(!!(picRow && picRow.header) && vc !== 0xFFFFFF);
     tcPicColSel.value = IMPLEMENT_COLOURS.some(([v]) => parseInt(v, 16) === pcol) ? hex6(pcol).slice(1) : '';
   }
   if (document.activeElement !== tcPicCol) tcPicCol.value = hex6(pcol);
@@ -285,12 +288,41 @@ function populateSmartWas() {
   asSetText('sw-mean', (statusBar.swMean || 0).toFixed(2) + '°');
   asSetText('sw-median', (statusBar.swMedian || 0).toFixed(2) + '°');
   asSetText('sw-stddev', (statusBar.swStdDev || 0).toFixed(2) + '°');
+  // What the samples were taken in (fork): the share with a section on (– with none, or a host from before it) and
+  // the samples left out because the tractor's path was not straight around them.
+  const on = statusBar.swSectionOn;
+  asSetText('sw-sectionon', Number.isFinite(on) ? Math.round(on * 100) + '%' : '–');
+  asSetText('sw-notstraight', String(statusBar.swNotStraight || 0));
+  // The samples left out for the GPS fix (a fix poorer than the fix checks allow, the RTK hold), so the operator sees
+  // why none counts; the row hidden with a host from before it.
+  const noFix = statusBar.swNoFix;
+  const noFixRow = document.getElementById('sw-nofix-row');
+  if (noFixRow) noFixRow.hidden = noFix == null;
+  asSetText('sw-nofix', String(noFix || 0));
   const cpd = (config && config.autosteer && config.autosteer.countsPerDegree) || 0;
   const counts = Math.round((statusBar.swOffsetDeg || 0) * cpd);
   asSetText('sw-offset', tr('{deg}° ({n} counts)', { deg: (statusBar.swOffsetDeg || 0).toFixed(2), n: counts }));
   asSetText('sw-confidence', Math.round(statusBar.swConfidence || 0) + '%');
+  // The implement's own steer angle in work (fork): with the samples told apart by the work switch the statistics are
+  // the tractor's (lifted) and a card shows the implement's; the advice says how to drive for both.
+  const st = statusBar.steerTrim;
+  const splits = !!(st && st.splits);
+  asSetText('sw-stats-title', splits ? tr('Tractor (implement lifted)') : tr('Statistics'));
+  document.getElementById('sw-work-card').hidden = !splits;
+  document.getElementById('sw-work-info').hidden = !splits;
+  document.getElementById('sw-info').hidden = splits;
+  if (splits) {
+    const now = [tr('Not told apart'), tr('Lifted'), tr('In work'), tr('Just lowered or lifted')][st.workNow] || '–';
+    asSetText('sw-worknow', now);
+    asSetText('sw-worksamples', tr('{n} / 200 min', { n: st.workSamples || 0 }));
+    asSetText('sw-trim', (st.trimDeg >= 0 ? '+' : '') + (st.trimDeg || 0).toFixed(2) + '°');
+    asSetText('sw-trimconf', Math.round(st.trimConfidence || 0) + '%');
+    asSetText('sw-settling', String(st.settling || 0));
+    const set = Number((config && config.tool && config.tool.steerTrimInWork) || 0);
+    asSetText('sw-trimnow', tr('{set}° set, {now}° added now', { set: set.toFixed(2), now: (st.appliedDeg || 0).toFixed(2) }));
+  }
   // Button enable: gated by control + per-button state (start when stopped, stop when
-  // collecting, apply when a valid calibration exists).
+  // collecting, apply when a valid calibration exists: the tractor's zero, which the implement's angle in work comes with).
   const gate = (id, ok) => { const el = document.getElementById(id); if (el) el.classList.toggle('disabled', !(iHoldControl && ok)); };
   gate('sw-reset', true);
   gate('sw-start', !collecting);

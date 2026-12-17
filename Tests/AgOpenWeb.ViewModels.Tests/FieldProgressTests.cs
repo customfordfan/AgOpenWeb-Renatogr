@@ -28,6 +28,7 @@ public class FieldProgressTests
     private AgOpenWeb.Services.Fields.FieldProgressService _p = null!;
     private Job _job = null!;
     private double _painted;
+    private double _worked; // the strips' area; below 0, the same as painted (no overlap)
 
     [SetUp]
     public void SetUp()
@@ -35,9 +36,11 @@ public class FieldProgressTests
         ConfigurationStore.SetInstance(new ConfigurationStore());
         _b = new MainViewModelBuilder();
         _painted = 0; // one fixture for every test
+        _worked = -1;
         _job = new Job { TaskName = "Spray", WorkSeconds = 0, WorkPaintedSqM = 0 };
         _b.JobService.ActiveJob.Returns(_job);
         _b.CoverageMapService.ActualAreaCovered.Returns(_ => _painted);
+        _b.CoverageMapService.TotalWorkedArea.Returns(_ => _worked < 0 ? _painted : _worked);
         _vm = _b.Build();
         _p = _b.FieldProgress;
         _vm.State.Field.CurrentBoundary = new Boundary
@@ -101,7 +104,7 @@ public class FieldProgressTests
         double pace = _painted / 180; // m² a second of work
         Assert.Multiple(() =>
         {
-            Assert.That(_p.JobPaceHaPerHour, Is.EqualTo(pace * 0.36).Within(1e-9), "2/3 of the time painting: 8 ha/hr");
+            Assert.That(_p.JobPaceHaPerHour, Is.EqualTo(pace * 0.36).Within(1e-9), "2/3 of the time painting: 8 ha/h");
             Assert.That(_p.FieldTimeLeftSeconds, Is.EqualTo((99600 - _painted) / pace).Within(1e-6));
             Assert.That(_job.WorkSeconds, Is.EqualTo(180).Within(1e-9), "kept in the job (job.json)");
             Assert.That(_job.WorkPaintedSqM, Is.EqualTo(_painted).Within(1e-9));
@@ -255,6 +258,98 @@ public class FieldProgressTests
     }
 
     [Test]
+    public void The_session_counts_the_ground_painted_and_the_work_time_over_every_field_and_job_since_the_app_opened()
+    {
+        // A tester asked for a count of the area and the time worked that starts again each time the app is opened
+        // (12 Dec 2026): the field card's Session row.
+        Assert.That(_p.Session, Is.SameAs(AgOpenWeb.Services.Fields.SessionWorkTotals.None), "a backend starts from nothing");
+
+        _vm.State.Vehicle.Easting = 100; _vm.State.Vehicle.Northing = 100;
+        _vm.State.Vehicle.Speed = 8 / 3.6;
+        _p.Open();
+        _p.SampleJobPace(0);
+        for (int s = 1; s <= 60; s++) { _painted += 20; _p.SampleJobPace(s); } // a minute's work, 20 m² a second
+        _vm.State.Vehicle.Northing = -200;                                       // 200 m south of the fence
+        for (int s = 61; s <= 70; s++) { _painted += 20; _p.SampleJobPace(s); } // painting off the field
+        _vm.State.Vehicle.Speed = 0;
+        for (int s = 71; s <= 80; s++) _p.SampleJobPace(s);                     // standing
+        Assert.That((_p.Session.WorkSeconds, _p.Session.PaintedSqM), Is.EqualTo((60.0, 1400.0)),
+            "the job's work time, and its ground painted for the first time (Actual), off the field too");
+
+        _p.Close();
+        Assert.That(_p.Session.WorkSeconds, Is.EqualTo(60), "a field closing leaves it as it was");
+
+        // Another field with another job that kept its own: its coverage loads, and only what is painted from then on
+        // is the session's.
+        var other = new Job { TaskName = "Sow", WorkSeconds = 900, WorkPaintedSqM = 30000 };
+        _b.JobService.ActiveJob.Returns(other);
+        _painted = 30000;
+        _vm.State.Vehicle.Northing = 100;
+        _vm.State.Vehicle.Speed = 8 / 3.6;
+        _p.Open();
+        _p.SampleJobPace(100);
+        for (int s = 101; s <= 110; s++) { _painted += 20; _p.SampleJobPace(s); }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((_p.Session.WorkSeconds, _p.Session.PaintedSqM), Is.EqualTo((70.0, 1600.0)),
+                "both jobs' work since the app opened, not what the other job had kept");
+            Assert.That(other.WorkSeconds, Is.EqualTo(910).Within(1e-9), "each job keeps its own");
+            Assert.That(_job.WorkSeconds, Is.EqualTo(60).Within(1e-9));
+        });
+        _p.Close();
+    }
+
+    [Test]
+    public void The_applied_area_deleted_leaves_the_session_as_it_was()
+    {
+        _vm.State.Vehicle.Easting = 100; _vm.State.Vehicle.Northing = 100;
+        _vm.State.Vehicle.Speed = 8 / 3.6;
+        _p.Open();
+        _p.SampleJobPace(0);
+        for (int s = 1; s <= 30; s++) { _painted += 20; _p.SampleJobPace(s); }
+
+        _painted = 0;
+        _p.AppliedAreaDeleted();
+        _p.SampleJobPace(31);
+        Assert.That((_p.Session.WorkSeconds, _p.Session.PaintedSqM), Is.EqualTo((30.0, 600.0)),
+            "the work was done this session: the job starts again, the session's count does not go down");
+
+        for (int s = 32; s <= 41; s++) { _painted += 20; _p.SampleJobPace(s); }
+        Assert.That((_p.Session.WorkSeconds, _p.Session.PaintedSqM), Is.EqualTo((40.0, 800.0)), "and goes on");
+        _p.Close();
+    }
+
+    [Test]
+    public void The_sessions_ground_is_kept_within_each_jobs_own_strips()
+    {
+        // Sourcery on fork #671: kept within the strips summed over the session, one job's overlap (strips over ground
+        // already painted) let another job's edge cells, counted a little before their strips, past the limit.
+        _vm.State.Vehicle.Easting = 100; _vm.State.Vehicle.Northing = 100;
+        _vm.State.Vehicle.Speed = 8 / 3.6;
+        _worked = 0;
+        _p.Open();
+        _p.SampleJobPace(0);
+        for (int s = 1; s <= 10; s++) { _painted += 21; _worked += 20; _p.SampleJobPace(s); } // edge cells ahead
+        Assert.That(_p.Session.PaintedSqM, Is.EqualTo(200).Within(1e-9), "the first job's, within its strips");
+        _p.Close();
+
+        var other = new Job { TaskName = "Sow" };
+        _b.JobService.ActiveJob.Returns(other);
+        _painted = 0; _worked = 0;
+        _p.Open();
+        _p.SampleJobPace(100);
+        for (int s = 101; s <= 110; s++) { _painted += 10; _worked += 20; _p.SampleJobPace(s); } // half overlap
+        Assert.Multiple(() =>
+        {
+            Assert.That(_p.Session.PaintedSqM, Is.EqualTo(300).Within(1e-9),
+                "200 and 100, each job within its own strips (summed first it read 310)");
+            Assert.That(_p.Session.WorkSeconds, Is.EqualTo(20).Within(1e-9));
+        });
+        _p.Close();
+    }
+
+    [Test]
     public void The_applied_area_deleted_with_no_field_open_changes_no_job()
     {
         _job.WorkSeconds = 600;
@@ -286,14 +381,22 @@ public class FieldProgressTests
         ConfigurationStore.Instance.NumSections = 1;
         ConfigurationStore.Instance.Tool.SetSectionWidth(0, 1200);
 
-        _p.SetAreaSelection(new[] { new Vec2(-50, 0), new Vec2(80, 0), new Vec2(80, 100), new Vec2(-50, 100) });
+        _p.Open();
+        var tapped = new[] { new Vec2(-50, 0), new Vec2(80, 0), new Vec2(80, 100), new Vec2(-50, 100) };
+        _p.SetAreaSelection(tapped);
         _p.CountNow();
         _p.SampleJobPace(0); // the second's sample takes the speed and the width
 
+        // Each corner and each ring is looked at, not only how many there are (Sourcery on fork #327: other corners,
+        // or a clip with another boundary, passed).
         Assert.Multiple(() =>
         {
-            Assert.That(_vm.State.FieldTools.AreaSelection, Has.Count.EqualTo(4), "kept for the map (the Scene)");
+            Assert.That(_vm.State.FieldTools.AreaSelection, Is.EqualTo(tapped), "kept for the map (the Scene), as tapped");
             Assert.That(clip, Has.Count.EqualTo(2), "kept to the field: its boundary and its obstacle");
+            Assert.That(clip![0], Is.EqualTo(new[] { new Vec2(0, 0), new Vec2(200, 0), new Vec2(200, 500), new Vec2(0, 500) }),
+                "the field's boundary");
+            Assert.That(clip[1], Is.EqualTo(new[] { new Vec2(90, 240), new Vec2(110, 240), new Vec2(110, 260), new Vec2(90, 260) }),
+                "its obstacle");
             Assert.That(_p.SelectionInsideSqM, Is.EqualTo(8000));
             Assert.That(_p.SelectionUnpaintedSqM, Is.EqualTo(2000));
             Assert.That(_p.SelectionTimeLeftSeconds, Is.EqualTo(2000 / (12 * 10 / 3.6)).Within(1e-6),
@@ -318,6 +421,86 @@ public class FieldProgressTests
 
         _p.SetAreaSelection(new[] { new Vec2(0, 0), new Vec2(10, 0), new Vec2(double.NaN, 5) });
         Assert.That(_vm.State.FieldTools.AreaSelection, Is.Null);
+    }
+
+    [Test]
+    public void A_selection_with_no_field_open_or_larger_than_any_field_is_no_selection()
+    {
+        // One that came as the field closed was drawn on a map with no field; one billions of metres tall, with no
+        // boundary to keep it to, was counted row by row over all of it (Sourcery on fork #327).
+        var area = new[] { new Vec2(0, 0), new Vec2(80, 0), new Vec2(80, 100) };
+        _p.SetAreaSelection(area);
+        Assert.That(_vm.State.FieldTools.AreaSelection, Is.Null, "no field open");
+
+        _p.Open();
+        _p.Close();
+        _p.SetAreaSelection(area);
+        Assert.That(_vm.State.FieldTools.AreaSelection, Is.Null, "the field closed");
+
+        _p.Open();
+        _p.SetAreaSelection(new[] { new Vec2(0, 0), new Vec2(80, 0), new Vec2(80, 1e9) });
+        Assert.That(_vm.State.FieldTools.AreaSelection, Is.Null, "taller than any field");
+        _p.SetAreaSelection(new[] { new Vec2(-15000, 0), new Vec2(15000, 0), new Vec2(0, 100) });
+        Assert.That(_vm.State.FieldTools.AreaSelection, Is.Null, "wider than any field");
+
+        _p.SetAreaSelection(area);
+        Assert.That(_vm.State.FieldTools.AreaSelection, Is.EqualTo(area), "an area of the field");
+    }
+
+    [Test]
+    public void The_applied_area_deleted_shows_nothing_painted_at_once_and_a_count_running_then_is_dropped()
+    {
+        // The card showed the ground deleted until a count after the deletion ended, and a count that was running
+        // with the ground as it was showed it once more (Sourcery on fork #326).
+        int hostLoop = Environment.CurrentManagedThreadId;
+        using var countsOnTheWorker = new System.Threading.ManualResetEventSlim(false); // held, so only the host loop's count runs
+        bool deleted = false, deleteInTheCount = false;
+        _b.CoverageMapService.MeasureCoverage(Arg.Any<IReadOnlyList<IReadOnlyList<Vec2>>>(), null).Returns(_ =>
+        {
+            if (Environment.CurrentManagedThreadId != hostLoop) countsOnTheWorker.Wait(10_000);
+            double painted = deleted ? 0 : 30000; // what the map has as the count looks at it
+            if (deleteInTheCount)
+            {
+                deleteInTheCount = false;
+                deleted = true;
+                _p.AppliedAreaDeleted();
+            }
+            return (99600.0, painted);
+        });
+        _b.CoverageMapService.MeasureCoverage(Arg.Is<IReadOnlyList<IReadOnlyList<Vec2>>>(r => r.Count == 1), Arg.Is<IReadOnlyList<IReadOnlyList<Vec2>>?>(c => c != null))
+            .Returns(_ => (4000.0, deleted ? 0.0 : 1000.0));
+        try
+        {
+            _p.Open();
+            _p.SetAreaSelection(new[] { new Vec2(0, 0), new Vec2(80, 0), new Vec2(80, 100) });
+            _p.CountNow();
+            Assert.That(_p.FieldUnpaintedSqM, Is.EqualTo(69600));
+            Assert.That(_p.SelectionUnpaintedSqM, Is.EqualTo(3000));
+
+            deleted = true;
+            _p.AppliedAreaDeleted();
+            Assert.Multiple(() =>
+            {
+                Assert.That(_p.FieldUnpaintedSqM, Is.EqualTo(99600), "nothing painted, at once");
+                Assert.That(_p.SelectionUnpaintedSqM, Is.EqualTo(4000));
+            });
+
+            // Painted again, then deleted while the field is counted: that count's ground is the ground before.
+            deleted = false;
+            _p.CountNow();
+            Assert.That(_p.FieldUnpaintedSqM, Is.EqualTo(69600));
+            deleteInTheCount = true;
+            _p.CountNow();
+            Assert.Multiple(() =>
+            {
+                Assert.That(_p.FieldUnpaintedSqM, Is.EqualTo(99600), "the count of the ground before is dropped");
+                Assert.That(_p.SelectionUnpaintedSqM, Is.EqualTo(4000));
+            });
+        }
+        finally
+        {
+            countsOnTheWorker.Set();
+        }
     }
 
     [Test]
@@ -349,7 +532,7 @@ public class FieldProgressTests
             Assert.That(_b.Timers, Has.Count.EqualTo(timersBefore + 1), "its own timer, made when the field opens");
             Assert.That(timer.IsEnabled, Is.True);
             Assert.That(timer.Interval, Is.EqualTo(TimeSpan.FromSeconds(1)));
-            Assert.That(_p.JobPaceHaPerHour, Is.EqualTo(20000.0 / 600 * 0.36).Within(1e-9), "the job's own pace: 12 ha/hr");
+            Assert.That(_p.JobPaceHaPerHour, Is.EqualTo(20000.0 / 600 * 0.36).Within(1e-9), "the job's own pace: 12 ha/h");
             Assert.That(_p.JobWorkSeconds, Is.EqualTo(600), "and its own times, for the card");
             Assert.That(_p.JobSectionsOnSeconds, Is.EqualTo(480));
             Assert.That(_p.FieldUnpaintedSqM, Is.NaN, "not counted yet");
@@ -623,7 +806,7 @@ public class FieldProgressTests
             {
                 Assert.That(_job.WorkSeconds, Is.EqualTo(130).Within(1e-6), "13 ticks of ten seconds each");
                 Assert.That(_job.WorkPaintedSqM, Is.EqualTo(13 * 233).Within(1e-6));
-                Assert.That(_p.JobPaceHaPerHour, Is.EqualTo(23.3 * 0.36).Within(1e-6), "8.4 ha/hr, as at 1x");
+                Assert.That(_p.JobPaceHaPerHour, Is.EqualTo(23.3 * 0.36).Within(1e-6), "8.4 ha/h, as at 1x");
             });
 
             // Back to 1x between two ticks: that tick is part at 10x, and is work too.

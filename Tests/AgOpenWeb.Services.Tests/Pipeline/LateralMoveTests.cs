@@ -107,11 +107,11 @@ public class LateralMoveTests
         _gpsService.Stop();
     }
 
-    private GuidanceSnapshot Cycle()
+    private GuidanceSnapshot Cycle(double headingDeg = 0)
     {
         _gpsService.UpdateGpsData(new GpsData
         {
-            CurrentPosition = new Position { Latitude = 43.7128, Longitude = -74.006, Heading = 0, Speed = 2 },
+            CurrentPosition = new Position { Latitude = 43.7128, Longitude = -74.006, Heading = headingDeg, Speed = 2 },
             FixQuality = 4,
             IsValid = true,
         });
@@ -233,6 +233,74 @@ public class LateralMoveTests
             Assert.That(_log.Messages, Does.Contain("Information: [Guidance] Line 'A+ 15:45' chosen: pass 50L, nudge 1.000 m (+ right of A to B)"));
             Assert.That(_log.Messages, Does.Contain("Information: [Guidance] Line 'AB 2' chosen: pass 4R, nudge 0.002 m (+ right of A to B)"));
             Assert.That(_log.Messages.Count(m => m.Contains("Line 'A+ 15:45' chosen")), Is.EqualTo(1));
+        });
+    }
+
+    // After Sourcery's review of fork #479 (6 Dec 2026): every note of one cycle is told, in the order it came. One slot
+    // kept the last, so a line chosen nudged and a lateral move, or a nudge and a reset, drained in one cycle told only
+    // the second.
+    [Test]
+    public void Every_note_of_one_cycle_is_told_in_its_order()
+    {
+        _pipeline.SetActiveTrack(Models.Track.Track.FromABLine("AB", new Vec3(5, -100, 0), new Vec3(5, 100, 0)), 0, 0);
+        _pipeline.SetAutoSteerEngaged(true);
+        Cycle();                                          // driving A to B, as on the line chosen next
+        var track = Models.Track.Track.FromABLine("A+ 15:45", new Vec3(0, -100, 0), new Vec3(0, 100, 0));
+        _pipeline.SetActiveTrack(track, passNumber: 0, nudgeOffset: 1.0);
+        _intents.RequestGuidanceSnap(left: false);
+        Cycle();
+        var chosenAndMoved = _results[^1].PassNotice;
+
+        _intents.RequestGuidanceNudge(0.2);
+        _intents.RequestGuidanceResetNudge();
+        Cycle();
+        var nudgedAndReset = _results[^1].PassNotice;
+        Cycle();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(chosenAndMoved, Is.EqualTo("Line A+ 15:45 is nudged 100 cm>, as it was left: tap the nudge in the AB line "
+                + "options to reset it. Line moved one pass right: now on pass 2R"));
+            Assert.That(nudgedAndReset, Is.EqualTo("Line nudged 20 cm right: now 120 cm>. "
+                + "Nudge reset: the line is back on its passes (it was 120 cm>)"));
+            Assert.That(_results[^1].PassNotice, Is.Null, "told once");
+        });
+    }
+
+    // The nudge in a note is the pass label's: from the driver's seat (a line driven B to A has its sides the other
+    // way round), in the display's units, rounded as the page rounds (a half up, where it was rounded half to even).
+    [Test]
+    public void A_nudge_is_told_as_the_pass_label_shows_it()
+    {
+        var track = Models.Track.Track.FromABLine("AB", new Vec3(0, -100, 0), new Vec3(0, 100, 0));
+        _pipeline.SetAutoSteerEngaged(true);
+        _pipeline.SetActiveTrack(track, passNumber: 0, nudgeOffset: 0.3);   // 30 cm right of A to B
+        Cycle(headingDeg: 180);                                               // driven B to A: on the driver's left
+        var chosen = _results[^1].PassNotice;
+        _intents.RequestGuidanceNudge(0.2);                                   // the driver's right
+        var south = Cycle(headingDeg: 180);
+        var nudged = _results[^1].PassNotice;
+
+        _pipeline.SetActiveTrack(Models.Track.Track.FromABLine("CD", new Vec3(5, -100, 0), new Vec3(5, 100, 0)), 0, 0);
+        Cycle();
+        _intents.RequestGuidanceNudge(0.125);                                 // half a centimetre past 12
+        Cycle();
+        var tie = _results[^1].PassNotice;
+        _intents.RequestGuidanceResetNudge();
+        Cycle();
+
+        ConfigurationStore.Instance.IsMetric = false;
+        _intents.RequestGuidanceNudge(0.254);                                 // 10 in
+        Cycle();
+        var imperial = _results[^1].PassNotice;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(south.IsHeadingSameWay, Is.False);
+            Assert.That(chosen, Is.EqualTo("Line AB is nudged <30 cm, as it was left: tap the nudge in the AB line options to reset it"));
+            Assert.That(nudged, Is.EqualTo("Line nudged 20 cm right: now <10 cm"));
+            Assert.That(tie, Is.EqualTo("Line nudged 13 cm right: now 13 cm>"));
+            Assert.That(imperial, Is.EqualTo("Line nudged 10 in right: now 10 in>"));
         });
     }
 

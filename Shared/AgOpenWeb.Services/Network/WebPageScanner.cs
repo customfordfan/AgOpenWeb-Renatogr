@@ -90,47 +90,101 @@ public static class WebPageScanner
     private static async Task<FoundWebPage?> ProbeAsync(HttpClient http, IPAddress ip, bool own, int port, CancellationToken ct)
     {
         string suffix = port == Port ? "/" : $":{port}/";
+        // One address's whole answer, its page too, within RequestTimeout: HttpClient's own timeout ends once
+        // the headers are read, and a server that sent its page slowly or kept it open held the search to its
+        // end, which then failed whole (Sourcery on fork #45).
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        probe.CancelAfter(RequestTimeout);
+        HttpResponseMessage res;
         try
         {
-            using var res = await http.GetAsync($"http://{ip}{suffix}", HttpCompletionOption.ResponseHeadersRead, ct)
+            res = await http.GetAsync($"http://{ip}{suffix}", HttpCompletionOption.ResponseHeadersRead, probe.Token)
                 .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return null; }   // nothing there, refused, timed out, or not HTTP
+        using (res)
+        {
             int code = (int)res.StatusCode;
             if (code >= 400 && code != 401) return null;   // a server, but no page at "/"
             string title = "";
             string type = res.Content.Headers.ContentType?.MediaType ?? "text/html";
             if (res.IsSuccessStatusCode && type.Contains("html", StringComparison.OrdinalIgnoreCase))
-                title = TitleOf(await ReadHeadAsync(res.Content, ct).ConfigureAwait(false));
+            {
+                try { title = TitleOf(await ReadHeadAsync(res.Content, probe.Token).ConfigureAwait(false)); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { }   // a page that answered, with no title in time: listed without one
+            }
             return new FoundWebPage(title, "http://" + (own ? "{host}" : ip.ToString()) + suffix);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception) { return null; }   // nothing there, refused, timed out, or not HTTP
     }
 
-    // The first bytes of the page, where its title is.
+    // The first bytes of the page, up to the end of its title.
     private static async Task<string> ReadHeadAsync(HttpContent content, CancellationToken ct)
     {
         await using var s = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var buf = new byte[MaxBody];
         int n = 0, r;
-        while (n < buf.Length && (r = await s.ReadAsync(buf.AsMemory(n), ct).ConfigureAwait(false)) > 0) n += r;
+        while (n < buf.Length && (r = await s.ReadAsync(buf.AsMemory(n), ct).ConfigureAwait(false)) > 0)
+        {
+            n += r;
+            if (Encoding.Latin1.GetString(buf, 0, n).Contains("</title", StringComparison.OrdinalIgnoreCase)) break;
+        }
         return Encoding.UTF8.GetString(buf, 0, n);
     }
 
     /// <summary>
     /// The pages of both halves of the search in one list: <paramref name="announced"/> (what mDNS found, with
-    /// the names the pages' makers gave them, <see cref="MdnsHttpBrowser"/>) and then the pages of the sweep
-    /// not listed yet; a page is the same when its URL is, with or without the final slash.
+    /// the names the pages' makers gave them, <see cref="MdnsHttpBrowser"/>) and then the pages of the sweep on
+    /// a server no page listed is on (its scheme, address and port): the sweep asks each server for "/" only,
+    /// and a module that announces another path is the same server, listed twice before (Sourcery on fork #49
+    /// and #183).
     /// </summary>
     public static List<FoundWebPage> Merge(IReadOnlyList<FoundWebPage> announced, IEnumerable<FoundWebPage> swept)
     {
         var list = new List<FoundWebPage>(announced);
-        var seen = new HashSet<string>(announced.Select(p => Key(p.Url)), StringComparer.OrdinalIgnoreCase);
+        var servers = new HashSet<string>(announced.Select(p => ServerOf(p.Url)), StringComparer.Ordinal);
         foreach (var p in swept)
+            if (servers.Add(ServerOf(p.Url))) list.Add(p);
+        return list;
+    }
+
+    /// <summary>Two lists of announced pages in one, each page once: the same page when its URL is, with or
+    /// without the final slash, its scheme and server in any case and its path as written (a server may tell
+    /// <c>/A</c> from <c>/a</c>; Sourcery on fork #49).</summary>
+    public static List<FoundWebPage> Join(IReadOnlyList<FoundWebPage> first, IEnumerable<FoundWebPage> more)
+    {
+        var list = new List<FoundWebPage>(first);
+        var seen = new HashSet<string>(first.Select(p => Key(p.Url)), StringComparer.Ordinal);
+        foreach (var p in more)
             if (seen.Add(Key(p.Url))) list.Add(p);
         return list;
     }
 
-    private static string Key(string url) => url.Trim().TrimEnd('/');
+    private static string Key(string url)
+    {
+        var (server, path) = Split(url);
+        return server + path.TrimEnd('/');
+    }
+
+    // The scheme, address and port of a URL, the port written out ("http://192.168.5.23:80").
+    private static string ServerOf(string url)
+    {
+        var (server, _) = Split(url);
+        int scheme = server.IndexOf("://", StringComparison.Ordinal);
+        bool hasPort = server.LastIndexOf(':') > scheme;
+        return hasPort || scheme < 0 ? server
+            : server + (server.StartsWith("https:", StringComparison.Ordinal) ? ":443" : ":80");
+    }
+
+    // A URL's scheme and server in lower case, and its path as written.
+    private static (string Server, string Path) Split(string url)
+    {
+        url = url.Trim();
+        int scheme = url.IndexOf("://", StringComparison.Ordinal);
+        int slash = url.IndexOf('/', scheme < 0 ? 0 : scheme + 3);
+        return slash < 0 ? (url.ToLowerInvariant(), "") : (url[..slash].ToLowerInvariant(), url[slash..]);
+    }
 
     /// <summary>A page's title as a bookmark name: entities decoded, spaces collapsed, at most
     /// <see cref="WebCardBookmarks.MaxName"/> characters; "" when it has none.</summary>

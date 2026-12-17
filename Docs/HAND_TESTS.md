@@ -25,6 +25,28 @@ drives and does every step himself.
   at (the first said *Not as Expected*), the note, and each step with what was said of it. These texts are in
   English whatever the screen's language, as the dump's files and the log: the report is read by whoever fixes the app. The report has the last minutes of the log, so the
   `[HandTest]` lines sit beside what the app did.
+- **Bug Report** opened from the app menu while a test is being done (a step that asks for a Bug Report Dump) has
+  that test's title and description written in the same way, at the step it is on (*Hand test N, step x: ...*); a
+  sentence the step asks for is added to the description. A note typed and not saved yet is saved first and is in the
+  report, as the app keeps it (one line, 2000 characters at most). A step said just before the panel opened reaches
+  the page after it, so the report follows the test's step while the panel is open, until *Create Bug Report* is
+  pressed; a sentence the tester added at the end of the description stays at the end. *Create Bug Report* pressed
+  while a step, a mark or a note is still on its way to the app waits for the app to show it (a second at most), so
+  the report names the step the dump has (a step said as expected moves the test on, also when it was said so
+  before); when the app has not shown it within that second, nothing is sent and a message asks to press again, and a
+  press again waits for it still. A command the app does not take (Back on the first step) is not waited for, and one
+  the app has not shown 10 seconds after it was sent (a link lost) no longer is. Two taps on one thing before the app
+  shows the first (NOT, then As Expected) wait for the last only, and a report held as another test starts is not
+  sent: a message asks to look at its words and press again. A sentence added to a step's report is kept when the
+  test then fails and its report is written. With no test being done, a report made from the window's words is cleared from the
+  boxes, and so is one the window wrote and nobody asked for (a step's, or a failed test's closed without
+  *Create Bug Report*); a report is made once the app says it saved that report's zip (a press it never took, a dump
+  that failed, or another report saved meanwhile keeps the words; each press counts on its own, and two reports of one
+  title in the same second are two zips, the second `..._2.zip`). A sentence the tester added to a report asked for and
+  not made goes on after the next step's description; once made it was in its zip, and the next report starts without
+  it. Words typed there by the tester are left as they are. The boxes are the page's and kept their words: a failed
+  test's report was still written there when the next test asked for its dump, and that dump was named and
+  described as the test before (tests 61 and 62, 6 Dec 2026).
 - The window is not a menu panel: tapping the map or opening a menu (a step may need the Boundary menu) leaves it
   where it is. ▾ folds it to its top line.
 - **Done today** is one line for the tester's chat (`Hand tests 30 Nov: 73 ✅, 60 ❌ (the U-turn was 6 m off)`),

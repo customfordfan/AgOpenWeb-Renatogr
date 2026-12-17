@@ -38,6 +38,8 @@ internal sealed class FakeSteering
     public bool TakesSideMinExtra = true;
     /// <summary>False: a module that takes a side's own Minimum To Move (byte 11) and not the balance (byte 10).</summary>
     public bool TakesSideBalance = true;
+    /// <summary>A firmware that reads both values for the other side (their signs the other way round).</summary>
+    public bool SidesReversed;
     /// <summary>Each left / right pair the module was sent, in order, as it took it (balance, extra).</summary>
     public readonly List<(int Balance, int Extra)> SidesSent = new();
     /// <summary>Speed at the break-away PWM itself (a valve cracks open, a motor jumps free).</summary>
@@ -135,6 +137,7 @@ internal sealed class FakeSteering
             _invert = now.InvertMotor;
             _balance = TakesSides && TakesSideBalance ? Math.Clamp(now.SideBalance, -50, 50) : 0;
             _extra = TakesSides && TakesSideMinExtra ? Math.Clamp(now.SideMinExtra, -50, 50) : 0;
+            if (SidesReversed) { _balance = -_balance; _extra = -_extra; }
             if (SidesSent.Count == 0 ? now.SideBalance != 0 || now.SideMinExtra != 0 : SidesSent[^1] != (now.SideBalance, now.SideMinExtra))
                 SidesSent.Add((now.SideBalance, now.SideMinExtra));
         }

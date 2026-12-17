@@ -20,6 +20,12 @@ public static class CalibrationKinds
     public const string TuneSteering = "tuneSteering";
     public const string SmartWas = "smartWas";
     public const string LineTune = "lineTune";
+    /// <summary>A trailed implement's roll zero, measured standing one way and turned round (fork only).</summary>
+    public const string ImplementRollZero = "implementRollZero";
+    /// <summary>The tractor's roll zero, measured standing one way and turned round with the rear wheels on the same marks
+    /// (the steer wizard's Roll step, or the Tractor Roll Zero card opened from Roll Correction or Vehicle › Roll; its
+    /// value <c>onTheCard</c> says which: true the card, false the wizard; fork only).</summary>
+    public const string RollZeroTurned = "rollZeroTurned";
 
     /// <summary>The calibration's name as the operator knows it (the step's or the panel's title).</summary>
     public static string Title(string kind) => kind switch
@@ -33,6 +39,8 @@ public static class CalibrationKinds
         TuneSteering => "Tune the Wheel Response",
         SmartWas => "Smart WAS",
         LineTune => "Tune on Line",
+        ImplementRollZero => "Implement roll zero (turned round)",
+        RollZeroTurned => "Roll zero (turned round)",
         _ => kind,
     };
 }
@@ -42,7 +50,9 @@ public static class CalibrationOutcomes
 {
     /// <summary>The setting was changed from it.</summary>
     public const string Set = "set";
-    /// <summary>It measured, but the setting was left as it was (the step's reason is the summary).</summary>
+    /// <summary>It ran to an end, but the setting was left as it was (the step's reason is the summary): what it measured
+    /// is in its values, none when it was refused before it measured anything (a run that can't start, a first sample
+    /// refused).</summary>
     public const string NotSet = "not set";
     /// <summary>Values found, waiting for the operator to take them or not.</summary>
     public const string Found = "found";

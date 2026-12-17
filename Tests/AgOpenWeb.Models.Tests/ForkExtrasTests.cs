@@ -31,7 +31,8 @@ public class ForkExtrasTests
         var c = new ForkExtrasConfig();
         Assert.Multiple(() =>
         {
-            Assert.That(ForkExtras.OffByDefault, Is.EqualTo(ForkExtra.DiagnosticsLine), "the official app shows it only with its marker file");
+            Assert.That(ForkExtras.OffByDefault, Is.EqualTo(ForkExtra.DiagnosticsLine),
+                "the official app shows the line only with its marker file; its U-turns are the search planner's, as here");
             Assert.That(c.Off, Is.EqualTo(ForkExtras.OffByDefault));
             foreach (var x in ForkExtras.All) Assert.That(c.IsOn(x.Extra), Is.EqualTo(!x.OffByDefault), x.Key);
             Assert.That(new AppSettings().ForkExtrasOff, Is.Empty);
@@ -51,11 +52,18 @@ public class ForkExtrasTests
             Assert.That(ForkExtras.ToSavedOff(off), Is.EqualTo(new[] { "kmh" }));
             Assert.That(ForkExtras.ToSavedOn(off), Is.EqualTo(new[] { "diagLine" }));
             Assert.That(ForkExtras.FromSaved(new[] { "kmh" }, new[] { "diagLine" }), Is.EqualTo(off));
+            Assert.That(ForkExtras.ToSavedOff(off | ForkExtra.UTurnPlanner | ForkExtra.DiagnosticsLine),
+                Is.EqualTo(new[] { "uTurnPlanner", "kmh" }), "the planner switched off too, in the page's order");
             // As by default: nothing named either way.
             Assert.That(ForkExtras.ToSavedOff(ForkExtras.OffByDefault), Is.Empty);
             Assert.That(ForkExtras.ToSavedOn(ForkExtras.OffByDefault), Is.Empty);
             // A settings file from before the diagnostics line had a switch: it is off, as it was.
-            Assert.That(ForkExtras.FromSaved(new[] { "rate" }, null), Is.EqualTo(ForkExtra.RateBySectionsOn | ForkExtra.DiagnosticsLine));
+            Assert.That(ForkExtras.FromSaved(new[] { "rate" }, null),
+                Is.EqualTo(ForkExtra.RateBySectionsOn | ForkExtra.DiagnosticsLine));
+            // One from when the planner was off by default: on now, whether it named the planner on or not (the fork
+            // follows the official app, Renato 12 Dec 2026).
+            Assert.That(ForkExtras.FromSaved(null, new[] { "uTurnPlanner" }), Is.EqualTo(ForkExtras.OffByDefault));
+            Assert.That(ForkExtras.FromSaved(null, null), Is.EqualTo(ForkExtras.OffByDefault));
             // An extra off by default named off, or one on by default named on, is as by default.
             Assert.That(ForkExtras.FromSaved(new[] { "diagLine" }, new[] { "kmh" }), Is.EqualTo(ForkExtras.OffByDefault));
         });
@@ -95,9 +103,11 @@ public class ForkExtrasTests
     {
         Assert.That(ForkExtras.Describe(ForkExtras.OffByDefault), Is.EqualTo("as by default"));
         Assert.That(ForkExtras.Describe(ForkExtra.GoAroundSlowDownWarning | ForkExtra.FieldCardBesideButtons | ForkExtras.OffByDefault),
-            Is.EqualTo("off: Field card beside the buttons, Slow down before a Go around bend"));
+            Is.EqualTo("off: Slow down before a Go around bend, Field card beside the buttons"), "in the page's order");
         Assert.That(ForkExtras.Describe(ForkExtra.KmPerHour),
             Is.EqualTo("off: Speeds in km/h; on: Diagnostics line (FPS, LINK, CTRL)"));
+        Assert.That(ForkExtras.Describe(ForkExtra.UTurnPlanner | ForkExtras.OffByDefault),
+            Is.EqualTo("off: U-turns by the search planner"));
         Assert.That(ForkExtras.Describe(ForkExtra.None), Is.EqualTo("on: Diagnostics line (FPS, LINK, CTRL)"));
     }
 
@@ -170,17 +180,31 @@ public class ForkExtrasTests
     }
 
     [Test]
-    public void Only_the_virtual_terminal_waits_for_the_next_start()
+    public void Only_the_U_turn_planner_and_the_virtual_terminal_wait_for_the_next_start()
     {
-        Assert.That(ForkExtras.All.Where(x => x.AtNextStart).Select(x => x.Extra), Is.EqualTo(new[] { ForkExtra.VirtualTerminal }));
+        Assert.That(ForkExtras.All.Where(x => x.AtNextStart).Select(x => x.Extra),
+            Is.EqualTo(new[] { ForkExtra.UTurnPlanner, ForkExtra.VirtualTerminal }));
+    }
+
+    [TestCase(false, null, true, TestName = "On, nothing set: the planner, as official")]
+    [TestCase(true, null, false, TestName = "Switched off on the page: the method before it")]
+    [TestCase(false, "oldturn", false, TestName = "AGOPENWEB_FEATURES=oldturn: the method before it, the page's switch on")]
+    [TestCase(false, "vt, OldTurn", false, TestName = "AGOPENWEB_FEATURES names oldturn among others, any case")]
+    [TestCase(false, "all", true, TestName = "AGOPENWEB_FEATURES=all leaves the planner on, as official")]
+    [TestCase(false, "planner", true, TestName = "AGOPENWEB_FEATURES=planner is a name no longer read, as official")]
+    [TestCase(true, "planner", false, TestName = "AGOPENWEB_FEATURES=planner does not turn it on any more")]
+    public void The_planner_runs_with_its_extra_on_and_no_oldturn_in_AGOPENWEB_FEATURES(bool extraOff, string? features, bool runs)
+    {
+        var off = ForkExtras.OffByDefault | (extraOff ? ForkExtra.UTurnPlanner : ForkExtra.None);
+        Assert.That(ForkExtras.PlannerAtStart(off, features), Is.EqualTo(runs));
     }
 
     [Test]
     public void The_extras_that_change_the_steering_are_switched_only_with_AutoSteer_off()
     {
         Assert.That(ForkExtras.All.Where(x => x.OnlyWithAutoSteerOff).Select(x => x.Extra),
-            Is.EqualTo(new[] { ForkExtra.FrontImplementBends, ForkExtra.SideStepBesideHardFence, ForkExtra.Obstacles, ForkExtra.UTurnExtras,
-                ForkExtra.SteerTests }));
+            Is.EquivalentTo(new[] { ForkExtra.FrontImplementBends, ForkExtra.SideStepBesideHardFence, ForkExtra.Obstacles,
+                ForkExtra.UTurnExtras, ForkExtra.SteerTests, ForkExtra.SteerTrim }));
     }
 
     [Test]

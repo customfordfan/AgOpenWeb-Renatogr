@@ -156,6 +156,14 @@ public sealed class WebBackend
             vm.FieldFullyLoaded += perImplement.OnFieldLoaded;
             perImplement.Start();
         }
+        if (sp.GetService<Services.Track.LineNudgeQuestionService>() is { } lineNudge)
+        {   // a line chosen with a nudge nobody may have made (fork only): asked in the view model's dialog once nothing
+            // else is shown (so after the headland offered above), the nudge removed by the view model's own reset
+            lineNudge.Ask += vm.ShowConfirmationDialog;
+            lineNudge.Notice += vm.ReportFailure;
+            if (vm.ResetNudgeCommand is { } resetNudge) lineNudge.ResetNudge += resetNudge.Execute;
+            lineNudge.Start();
+        }
         // The implement's GPS (fork only): its 5 Hz look at its setting, after the pipeline whose fixes it is put
         // beside and before the view model's own start, as when the view model's status tick did it.
         var implementGps = sp.GetRequiredService<Services.Implement.ImplementGpsService>();
@@ -170,6 +178,13 @@ public sealed class WebBackend
         // sentences to the implement's GPS, as a board's on UDP 9990. A rig without the simulator has none.
         var simulator = sp.GetService<IGpsSimulationService>();
         if (simulator != null) simulator.ImplementSentence += implementGps.TakeSimulated;
+        // The tractor's roll zero by turning round (fork only): it follows the tractor's GPS, and looks at the fixes only
+        // while the steer wizard's Roll step or the Tractor Roll Zero card (Tools › Roll Correction, Vehicle › Roll) is
+        // shown. A rig without it has none.
+        sp.GetService<Services.AutoSteer.TractorRollTurnZeroService>()?.Start();
+        // Each implement's own steer angle in work (fork only): its 10 Hz step reads the work switch the view model sets
+        // at each GPS cycle and hands AutoSteer the angle to add. A rig without it adds none.
+        sp.GetService<Services.AutoSteer.SteerTrimService>()?.Start();
         sp.GetService<Services.HandTests.HandTestService>()?.Start(); // reads the hand test pack and results (fork only; a rig without it has none)
         // The fork extras switched off on this computer (fork only): before the web server starts the virtual terminal
         // and greets a browser with the features it runs. A rig without it runs every extra.
@@ -177,12 +192,17 @@ public sealed class WebBackend
         // The calibration history of the vehicle profile in use, after the profiles are loaded (fork only; a rig
         // without it keeps none).
         sp.GetService<Services.Calibration.CalibrationHistoryService>()?.Start();
+        // The whole day's logs (fork only): its writer takes the GPS cycles and the log's lines once a second, the log
+        // from its first line, so where it starts makes no difference. A rig without it writes none.
+        sp.GetService<Services.Logging.DayLogService>()?.Start();
         vm.Start(sp.GetRequiredService<IUdpCommunicationService>().StartAsync());
     }
 
     /// <summary>
     /// The backend's stop, when its web server stops: the reverse of <see cref="StartServices"/>.
-    /// The view model's background loops end first (the module checks), then the fork's two: the implement's GPS
+    /// The view model's background loops end first (the module checks), then a roll zero by turning round under way (the
+    /// implement's, then the tractor's), so its record reaches the calibration history before that stops (fork only), then
+    /// the fork's two: the implement's GPS
     /// (its port and its day's file closed) and the low obstacles' notice; then chart collection, the control loop
     /// (it waits up to 1 s for its last tick), the GPS pipeline, AutoSteer and the battery
     /// reader. The UDP port is closed when the provider is disposed, as before; the control loop
@@ -191,7 +211,11 @@ public sealed class WebBackend
     public static void StopServices(IServiceProvider sp, MainViewModel vm)
     {
         vm.StopBackgroundLoops();
+        // a roll zero by turning round under way ends with its record before the history stops following the store
+        sp.GetRequiredService<Services.Implement.ImplementGpsService>().EndRollZeroTurn(TimeSpan.FromSeconds(2));
+        sp.GetService<Services.AutoSteer.TractorRollTurnZeroService>()?.Stop(TimeSpan.FromSeconds(2)); // the tractor's too
         sp.GetService<Services.Calibration.CalibrationHistoryService>()?.Stop();
+        sp.GetService<Services.AutoSteer.SteerTrimService>()?.Stop(); // nothing added any more (fork only)
         sp.GetService<Services.Extras.ForkExtrasService>()?.Stop(); // no longer follows the store's choice (fork only)
         sp.GetService<Services.Implement.ImplementModelTrainer>()?.Stop(); // a training left is answered with no model
         if (sp.GetService<Services.Implement.ImplementSteerService>() is { } implementSteer)
@@ -204,6 +228,13 @@ public sealed class WebBackend
         if (simulator != null) simulator.ImplementSentence -= implementGps.TakeSimulated;
         implementGps.Stop();
         sp.GetService<Services.Fields.FieldProgressService>()?.Stop(); // its 1 s timer (fork only)
+        if (sp.GetService<Services.Track.LineNudgeQuestionService>() is { } lineNudge)
+        {   // let go of this view model, which StartServices joined it to
+            lineNudge.Stop();
+            if (vm.ResetNudgeCommand is { } resetNudge) lineNudge.ResetNudge -= resetNudge.Execute;
+            lineNudge.Notice -= vm.ReportFailure;
+            lineNudge.Ask -= vm.ShowConfirmationDialog;
+        }
         if (sp.GetService<Services.Headland.PerImplementService>() is { } perImplement)
         {   // let go of this view model, which StartServices joined it to
             perImplement.Stop();
@@ -227,6 +258,8 @@ public sealed class WebBackend
         sp.GetRequiredService<IGpsPipelineService>().Stop();
         sp.GetRequiredService<IAutoSteerService>().Stop();
         sp.GetRequiredService<IBatteryService>().Stop();
+        // Last, so the day's log has what the stop wrote: it writes what is left and closes its files (fork only).
+        sp.GetService<Services.Logging.DayLogService>()?.Stop();
     }
 
     /// <summary>Wire cross-referencing services after the container is built: the

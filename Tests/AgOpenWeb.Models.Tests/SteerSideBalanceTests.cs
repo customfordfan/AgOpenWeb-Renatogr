@@ -81,6 +81,8 @@ public class SteerSideBalanceTests
     [TestCase(200, 150, 250)]
     [TestCase(230, 180, 200)]   // the other side is the higher: this one is the lower, at most 200
     [TestCase(250, 200, 200)]
+    [TestCase(300, 200, 200)]   // above what a side can be (a profile file written by hand): held to 250
+    [TestCase(0, 1, 51)]
     public void A_side_s_range_beside_the_other(int other, int min, int max) =>
         Assert.That(AutoSteerConfig.SideMinPwmRange(other), Is.EqualTo((min, max)));
 
@@ -98,5 +100,19 @@ public class SteerSideBalanceTests
 
         a.SetSideMinPwm(right: false, 220);
         Assert.That((a.MinPwmRight, a.MinPwmLeft, a.MinPwm), Is.EqualTo((235, 200, 200)), "the lower never above 200");
+    }
+
+    // A Min PWM above what a side can be (written by hand in a profile file; PGN 252 sends 200 at most)
+    // gave a lowest value above the highest, and moving either slider threw (Sourcery on the review copy
+    // of official #1007): the other side is taken as 250, the most a side can be.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void A_side_set_beside_a_Min_PWM_above_what_a_side_can_be_is_held_not_thrown(bool right)
+    {
+        var a = new AutoSteerConfig { MinPwm = 300 };
+        Assert.DoesNotThrow(() => a.SetSideMinPwm(right, 120));
+        Assert.That(a.MinPwm, Is.EqualTo(200), "the lower at most 200, as PGN 252 sends it");
+        Assert.That(right ? (a.MinPwmRight, a.MinPwmLeft) : (a.MinPwmLeft, a.MinPwmRight), Is.EqualTo((200, 250)),
+            "the side set as near as it can be, the other at the most a side can be");
     }
 }

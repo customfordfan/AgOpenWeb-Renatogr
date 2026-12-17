@@ -58,8 +58,10 @@ public static class VehicleToolLimits
         ["tool.trailingToolToPivotLength"] = new(-20, 20, Unit.Metre, "Pivot distance"),
         // 0 is no limit; above it, 10 to 100° (ToolConfig.TrailingMaxAngle; fork only).
         ["tool.trailingMaxAngle"] = new(0, ToolConfig.MaxTrailingMaxAngle, Unit.Degree, "Largest angle to the tractor"),
+        // The steer angle an implement needs in work beside the tractor's zero (ToolConfig.SteerTrimInWork; fork only).
+        ["tool.steerTrimInWork"] = new(-ToolConfig.MaxSteerTrimInWork, ToolConfig.MaxSteerTrimInWork, Unit.Degree, "Steer angle in work"),
         ["tool.length"] = new(0, 50, Unit.Metre, "Implement length"),
-        ["tool.offset"] = new(-25, 25, Unit.Metre, "Tool offset"),
+        ["tool.offset"] = new(-ToolConfig.MaxOffset, ToolConfig.MaxOffset, Unit.Metre, "Tool offset"),
         ["tool.overlap"] = new(-10, 10, Unit.Metre, "Overlap / gap"),
         ["tool.lookAheadOn"] = new(0, 22, Unit.Second, "Look ahead on"),
         ["tool.lookAheadOff"] = new(0, 20, Unit.Second, "Look ahead off"),
@@ -84,6 +86,8 @@ public static class VehicleToolLimits
         ["uturn.radius"] = new(2, 100, Unit.Metre, "U-turn radius"),
         ["uturn.extension"] = new(3, 50, Unit.Metre, "U-turn extension"),
         ["uturn.distanceFromBoundary"] = new(0, 100, Unit.Metre, "Distance from boundary"),
+        // The shortest U-turn is half a circle at the smallest radius (2 m): some 6 m; 10 km is no turn at all.
+        ["uturn.maxTurnLength"] = new(10, 10000, Unit.Metre, "Max Turn Length"),
         // AutoSteer: the panel's and the wizard's boxes (config.set|autosteer.*).
         ["autosteer.wasOffset"] = new(-4000, 4000, Unit.None, "WAS offset"),
         ["autosteer.countsPerDegree"] = new(1, 255, Unit.None, "Counts per degree"),

@@ -24,6 +24,10 @@ namespace AgOpenWeb.RemoteServer.Tests;
 [TestFixture]
 public class ImplementGpsTowBetweenFrameTests
 {
+    /// <summary>The fork's own end of the Status frame, after upstream's tail (TractorRollTurnCardTests): the tow-between
+    /// flag and antenna (u8, f32), the simulator's realistic tick box (u8) and the implement steering (u8, 0 with it off).</summary>
+    public const int ForkTailBytes = 5 + 1 + 1;
+
     private static SceneProjector Projector()
     {
         var settings = Substitute.For<ISettingsService>();
@@ -90,7 +94,7 @@ public class ImplementGpsTowBetweenFrameTests
             Assert.That(BitConverter.ToSingle(none, none.Length - 8), Is.NaN, "no implement: NaN");
             Assert.That(BitConverter.ToSingle(tbt, tbt.Length - 8), Is.EqualTo(-0.05f));
             Assert.That(BitConverter.ToSingle(tbt, tbt.Length - 4), Is.EqualTo(0.9f));
-            Assert.That(BitConverter.ToSingle(tbt, tbt.Length - 12), Is.EqualTo(0.1f), "the age just before them, as before");
+            Assert.That(BitConverter.ToSingle(tbt, tbt.Length - 16), Is.EqualTo(0.1f), "the age before them, the implement's roll between (upstream's)");
         });
     }
 
@@ -100,7 +104,9 @@ public class ImplementGpsTowBetweenFrameTests
         string js = File.ReadAllText(Path.Combine(WwwRoot(), "transport.js"));
         Assert.Multiple(() =>
         {
-            Assert.That(js, Does.Contain("if (o + 8 <= dv.byteLength) { ip.hitchAcross = f32(); ip.hitchAlong = f32(); }"));
+            Assert.That(js, Does.Contain("const hitchAcross = f32(), hitchAlong = f32();"));
+            Assert.That(js.IndexOf("const hitchAcross = f32()", StringComparison.Ordinal),
+                Is.GreaterThan(js.IndexOf("const implementRoll = ", StringComparison.Ordinal)), "after the implement's roll, in WireCodec's order");
             Assert.That(js, Does.Contain("if (o + 5 <= dv.byteLength) {\n            const towBetween = !!u8(), antennaBehindHitch = f32();")
                 .Or.Contain("if (o + 5 <= dv.byteLength) {\r\n            const towBetween = !!u8(), antennaBehindHitch = f32();"));
             int times = js.IndexOf("const workS = f64(), sectionsOnS = f64();", StringComparison.Ordinal);

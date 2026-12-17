@@ -4,6 +4,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.Services.Logging;
@@ -17,6 +19,11 @@ public sealed class LogEntry
     public LogLevel Level { get; init; }
     public string Category { get; init; } = string.Empty;
     public string Message { get; init; } = string.Empty;
+
+    /// <summary>The entry as one line of a bug report's <c>logs.txt</c>, without the line's end; the whole day's file
+    /// (<c>DayLogService</c>, fork only) writes the same.</summary>
+    public void AppendTo(StringBuilder sb) =>
+        sb.Append(CultureInfo.InvariantCulture, $"[{Timestamp:HH:mm:ss.fff}] [{Level}] {Category}: {Message}");
 }
 
 /// <summary>
@@ -63,6 +70,37 @@ public sealed class LogStore
 
     /// <summary>Every line kept, oldest first.</summary>
     public List<LogEntry> GetSnapshot() => GetLast(int.MaxValue);
+
+    /// <summary>Lines added so far, those no longer kept too (a clear does not start it again): a reader that keeps the
+    /// number it read on to (<see cref="CopySince"/>) gets each line once (fork only).</summary>
+    public long Sequence { get { lock (_lock) return _sequence; } }
+
+    /// <summary>
+    /// The lines added after the first <paramref name="after"/> (a <see cref="Sequence"/> read before) that are still
+    /// kept, oldest first, added to <paramref name="into"/>; returns the number to read on from. <paramref name="lost"/>
+    /// is the lines added since that are no longer kept (each kind keeps its last ones). For the whole day's file
+    /// (<c>DayLogService</c>, fork only).
+    /// </summary>
+    public long CopySince(long after, List<LogEntry> into, out long lost)
+    {
+        lock (_lock)
+        {
+            // how many of each ring are newer than `after`, counted from the newest back
+            int d = 0, i = 0;
+            while (d < _debug.Count && _debug[_debug.Count - 1 - d].Sequence > after) d++;
+            while (i < _important.Count && _important[_important.Count - 1 - i].Sequence > after) i++;
+            lost = Math.Max(0, _sequence - after - d - i);
+            int di = _debug.Count - d, ii = _important.Count - i;
+            // the two merged by the order the lines came in, oldest first
+            while (di < _debug.Count || ii < _important.Count)
+            {
+                bool takeDebug = ii >= _important.Count
+                    || (di < _debug.Count && _debug[di].Sequence < _important[ii].Sequence);
+                into.Add(takeDebug ? _debug[di++].Entry : _important[ii++].Entry);
+            }
+            return Math.Max(after, _sequence);
+        }
+    }
 
     /// <summary>The last <paramref name="count"/> lines kept, oldest first, without copying the rest (the viewer's few).</summary>
     public List<LogEntry> GetLast(int count)

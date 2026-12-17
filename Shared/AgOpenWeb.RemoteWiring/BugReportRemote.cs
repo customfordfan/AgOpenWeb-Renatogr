@@ -28,6 +28,10 @@ internal static class BugReportRemote
 
     internal static string ReportsDirectory => Path.Combine(AppDataRoot.Documents, "BugReports");
 
+    /// <summary>Fork only: told the path of each report the service took, on the outbox's task (the whole day's logs
+    /// move on past what it held, <c>DayLogService.MarkSent</c>). Set by the wiring with the backend, let go with it.</summary>
+    internal static Action<string>? ReportSent;
+
     /// <summary>
     /// Fork only: Renato's version's own bug report service (Tools/bugreport-worker, src/fork-reports.js,
     /// deployed to his Cloudflare account by .github/workflows/fork-bugreport-deploy.yml). The panel's
@@ -48,6 +52,7 @@ internal static class BugReportRemote
         _state = null;
         _ui = null;
         _current = null;
+        ReportSent = null;
     }
 
     /// <summary>Once per backend, from RemoteServerWiring.Wire.</summary>
@@ -58,8 +63,11 @@ internal static class BugReportRemote
         _ui = ui;
         // AGOPENWEB_BUGREPORT_URL points a test run at a local `wrangler dev`.
         var url = Environment.GetEnvironmentVariable("AGOPENWEB_BUGREPORT_URL");
+        // Fork only: asked before every try at the official service too, so a report an earlier build queued for it
+        // with some of the day's logs in it is not sent there either.
         _outbox = new BugReportOutbox(ReportsDirectory,
-            endpoint: Uri.TryCreate(url, UriKind.Absolute, out var u) ? u : null);
+            endpoint: Uri.TryCreate(url, UriKind.Absolute, out var u) ? u : null,
+            whyNotToOwnService: WhyNotOfficialAt);
         network?.Subscribe(NetworkStage.Uploads, reason => Kick(reason == NetworkCheckReason.AddressChanged));
         Kick();
     }
@@ -71,6 +79,11 @@ internal static class BugReportRemote
         if (_outbox == null || _state == null) return;
         var a = arg.Split('\t');
         var zip = a.Length > 0 ? a[0] : "";
+        if (endpoint == null && WhyNotOfficial(zip) is { } why)
+        {   // fork only: the whole day's logs are for Renato's version's own service, never the official maintainers'
+            _state.BugReportSendStatus = "rejected|" + why;
+            return;
+        }
         try
         {
             _outbox.Enqueue(zip, new BugReportMeta(
@@ -90,6 +103,35 @@ internal static class BugReportRemote
         Kick();
     }
 
+    // Why a report may not go to the official maintainers (fork only), or null: it holds some of the day's logs
+    // (any entry under day_logs/, not only a whole copy with its ranges: a copy that failed part way leaves the files
+    // it had copied), or it can't be read to say it does not.
+    internal static string? WhyNotOfficial(string zip) => WhyNotOfficial(ReportsDirectory, zip);
+
+    /// <summary>The same, by the report's path: what the outbox asks before each try at the official service.</summary>
+    internal static string? WhyNotOfficialAt(string zipPath) =>
+        WhyNotOfficial(Path.GetDirectoryName(zipPath) ?? "", Path.GetFileName(zipPath));
+
+    internal static string? WhyNotOfficial(string directory, string zip)
+    {
+        if (zip != Path.GetFileName(zip)) return null; // the outbox refuses a name that is not a file in the folder
+        try
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(Path.Combine(directory, zip));
+            foreach (var entry in archive.Entries)
+                if (entry.FullName.Replace('\\', '/').StartsWith(AgOpenWeb.Services.Logging.DayLogService.ReportFolder,
+                        StringComparison.OrdinalIgnoreCase))
+                    return "This report holds the whole day's logs for Renato. Create it again to send it to the official maintainers.";
+            return null;
+        }
+        catch (FileNotFoundException) { return null; } // the outbox says the report is gone
+        catch (DirectoryNotFoundException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return "The report could not be read: " + ex.Message;
+        }
+    }
+
     /// <summary>A new dump replaces the one the panel shows; its send state starts empty.</summary>
     public static void NewReport(string? zipPath)
     {
@@ -101,12 +143,20 @@ internal static class BugReportRemote
     {
         var outbox = _outbox;
         if (outbox == null) return;
+        // Taken now: a backend stopped while a send is on its way lets go of the hook, and the report it sent must
+        // still move the day's logs on past what it held (the same files; MarkSent only moves forward).
+        var reportSent = ReportSent;
         _ = Task.Run(async () =>
         {
             try
             {
                 foreach (var (zip, r) in await outbox.SendDueAsync(networkChanged: networkChanged).ConfigureAwait(false))
                 {
+                    if (r.Outcome == BugReportOutcome.Sent && (ReportSent ?? reportSent) is { } sent)
+                    {
+                        try { sent(Path.Combine(ReportsDirectory, zip)); }
+                        catch (Exception) { /* the day's logs send it again with the next report */ }
+                    }
                     if (zip != _current) continue;
                     var status = r.Outcome switch
                     {

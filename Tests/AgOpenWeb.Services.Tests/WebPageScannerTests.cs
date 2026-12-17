@@ -5,6 +5,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using AgOpenWeb.Models;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Network;
 
@@ -157,6 +158,111 @@ public class WebPageScannerTests
             CancellationToken.None, port);
 
         Assert.That(found, Is.Empty);
+    }
+
+    // ── After Sourcery's review of fork #45, #49 and #183 ────────────────
+
+    [Test]
+    public void A32AndA25_AreAskedAsTheyAre()
+    {
+        var (one, oneNet) = WebPageScanner.Targets([Local("192.168.5.10", 32)]);
+        Assert.That(oneNet, Is.EqualTo(new[] { "192.168.5.10/32" }));
+        Assert.That(one.Select(t => t.ToString()), Is.EqualTo(new[] { "192.168.5.10" }), "the address itself");
+
+        var (half, halfNet) = WebPageScanner.Targets([Local("192.168.5.10", 25)]);
+        Assert.That(halfNet, Is.EqualTo(new[] { "192.168.5.0/25" }));
+        Assert.That(half, Has.Count.EqualTo(126), "not the other half of the /24");
+    }
+
+    [Test]
+    public void ASweptPage_OnTheServerOfAnAnnouncedOne_IsNotListedAgain()
+    {
+        var announced = new List<FoundWebPage> { new("XIAO-1", "http://192.168.5.23/settings"), new("HAT", "http://{host}:8080/") };
+        var swept = new List<FoundWebPage>
+        {
+            new("XIAO", "http://192.168.5.23/"), new("AiO", "http://192.168.5.126/"), new("This host", "http://{host}/"),
+        };
+
+        var all = WebPageScanner.Merge(announced, swept);
+
+        Assert.That(all.Select(p => p.Url), Is.EqualTo(new[]
+        {
+            "http://192.168.5.23/settings", "http://{host}:8080/", "http://192.168.5.126/", "http://{host}/",
+        }), "the announced path's server is the swept one's; another port is another server");
+    }
+
+    [Test]
+    public void TwoPathsInAnotherCase_AreTwoPages_AndTheServerIsInAnyCase()
+    {
+        var all = WebPageScanner.Join([new("A", "http://192.168.5.23/Settings")],
+            [new("a", "http://192.168.5.23/settings"), new("again", "HTTP://192.168.5.23/Settings/")]);
+
+        Assert.That(all.Select(p => p.Title), Is.EqualTo(new[] { "A", "a" }));
+    }
+
+    [Test]
+    public async Task APageThatKeepsItsBodyOpen_IsListed_AndTheSearchGoesOn()
+    {
+        using var titled = new OpenBodyServer("<html><head><title>Slow module</title>");
+        using var silent = new OpenBodyServer("");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var first = await WebPageScanner.ScanAsync([IPAddress.Loopback], new HashSet<IPAddress>(), cts.Token, titled.Port);
+        double titledSeconds = watch.Elapsed.TotalSeconds;
+        var second = await WebPageScanner.ScanAsync([IPAddress.Loopback], new HashSet<IPAddress>(), cts.Token, silent.Port);
+
+        Assert.That(first.Single().Title, Is.EqualTo("Slow module"));
+        Assert.That(titledSeconds, Is.LessThan(2), "read up to the end of its title, not to the end of its page");
+        Assert.That(second.Single().Title, Is.Empty, "a page with no title in time is listed without one");
+        Assert.That(cts.IsCancellationRequested, Is.False, "within the probe's own time, not the search's");
+    }
+
+    // Sends its headers and the start of a page, then keeps the connection open with nothing more, as a
+    // module busy elsewhere may.
+    private sealed class OpenBodyServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        public int Port { get; }
+
+        public OpenBodyServer(string start)
+        {
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            var reply = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n" + start);
+            _ = Task.Run(async () =>
+            {
+                var open = new List<TcpClient>();
+                try
+                {
+                    while (!_cts.IsCancellationRequested)
+                    {
+                        var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                        open.Add(client);
+                        var s = client.GetStream();
+                        var buf = new byte[4096];
+                        var got = new StringBuilder();
+                        while (!got.ToString().Contains("\r\n\r\n"))
+                        {
+                            int n = await s.ReadAsync(buf, _cts.Token);
+                            if (n == 0) break;
+                            got.Append(Encoding.ASCII.GetString(buf, 0, n));
+                        }
+                        await s.WriteAsync(reply, _cts.Token);
+                    }
+                }
+                catch (Exception) { }
+                finally { foreach (var c in open) c.Dispose(); }
+            });
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+            _cts.Dispose();
+        }
     }
 
     // Answers every connection with one reply: a status line and headers (null = the body alone, as a

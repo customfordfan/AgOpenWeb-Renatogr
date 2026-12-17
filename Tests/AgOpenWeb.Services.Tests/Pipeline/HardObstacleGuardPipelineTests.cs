@@ -56,6 +56,7 @@ public class HardObstacleGuardPipelineTests
     private GpsService _gpsService = null!;
     private PipelineIntents _intents = null!;
     private ToolPositionService _toolPosition = null!;
+    private HookedToolPosition _hooked = null!;
     private GpsPipelineService _pipeline = null!;
     private List<GpsCycleResult> _results = null!;
 
@@ -96,8 +97,9 @@ public class HardObstacleGuardPipelineTests
             .Returns(ci => ci.ArgAt<double>(0));
         _audio = Substitute.For<IAudioService>();
         _intents = new PipelineIntents();
+        _hooked = new HookedToolPosition(toolPosition);
         _pipeline = new GpsPipelineService(
-            _gpsService, toolPosition, new TrackGuidanceService(),
+            _gpsService, _hooked, new TrackGuidanceService(),
             sectionControl, coverage, autoSteer,
             new YouTurnGuidanceService(),
             new YouTurnStateMachine(
@@ -133,7 +135,8 @@ public class HardObstacleGuardPipelineTests
     private static readonly (double E, double N)[] Square = { (-22, -60), (-18, -60), (-18, -56), (-22, -56) };
 
     private void Open(int pass, bool hard = true, (double E, double N)[]? obstacle = null, ObstacleAction at = ObstacleAction.Turn,
-        bool low = false, bool boomPassesOverLow = false)
+        bool low = false, bool boomPassesOverLow = false, (double E, double N)[]? extra = null, bool hardFence = false,
+        double nudge = 0)
     {
         _obstacle = obstacle ?? Square;
         ConfigurationStore.Instance.Tool.PassesOverLowObstacles = boomPassesOverLow;
@@ -143,6 +146,7 @@ public class HardObstacleGuardPipelineTests
             {
                 Points = new[] { (-50.0, -200.0), (-50.0, 200.0), (50.0, 200.0), (50.0, -200.0) }
                     .Select(p => new BoundaryPoint(p.Item1, p.Item2, 0)).ToList(),
+                IsHard = hardFence,
             },
         };
         boundary.InnerBoundaries.Add(new BoundaryPolygon
@@ -151,13 +155,20 @@ public class HardObstacleGuardPipelineTests
             Level = low ? ObstacleLevel.Low : hard ? ObstacleLevel.Hard : ObstacleLevel.Soft,
             AtObstacle = at,
         });
+        if (extra != null)
+            boundary.InnerBoundaries.Add(new BoundaryPolygon
+            {
+                Points = extra.Select(p => new BoundaryPoint(p.E, p.N, 0)).ToList(),
+                Level = ObstacleLevel.Hard,
+                AtObstacle = ObstacleAction.GoRound,
+            });
         _pipeline.SetBoundary(boundary);
         _pipeline.SetActiveTrack(new Models.Track.Track
         {
             Name = "AB",
             Points = new List<Vec3> { new(-50, -150, 0), new(-50, 150, 0) },
             Type = Models.Track.TrackType.ABLine,
-        }, passNumber: pass, nudgeOffset: 0);
+        }, passNumber: pass, nudgeOffset: nudge);
         _pipeline.SetHasActiveField(true);
         _pipeline.SetYouTurnConfig(uTurnSkipRows: 0, isSkipWorkedMode: false, headlandCalculatedWidth: 0, headlandDistance: 0, isAlternateSkipMode: false);
         _pipeline.SetYouTurnEnabled(true);
@@ -187,6 +198,8 @@ public class HardObstacleGuardPipelineTests
         public double E, N, H;
         public double WorstIn; // the deepest a point of the boom got into the square, m
         public double TractorIn; // the deepest a wheel of the tractor got into it, m
+        public double FenceOver; // the furthest a point of the boom got over the outer fence, m
+        public double FenceOverInTurn; // the same while a U-turn was driven, m
         public double MinE = double.MaxValue, MaxE = double.MinValue; // where the pivot went across the passes
         public GpsCycleResult Last = null!;
         public double? OffAtN;
@@ -195,19 +208,35 @@ public class HardObstacleGuardPipelineTests
 
     private (double E, double N)[] _obstacle = Square;
 
+    // The drive under way (DriveNorth), for a step taken before a cycle that looks at how far it has got.
+    private Drive? _driving;
+
     // How far inside the obstacle (a box square to the passes) a point is, 0 outside.
-    private double InSquare(double e, double n)
+    private double InSquare(double e, double n, (double E, double N)[]? box = null)
     {
-        double e0 = _obstacle.Min(p => p.E), e1 = _obstacle.Max(p => p.E), n0 = _obstacle.Min(p => p.N), n1 = _obstacle.Max(p => p.N);
+        box ??= _obstacle;
+        double e0 = box.Min(p => p.E), e1 = box.Max(p => p.E), n0 = box.Min(p => p.N), n1 = box.Max(p => p.N);
         double d = Math.Min(Math.Min(e - e0, e1 - e), Math.Min(n - n0, n1 - n));
         return Math.Max(0, d);
     }
 
+    // How far outside the field's outer boundary (E -50 to 50, N -200 to 200) a point is, 0 inside.
+    private static double OutsideField(double e, double n)
+    {
+        double de = Math.Max(0, Math.Max(-50 - e, e - 50)), dn = Math.Max(0, Math.Max(-200 - n, n - 200));
+        return Math.Sqrt(de * de + dn * dn);
+    }
+
     /// <summary>Drive a bicycle north on the cycle's steer angle, <paramref name="cycles"/> tenths of a
-    /// second, until AutoSteer goes off; <paramref name="before"/> runs ahead of each cycle.</summary>
-    private Drive DriveNorth(double e, double n, int cycles, Action<int>? before = null, double speedKmh = SpeedKmh)
+    /// second, until AutoSteer goes off; <paramref name="before"/> runs ahead of each cycle. While a
+    /// U-turn is driven the wheels turn <paramref name="turnSteerShare"/> of the angle asked (wheels
+    /// too slow for the turn); <paramref name="measure"/> is the box the boom is measured in, else the
+    /// obstacle opened.</summary>
+    private Drive DriveNorth(double e, double n, int cycles, Action<int>? before = null, double speedKmh = SpeedKmh,
+        double turnSteerShare = 1, (double E, double N)[]? measure = null)
     {
         var d = new Drive { E = e, N = n };
+        _driving = d;
         double step = speedKmh / 3.6 * 0.1;
         for (int i = 0; i < cycles; i++)
         {
@@ -218,7 +247,14 @@ public class HardObstacleGuardPipelineTests
             for (double a = -Reach; a <= Reach; a += 0.25)
                 d.WorstIn = Math.Max(d.WorstIn, InSquare(
                     d.E + Math.Sin(d.H) * Hitch + Math.Cos(d.H) * a,
-                    d.N + Math.Cos(d.H) * Hitch - Math.Sin(d.H) * a));
+                    d.N + Math.Cos(d.H) * Hitch - Math.Sin(d.H) * a, measure));
+            for (double a = -Reach; a <= Reach; a += 0.25)
+            {
+                double over = OutsideField(d.E + Math.Sin(d.H) * Hitch + Math.Cos(d.H) * a,
+                    d.N + Math.Cos(d.H) * Hitch - Math.Sin(d.H) * a);
+                d.FenceOver = Math.Max(d.FenceOver, over);
+                if (r.YouTurn is { IsExecuting: true }) d.FenceOverInTurn = Math.Max(d.FenceOverInTurn, over);
+            }
             // The tractor's four wheels: the rear ones beside the pivot, the front ones a wheelbase ahead, half the track out.
             double halfTrack = ConfigurationStore.Instance.Vehicle.TrackWidth / 2;
             foreach (double ahead in new[] { 0.0, Wheelbase })
@@ -231,6 +267,7 @@ public class HardObstacleGuardPipelineTests
             if (r.AutoSteerDisengagedThisCycle) { d.OffAtN = d.N; return d; }
             d.Steers.Add(r.Guidance!.SteerAngle);
             double steer = r.Guidance!.SteerAngle * Math.PI / 180.0;
+            if (r.YouTurn is { IsExecuting: true }) steer *= turnSteerShare;
             d.H += step / Wheelbase * Math.Tan(steer);
             d.E += Math.Sin(d.H) * step;
             d.N += Math.Cos(d.H) * step;
@@ -287,7 +324,9 @@ public class HardObstacleGuardPipelineTests
         Assert.Multiple(() =>
         {
             Assert.That(d.WorstIn, Is.GreaterThan(0.5), "the boom was over it with AutoSteer on");
-            Assert.That(d.Last.DisengageReason, Is.Not.EqualTo(GpsPipelineService.HardObstacleReason(0)));
+            // The tractor's own net still stops it (Sourcery on fork #291: the test passed without it).
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer stayed on");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo("AutoSteer off: Inner 1 ahead and no U-turn before it. Steer by hand."));
         });
     }
 
@@ -535,6 +574,347 @@ public class HardObstacleGuardPipelineTests
         });
     }
 
+    // A hard obstacle chosen as Go around, just north-east of the U-turn before the square on pass 2:
+    // the turn as planned keeps the boom clear of it.
+    private static readonly (double E, double N)[] BesideTheTurn = { (-18, -64), (-14, -64), (-14, -62), (-18, -62) };
+
+    [Test]
+    public void A_U_turn_driven_wide_into_a_hard_obstacle_takes_AutoSteer_off_with_the_boom_in_it()
+    {
+        // The turn before the square keeps the boom clear of the obstacle beside it. With the wheels
+        // turning 45 % of the angle asked (too slow for the turn) the turn goes wide and the boom into
+        // that obstacle, the turn still being driven: AutoSteer stayed on with the boom 0.97 m in,
+        // nothing looked at the implement in a turn (Sourcery on fork #317).
+        Open(pass: 2, extra: BesideTheTurn);
+        var asPlanned = DriveNorth(-20, StartN, 600, measure: BesideTheTurn);
+        Assert.That(asPlanned.WorstIn, Is.EqualTo(0), "driven as planned, the boom is clear of it");
+
+        TearDown(); SetUp();
+        Open(pass: 2, extra: BesideTheTurn);
+        var d = DriveNorth(-20, StartN, 600, turnSteerShare: 0.45, measure: BesideTheTurn);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer stayed on with the boom in the obstacle");
+            Assert.That(_results[^2].YouTurn is { IsExecuting: true }, Is.True, "the turn was being driven the cycle before");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.HardObstacleInReason(1)));
+            Assert.That(d.WorstIn, Is.LessThan(0.6), "off as the boom is 0.3 m in, a cycle's travel more at most");
+        });
+        _audio.Received().Play(SoundEffect.UTurnTooClose);
+    }
+
+    // Pass 4 (E 4) in the middle of the field, its U-turn at the north fence (N 200). As planned the
+    // turn keeps the boom inside the fence; with the wheels turning 45 % of the angle asked it goes
+    // wide and takes the boom 1.74 m over the fence. The fence guard is off while a U-turn is driven
+    // (the turn was planned to keep the implement inside), so AutoSteer stayed on: the beta robot
+    // (Tapada da Casa, simulator, the night of 15 Dec 2026) had a planner turn driven wide take an 8 m
+    // front boom 2.3 m over a hard fence with AutoSteer on.
+
+    [Test]
+    public void A_U_turn_driven_wide_over_a_hard_fence_takes_AutoSteer_off_with_the_boom_half_a_metre_over()
+    {
+        Open(pass: 4, hardFence: true);
+        var asPlanned = DriveNorth(4, 120, 900);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_results.Any(r => r.YouTurn is { IsExecuting: true }), Is.True, "the turn at the fence was driven");
+            Assert.That(asPlanned.OffAtN, Is.Null, asPlanned.Last.DisengageReason);
+            Assert.That(asPlanned.FenceOver, Is.EqualTo(0), "driven as planned, the boom stays inside the fence");
+        });
+
+        TearDown(); SetUp();
+        Open(pass: 4, hardFence: true);
+        var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer stayed on with the boom over the fence");
+            Assert.That(_results[^2].YouTurn is { IsExecuting: true }, Is.True, "the turn was being driven the cycle before");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(HardFenceGuard.Margin).And.LessThan(0.8),
+                "off as the boom is half a metre over, a cycle's travel more at most");
+        });
+        _audio.Received().Play(SoundEffect.UTurnTooClose);
+    }
+
+    [TestCase(double.NaN)]
+    [TestCase(double.PositiveInfinity)]
+    [TestCase(double.NegativeInfinity)]
+    public void A_tool_offset_that_is_not_a_finite_number_is_0_and_the_turn_is_driven_as_planned(double offset)
+    {
+        // The tool offset is always a number (ToolConfig.Offset): one that was not, put in the turn, made every cycle
+        // throw where the line is offset (CurveProcessing: NaN), or held it in the hard obstacle check across an
+        // endless reach (an infinity, with a hard obstacle in the field: this one), and before the in-turn watch read
+        // the offset as unknown and took AutoSteer off (Sourcery on fork #686). Now it is 0, as a profile with one
+        // reads (ToolOffsetFiniteTests), and the turn driven as planned keeps the boom inside the fence with
+        // AutoSteer on. The watch still reads a centre that is not a finite number as unknown
+        // (FenceInTurnWatchTests).
+        Open(pass: 4, hardFence: true);
+        bool set = false;
+        double read = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (!set && _results.Count > 0 && _results[^1].YouTurn is { IsExecuting: true })
+            {
+                set = true;
+                ConfigurationStore.Instance.Tool.Offset = offset;
+                read = ConfigurationStore.Instance.Tool.Offset;
+            }
+        });
+        Assert.Multiple(() =>
+        {
+            Assert.That(set, Is.True, "the offset was set in the turn");
+            Assert.That(read, Is.EqualTo(0), "an offset that is not a number is 0");
+            Assert.That(d.OffAtN, Is.Null, d.Last.DisengageReason);
+            Assert.That(d.FenceOver, Is.EqualTo(0), "driven as planned, the boom stays inside the fence");
+        });
+    }
+
+    [Test]
+    public void An_alarm_that_cannot_be_played_does_not_keep_the_stop_in_a_turn_from_the_screens()
+    {
+        // The stop is told whatever the sound does: a sound that threw left the cycle without its result, so
+        // AutoSteer was off in the pipeline and still on on every screen (Sourcery on fork #686). The alarm is still
+        // tried, once, for the stop: the drive ends at the cycle AutoSteer goes off.
+        int alarms = 0;
+        _audio.When(a => a.Play(SoundEffect.UTurnTooClose)).Do(_ =>
+        {
+            alarms++;
+            throw new InvalidOperationException("no sound");
+        });
+        Open(pass: 4, hardFence: true);
+        var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
+        Assert.Multiple(() =>
+        {
+            Assert.That(alarms, Is.EqualTo(1), "the alarm tried for the stop");
+            Assert.That(d.OffAtN, Is.Not.Null, "the stop never reached the screens");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(HardFenceGuard.Margin).And.LessThan(0.8));
+        });
+    }
+
+    [Test]
+    public void A_setting_that_places_the_implement_changed_in_the_turn_is_not_taken_as_the_turns_move()
+    {
+        // An offset or a hitch changed in a turn moves every point of the implement at once (Sourcery on fork #686).
+        // Here the place the cycle reads moves 1 m north from the change on, and the setting changed is the drawbar's
+        // largest angle, which a front boom does not use, so nothing else moves: the turn is measured from where the
+        // new settings put the boom and stops half a metre further over than then, not at once.
+        Open(pass: 4, hardFence: true);
+        double overWhenChanged = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (double.IsNaN(overWhenChanged) && _driving!.FenceOverInTurn >= 0.3)
+            {
+                overWhenChanged = _driving.FenceOverInTurn;
+                ConfigurationStore.Instance.Tool.TrailingMaxAngle = 60;
+                _hooked.OnPose = pose => pose with
+                {
+                    Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading),
+                };
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenChanged, Is.Not.NaN, "the setting was changed in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenChanged + HardFenceGuard.Margin).And.LessThan(overWhenChanged + 1.0),
+                "half a metre further over than where the new settings put it, a cycle or two of travel more at most");
+        });
+    }
+
+    [Test]
+    public void A_setting_changed_in_the_turn_is_measured_from_the_first_place_the_control_loop_works_out_with_it()
+    {
+        // The place the cycle reads is the 100 Hz control loop's, worked out with the settings it read then, so for a
+        // while after a change the cycle may still read the place the old settings gave (Sourcery on fork #686: measured
+        // afresh at the change and the look after, a loop later than that moved every point at once as the turn's).
+        // Here the loop is three cycles late: the place keeps the old settings' stamp and does not move, then it moves
+        // 1 m north with the new settings' stamp. The turn is measured from that place and stops half a metre further
+        // over than then, not at once. At 4 km/h, so that the boom is not yet half a metre over when the loop catches up.
+        Open(pass: 4, hardFence: true);
+        double overWhenCaughtUp = double.NaN;
+        int late = -1;
+        int oldRig = 0;
+        var d = DriveNorth(4, 120, 1800, i =>
+        {
+            if (late < 0 && _driving!.FenceOverInTurn > 0)
+            {
+                oldRig = _hooked.Pose.Rig;
+                ConfigurationStore.Instance.Tool.TrailingMaxAngle = 60;
+                late = 3;
+                _hooked.OnPose = pose => late > 0
+                    ? pose with { Rig = oldRig }
+                    : pose with { Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading) };
+            }
+            else if (late > 0 && --late == 0)
+                overWhenCaughtUp = _driving!.FenceOverInTurn;
+        }, speedKmh: 4, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenCaughtUp, Is.Not.NaN, "the setting was changed in the turn and the place caught up");
+            Assert.That(oldRig, Is.Not.EqualTo(0), "the place carries the stamp of the settings it was worked out with");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenCaughtUp + HardFenceGuard.Margin).And.LessThan(overWhenCaughtUp + 1.0),
+                "half a metre further over than where the place with the new settings put it, a cycle or two of travel more at most");
+        });
+    }
+
+    [Test]
+    public void AutoSteer_off_and_on_again_between_two_cycles_in_the_turn_measures_the_turn_from_then()
+    {
+        // Switched off and on again between two cycles (the cycle never sees it off), the turn is measured from where
+        // the boom is when AutoSteer came on again, as when a cycle sees it off (Sourcery on fork #686): kept, the
+        // start of the turn stopped it at once, and an off seen by no cycle must not count less than one seen.
+        Open(pass: 4, hardFence: true);
+        double overWhenSwitched = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (double.IsNaN(overWhenSwitched) && _driving!.FenceOverInTurn >= 0.3)
+            {
+                overWhenSwitched = _driving.FenceOverInTurn;
+                _pipeline.SetAutoSteerEngaged(false);
+                _pipeline.SetAutoSteerEngaged(true);
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenSwitched, Is.Not.NaN, "AutoSteer was switched off and on in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenSwitched + HardFenceGuard.Margin).And.LessThan(overWhenSwitched + 0.8),
+                "half a metre further over than when AutoSteer came on again, a cycle's travel more at most");
+        });
+    }
+
+    [Test]
+    public void AutoSteer_off_by_a_guard_of_the_cycle_and_on_again_before_the_next_measures_the_turn_from_then()
+    {
+        // A guard of the cycle switches AutoSteer off by writing the pipeline's own field (no reset pending for the
+        // next cycle), and a screen switches it on again before the next cycle: the in-turn check saw it on in both
+        // cycles, but AutoSteer came on again, and the turn is measured from there (Sourcery on fork #686: kept, the
+        // turn's first start stopped it at once). Pushed again while on (the view model's sync does it with every
+        // command), it has not come on again: still measured from there, so it still stops.
+        var engaged = typeof(GpsPipelineService).GetField("_autoSteerEngaged",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.That(engaged, Is.Not.Null, "the pipeline's AutoSteer field was renamed: this test writes it as a guard does");
+        Open(pass: 4, hardFence: true);
+        double overWhenSwitched = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (double.IsNaN(overWhenSwitched) && _driving!.FenceOverInTurn >= 0.3)
+            {
+                overWhenSwitched = _driving.FenceOverInTurn;
+                engaged!.SetValue(_pipeline, false);   // as a guard of the cycle switches it off
+                _pipeline.SetAutoSteerEngaged(true);
+            }
+            else if (!double.IsNaN(overWhenSwitched))
+                _pipeline.SetAutoSteerEngaged(true);   // the same state pushed again
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(overWhenSwitched, Is.Not.NaN, "AutoSteer was switched off and on in the turn");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenSwitched + HardFenceGuard.Margin).And.LessThan(overWhenSwitched + 0.8),
+                "half a metre further over than when AutoSteer came on again, a cycle's travel more at most");
+        });
+    }
+
+    [Test]
+    public void AutoSteer_off_and_on_again_while_the_cycle_runs_is_measured_from_then_not_switched_off()
+    {
+        // A screen switches AutoSteer off and on again after the cycle took its state and before the in-turn check
+        // switches it off: the check measured the boom against the start of the time AutoSteer was on before, and
+        // switched off the operator's new engagement (Sourcery on fork #686). Here the check reads the boom of that
+        // cycle a metre further north, over the fence, so the old start stops it at once; the new engagement is
+        // measured from its own start by the next cycle, and goes off only half a metre further over than then.
+        Open(pass: 4, hardFence: true);
+        bool switched = false, hookRan = false;
+        double overWhenOnAgain = double.NaN;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (hookRan && double.IsNaN(overWhenOnAgain))
+                overWhenOnAgain = _driving!.FenceOver;   // the cycle that measures the new engagement's start comes next
+            if (!switched && _driving!.FenceOverInTurn >= 0.3)
+            {
+                switched = true;
+                _hooked.OnPose = pose =>
+                {
+                    _hooked.OnPose = null;
+                    hookRan = true;
+                    _pipeline.SetAutoSteerEngaged(false);
+                    _pipeline.SetAutoSteerEngaged(true);
+                    return pose with { Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading) };
+                };
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hookRan, Is.True, "AutoSteer was switched off and on as the in-turn check read the boom");
+            Assert.That(overWhenOnAgain, Is.Not.NaN, "AutoSteer on again was switched off in the cycle it came on again");
+            Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off later");
+            Assert.That(d.Last.DisengageReason, Is.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOver, Is.GreaterThan(overWhenOnAgain + HardFenceGuard.Margin).And.LessThan(overWhenOnAgain + 0.8),
+                "half a metre further over than when the new engagement was first measured, a cycle's travel more at most");
+        });
+    }
+
+    [Test]
+    public void AutoSteer_switched_off_by_a_screen_while_the_cycle_runs_is_the_operators_stop_not_the_fences()
+    {
+        // A screen switches AutoSteer off after the cycle took its state and before the in-turn check switches it off,
+        // and not on again: the count of the times it came on is the same, and the check said its own stop for it, the
+        // fence's reason and alarm for a stop the operator made (Sourcery on fork #686). Here the check reads the boom
+        // of that cycle a metre further north, over the fence by more than the margin: nothing is said for it.
+        Open(pass: 4, hardFence: true);
+        bool switched = false, hookRan = false;
+        var d = DriveNorth(4, 120, 900, i =>
+        {
+            if (!switched && _driving!.FenceOverInTurn >= 0.3)
+            {
+                switched = true;
+                _hooked.OnPose = pose =>
+                {
+                    _hooked.OnPose = null;
+                    hookRan = true;
+                    _pipeline.SetAutoSteerEngaged(false);
+                    return pose with { Position = new Vec3(pose.Position.Easting, pose.Position.Northing + 1, pose.Position.Heading) };
+                };
+            }
+        }, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hookRan, Is.True, "AutoSteer was switched off as the in-turn check read the boom");
+            Assert.That(_results.Select(r => r.DisengageReason), Has.None.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(_results.Select(r => r.DisengageReason), Has.None.EqualTo(GpsPipelineService.FenceInTurnUnreadReason));
+            Assert.That(_pipeline.IsAutoSteerEngaged, Is.False, "off, as the operator switched it");
+        });
+        _audio.DidNotReceive().Play(SoundEffect.UTurnTooClose);
+    }
+
+    [Test]
+    public void A_U_turn_driven_wide_over_a_soft_fence_is_left_alone()
+    {
+        // A soft fence keeps nothing out: the same turn driven wide goes on over it, as before.
+        Open(pass: 4, hardFence: false);
+        var d = DriveNorth(4, 120, 900, turnSteerShare: 0.45);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_results.Select(r => r.DisengageReason), Has.None.EqualTo(GpsPipelineService.FenceInTurnReason));
+            Assert.That(d.FenceOverInTurn, Is.GreaterThan(1.0), "the turn driven wide took the boom over the soft fence");
+        });
+    }
+
     // A hard obstacle chosen as Go around, 9 m right of pass 3 (E -8): too far for the pass to bend
     // round it (half the boom and the margin are 7 m), so on the pass the boom's end goes by 3 m
     // clear of it. Off the pass nothing kept the boom out of it but the look-ahead.
@@ -594,12 +974,15 @@ public class HardObstacleGuardPipelineTests
     {
         // On pass 3 the boom's right end goes by 3 m from the strip, at a crawl and at speed.
         Open(pass: 3, obstacle: GoAroundRightOfPass3(south: -80, north: -20), at: ObstacleAction.GoRound);
-        var slow = DriveNorth(-8, -90, 100, speedKmh: 1);
+        // The crawl from 3 m short of the strip to 4 m along it: from N -90 its 100 cycles ended
+        // 7 m short of it and looked at nothing beside it (Sourcery on fork #315).
+        var slow = DriveNorth(-8, -83, 260, speedKmh: 1);
         var fast = DriveNorth(-8, -90, 400);
 
         Assert.Multiple(() =>
         {
             Assert.That(slow.OffAtN, Is.Null, slow.Last.DisengageReason);
+            Assert.That(slow.N, Is.GreaterThan(-77), "crawled along the strip");
             Assert.That(fast.OffAtN, Is.Null, fast.Last.DisengageReason);
             Assert.That(fast.WorstIn, Is.EqualTo(0));
             Assert.That(fast.N, Is.GreaterThan(-20), "driven past the strip");
@@ -784,5 +1167,41 @@ public class HardObstacleGuardPipelineTests
             Assert.That(off.Last.DisengageReason, Is.EqualTo(hard.Last.DisengageReason));
             Assert.That(off.WorstIn, Is.EqualTo(hard.WorstIn), "off: kept out of it as from a hard one");
         });
+    }
+
+    /// <summary>The tool's position as the pipeline reads it, with a step run as the cycle reads the pose, once a cycle
+    /// (<see cref="OnPose"/>, which may give another pose): a screen's command arriving while the cycle runs, or a
+    /// control loop late with a change of the settings.</summary>
+    private sealed class HookedToolPosition : IToolPositionService
+    {
+        private readonly IToolPositionService _inner;
+        public Func<ToolPose, ToolPose>? OnPose;
+
+        public HookedToolPosition(IToolPositionService inner) => _inner = inner;
+
+        public ToolPose Pose
+        {
+            get
+            {
+                var pose = _inner.Pose;
+                var hook = OnPose;
+                return hook == null ? pose : hook(pose);
+            }
+        }
+
+        public Vec3 ToolPosition => _inner.ToolPosition;
+        public Vec3 ToolPivotPosition => _inner.ToolPivotPosition;
+        public double ToolHeading => _inner.ToolHeading;
+        public bool HasPosition => _inner.HasPosition;
+        public Vec3 TankPosition => _inner.TankPosition;
+        public Vec3 HitchPosition => _inner.HitchPosition;
+        public bool IsToolPositionReady => _inner.IsToolPositionReady;
+        public void Update(Vec3 vehiclePivot, double vehicleHeading) => _inner.Update(vehiclePivot, vehicleHeading);
+        public (Vec3 left, Vec3 right) GetToolEdgePositions() => _inner.GetToolEdgePositions();
+        public Vec3 GetSectionPosition(int sectionIndex, double sectionLeft, double sectionRight)
+            => _inner.GetSectionPosition(sectionIndex, sectionLeft, sectionRight);
+        public (Vec3 left, Vec3 right) GetSectionEdgePositions(double sectionLeft, double sectionRight)
+            => _inner.GetSectionEdgePositions(sectionLeft, sectionRight);
+        public void ResetTrailingState(Vec3 vehiclePivot, double vehicleHeading) => _inner.ResetTrailingState(vehiclePivot, vehicleHeading);
     }
 }

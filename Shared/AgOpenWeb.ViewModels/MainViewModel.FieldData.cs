@@ -97,7 +97,7 @@ public partial class MainViewModel
         }
     }
 
-    /// <summary>The card's Rate, ha/hr: the speed times the width of the sections that are on
+    /// <summary>The card's Rate, ha/h: the speed times the width of the sections that are on
     /// (AgOpenGPS's formula, <c>CFieldData.WorkRateHectares</c>: width × km/h × 0.1). With every
     /// section off (Off, or Auto and off in the headland) nothing is being worked and the rate is
     /// 0; with half the boom on it is half. AgOpenGPS counts the whole implement whether its

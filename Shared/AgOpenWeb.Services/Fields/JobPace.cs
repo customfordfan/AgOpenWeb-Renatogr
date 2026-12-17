@@ -37,6 +37,7 @@ public sealed class JobPace
     private double _lastSeconds = double.NaN;
     private double _lastReal = double.NaN;
     private double _lastPainted = double.NaN;
+    private double _lastWorked = double.NaN;
 
     /// <summary>Seconds of work in the job.</summary>
     public double WorkSeconds { get; private set; }
@@ -48,6 +49,23 @@ public sealed class JobPace
     /// whether it moves or not (a section on is product going out), with the same gaps left out as the work.</summary>
     public double SectionsOnSeconds { get; private set; }
 
+    /// <summary>What the last sample added to <see cref="WorkSeconds"/>, seconds; 0 when it added nothing (the first
+    /// sample, a gap, standing, off the field, the job started again).</summary>
+    public double StepWorkSeconds { get; private set; }
+
+    /// <summary>The ground painted for the first time in the last sample, m², working or not (the field card's Actual
+    /// grows by it); 0 for the first sample, a gap, more than <see cref="MaxPaintSqMPerSecond"/> (a coverage loading)
+    /// and the job started again. The session's count adds these (<see cref="SessionWorkTotals"/>), so it agrees with
+    /// Actual for a job worked since the app opened; <see cref="PaintedSqM"/> leaves out the ground painted standing
+    /// or off the field, as the pace must.</summary>
+    public double StepNewSqM { get; private set; }
+
+    /// <summary>What the implement's strips added in the last sample, m², overlap counted each time (the field card's
+    /// Worked grows by it), by the same rules as <see cref="StepNewSqM"/>; 0 when the sample was given no worked area.
+    /// The session keeps its ground within these, as the card keeps Actual within Worked: a cell on the implement's edge
+    /// counts as painted a little before its strip does.</summary>
+    public double StepWorkedSqM { get; private set; }
+
     /// <summary>Start on a job with what it had: the next sample is the first, so the job's coverage
     /// already on the map is not taken for work.</summary>
     public void Start(double workSeconds, double paintedSqM, double sectionsOnSeconds = 0)
@@ -55,9 +73,13 @@ public sealed class JobPace
         WorkSeconds = PositiveOrZero(workSeconds);
         PaintedSqM = PositiveOrZero(paintedSqM);
         SectionsOnSeconds = PositiveOrZero(sectionsOnSeconds);
+        StepWorkSeconds = 0;
+        StepNewSqM = 0;
+        StepWorkedSqM = 0;
         _lastSeconds = double.NaN;
         _lastReal = double.NaN;
         _lastPainted = double.NaN;
+        _lastWorked = double.NaN;
     }
 
     /// <summary>Start on <paramref name="job"/> with what it has kept (none: from nothing). Its three numbers are
@@ -84,15 +106,21 @@ public sealed class JobPace
     /// sample at 10x was ten seconds, a gap, and the pace of a job driven at 10x never came; held to the faster of
     /// the rates at the two samples (the first fix), a real pause just after the 10x went off counted as work.
     /// <paramref name="sectionsOn"/> is whether at least one section is on: its time is counted moving or not, on
-    /// the field or off it (<see cref="SectionsOnSeconds"/>), the same gaps left out.</summary>
-    public void Sample(double seconds, double paintedSqM, bool working, double realSeconds = double.NaN, bool sectionsOn = false)
+    /// the field or off it (<see cref="SectionsOnSeconds"/>), the same gaps left out. <paramref name="workedSqM"/> is
+    /// the implement's strips so far, overlap counted each time (<see cref="StepWorkedSqM"/>); none, no number.</summary>
+    public void Sample(double seconds, double paintedSqM, bool working, double realSeconds = double.NaN, bool sectionsOn = false,
+        double workedSqM = double.NaN)
     {
-        double dt = seconds - _lastSeconds, dA = paintedSqM - _lastPainted;
+        double dt = seconds - _lastSeconds, dA = paintedSqM - _lastPainted, dW = workedSqM - _lastWorked;
         double realDt = double.IsFinite(realSeconds) && double.IsFinite(_lastReal) ? realSeconds - _lastReal : dt;
         bool first = double.IsNaN(_lastSeconds);
         _lastSeconds = seconds;
         _lastReal = realSeconds;
         _lastPainted = paintedSqM;
+        _lastWorked = workedSqM;
+        StepWorkSeconds = 0;
+        StepNewSqM = 0;
+        StepWorkedSqM = 0;
         if (first) return;
         if (paintedSqM <= 0 && dA < 0)
         {
@@ -105,10 +133,14 @@ public sealed class JobPace
             return;
         }
         if (!(dt > 0) || !(realDt <= MaxStepSeconds)) return;
+        bool painted = dA > 0 && dA <= MaxPaintSqMPerSecond * dt;
+        if (painted) StepNewSqM = dA;
+        if (dW > 0 && dW <= MaxPaintSqMPerSecond * dt) StepWorkedSqM = dW;
         if (sectionsOn) SectionsOnSeconds += dt;
         if (!working) return;
         WorkSeconds += dt;
-        if (dA > 0 && dA <= MaxPaintSqMPerSecond * dt) PaintedSqM += dA;
+        StepWorkSeconds = dt;
+        if (painted) PaintedSqM += dA;
     }
 
     /// <summary>m² painted per second of work; NaN until the job has <see cref="MinWorkSeconds"/> and

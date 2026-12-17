@@ -347,4 +347,132 @@ public class PerImplementTests
             Assert.That(File.Exists(Path.Combine(_dir, PerImplementFile.FileName)), Is.False);
         });
     }
+
+    private string PerImplementJson => Path.Combine(_dir, PerImplementFile.FileName);
+
+    [Test]
+    public async Task A_switch_that_fails_part_way_puts_back_what_the_field_held()
+    {
+        // Sourcery on fork #480: the headland written and the line not, the file still named the sprayer, and the next
+        // switch kept the drill's headland as the sprayer's.
+        await SprayersHeadlandAsync();
+        Drill();
+        _asked.Single().Take();                         // the drill's own: 18 and 3
+        _vm.SelectTrackAt(1);                           // the drill's own line: Across
+        Sprayer();
+        Assume.That(HeadlandInTheFieldsFile(), Is.EqualTo((24.0, 8.0)));
+        var chosen = Path.Combine(_dir, PerImplementFile.ChosenLineFileName);
+        File.Delete(chosen);
+        Directory.CreateDirectory(chosen);              // the line can't be written
+
+        Drill();
+
+        Directory.Delete(chosen);
+        Assert.Multiple(() =>
+        {
+            Assert.That(HeadlandInTheFieldsFile(), Is.EqualTo((24.0, 8.0)), "the sprayer's headland put back");
+            Assert.That(PerImplementFile.Holder(PerImplementFile.Load(_dir)!), Is.EqualTo("Sprayer 8 m"));
+            Assert.That(Headland(), Is.EqualTo((24.0, 8.0)), "the screen shows what the field holds");
+        });
+        Sprayer();
+        Drill();
+        Assert.That(Headland(), Is.EqualTo((18.0, 3.0)), "the drill's own, kept apart");
+    }
+
+    [Test]
+    public async Task An_implements_own_headland_that_does_not_read_whole_does_not_replace_the_one_in_use()
+    {
+        // Sourcery on fork #480: segments that did not read were an empty headland, put in the field.
+        await SprayersHeadlandAsync();
+        Drill();
+        _asked.Single().Take();
+        Sprayer();
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(PerImplementJson))!;
+        root["implements"]!["Drill 3 m"]!["headland"]!["segments"] = new System.Text.Json.Nodes.JsonArray(1, 2);
+        File.WriteAllText(PerImplementJson, root.ToJsonString());
+
+        Drill();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(HeadlandInTheFieldsFile(), Is.EqualTo((24.0, 8.0)), "the headland in use kept");
+            Assert.That(Headland(), Is.EqualTo((24.0, 8.0)));
+        });
+    }
+
+    [Test]
+    public async Task An_implements_own_headland_at_another_distance_is_put_in()
+    {
+        // Sourcery on fork #480: the same segments and points with another distance were taken for the same headland.
+        await SprayersHeadlandAsync();
+        Drill();                                        // keeps the sprayer's, the sprayer's own kept
+        Sprayer();
+        double was = Services.GeoJson.GeoJsonFieldService.LoadHeadlandLine(_dir).Tracks[0].MoveDistance;
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(PerImplementJson))!;
+        root["implements"]!["Drill 3 m"]!["headland"]!["distance"] = was + 6;
+        File.WriteAllText(PerImplementJson, root.ToJsonString());
+
+        Drill();
+
+        Assert.That(Services.GeoJson.GeoJsonFieldService.LoadHeadlandLine(_dir).Tracks[0].MoveDistance, Is.EqualTo(was + 6));
+    }
+
+    [Test]
+    public async Task Switched_off_and_on_with_the_field_open_what_it_holds_is_the_implements_in_use()
+    {
+        // Sourcery on fork #480: a headland made while the extra was off was kept, at the next switch, as the
+        // implement's the file named before it went off.
+        await SprayersHeadlandAsync();                  // the sprayer's: 24 and 8
+        Store.ForkExtras.Off |= ForkExtra.PerImplement;
+        Drill();                                        // off: nothing changes in the field
+        _vm.RemoteCreateHeadlandAlongPasses(30, 6);     // made with the drill while off
+        Store.ForkExtras.Off &= ~ForkExtra.PerImplement;
+
+        Sprayer();
+        Assert.That(Headland(), Is.EqualTo((24.0, 8.0)), "the sprayer's own, kept as the extra went off");
+        Drill();
+        Assert.That(Headland(), Is.EqualTo((30.0, 6.0)), "the drill's: what the field held as the extra went on");
+    }
+
+    [Test]
+    public async Task Switched_off_a_field_with_each_implements_own_has_one_headland_whatever_the_implement()
+    {
+        // Sourcery on fork #480: the test above it starts with no PerImplement.json.
+        await SprayersHeadlandAsync();
+        Drill();
+        _asked.Single().Take();                         // the drill's own: 18 and 3
+        Sprayer();
+        await _vm.CloseFieldAsync();
+        Assume.That(PerImplementFile.WithHeadland(PerImplementFile.Load(_dir)!), Has.Count.EqualTo(2));
+        Store.ForkExtras.Off |= ForkExtra.PerImplement;
+
+        Drill();
+        await OpenAsync();
+        Assert.That(Headland(), Is.EqualTo((24.0, 8.0)), "the field's, not the drill's own");
+        Sprayer();
+        Drill();
+        Assert.That(Headland(), Is.EqualTo((24.0, 8.0)));
+    }
+
+    [Test]
+    public async Task An_implements_own_line_renamed_since_is_not_put_in_and_the_line_in_use_is_kept()
+    {
+        // Sourcery on fork #481: the name was put in the field, no line had it, and the operator was told the drill's
+        // line was put in.
+        await SprayersHeadlandAsync();                  // the sprayer on A+ 15:45
+        Drill();
+        _vm.SelectTrackAt(1);                           // the drill's: Across
+        Sprayer();
+        Assume.That(Line(), Is.EqualTo("A+ 15:45"));
+        _vm.RenameTrackAt(1, "Across the hill");        // renamed with the sprayer in use
+
+        Drill();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Line(), Is.EqualTo("A+ 15:45"), "the line in use kept");
+            Assert.That(_notices.Last(), Does.Contain("line A+ 15:45 kept (its own, Across, is no longer in the field)"));
+            Assert.That(PerImplementFile.Line(PerImplementFile.Load(_dir)!, "Drill 3 m"), Is.Null, "the name forgotten");
+        });
+    }
 }

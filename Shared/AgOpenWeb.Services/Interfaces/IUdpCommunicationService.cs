@@ -176,6 +176,13 @@ public class UdpDataReceivedEventArgs : EventArgs
     public IPEndPoint RemoteEndPoint { get; set; } = new IPEndPoint(IPAddress.Any, 0);
     public byte PGN { get; set; } // Parameter Group Number (data[3])
     public DateTime Timestamp { get; set; } = DateTime.Now;
+    /// <summary>
+    /// When the datagram came off its socket, as <see cref="System.Diagnostics.Stopwatch.GetTimestamp"/> (0: not
+    /// known). Each socket has a receive loop of its own, so two datagrams on two sockets can be handled in the
+    /// other order; this says which came first (fork: the last PGN 253 kept is the one that came last, Sourcery
+    /// on fork #652).
+    /// </summary>
+    public long ReceivedTicks { get; set; }
 }
 
 /// <summary>

@@ -54,9 +54,13 @@ public sealed class RemoteServerHost
     /// </summary>
     public void PlaySound(AgOpenWeb.Services.Interfaces.SoundEffect effect)
     {
-        OperatorLog?.Sound(effect);
+        OperatorLog?.Sound(effect, ScreenConnected);
         _ = _ws?.BroadcastAsync(WireCodec.EncodeSound((byte)effect));
     }
+
+    /// <summary>A screen is connected to be told: the log says when a toast, a sound or a module message went to
+    /// none (Sourcery on fork #282: it read as shown, and kept the same line out for 30 s after a screen came).</summary>
+    private bool ScreenConnected => _ws is { ClientCount: > 0 };
 
     /// <summary>Writes each toast, alarm sound and module message sent to the screens to the
     /// log, for a bug report's logs.txt (fork only). Null: nothing is written.</summary>
@@ -70,8 +74,19 @@ public sealed class RemoteServerHost
     /// connected client.</summary>
     public void ShowToast(string message)
     {
-        OperatorLog?.Toast(message);
+        OperatorLog?.Toast(message, ScreenConnected);
         _ = _ws?.BroadcastAsync(WireCodec.EncodeToast(message));
+    }
+
+    /// <summary>The toast for a screen whose command was dropped as it holds no control, written to the log as it is
+    /// sent: a screen was told it, and the log had no line (Sourcery on fork #282).</summary>
+    internal string RefusalFor(bool controlHeldElsewhere)
+    {
+        string text = controlHeldElsewhere
+            ? "This screen is view only: another screen has control"
+            : "This screen has no control: nothing was changed";
+        OperatorLog?.RefusalToast(text);
+        return text;
     }
 
     /// <summary>List the Import folder for the pickers, in the background (<c>import.scan</c>);
@@ -81,7 +96,7 @@ public sealed class RemoteServerHost
     /// <summary>Broadcast a module hardware message (PGN 221, #110).</summary>
     public void ShowHardwareMessage(string text, int seconds, bool warning)
     {
-        OperatorLog?.ModuleMessage(text, warning);
+        OperatorLog?.ModuleMessage(text, warning, ScreenConnected);
         _ = _ws?.BroadcastAsync(WireCodec.EncodeHardwareMessage(text, seconds, warning));
     }
 
@@ -316,6 +331,32 @@ public sealed class RemoteServerHost
     }
     private Func<ImplementPoseDto?>? _implementPoseProvider;
 
+    /// <summary>The implement's own steer angle in work now (fork only): the work state for the steering and the angle
+    /// added, for the Smart WAS panel.</summary>
+    public Func<(int Work, double AppliedDeg)>? SteerTrimProvider
+    {
+        get => _broadcaster?.Projector.SteerTrimProvider;
+        set { _steerTrimProvider = value; if (_broadcaster is not null) _broadcaster.Projector.SteerTrimProvider = value; }
+    }
+    private Func<(int Work, double AppliedDeg)>? _steerTrimProvider;
+
+    /// <summary>The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only), in every Status
+    /// frame.</summary>
+    public Func<TractorRollTurnDto?>? TractorRollTurnProvider
+    {
+        get => _broadcaster?.Projector.TractorRollTurnProvider;
+        set { _tractorRollTurnProvider = value; if (_broadcaster is not null) _broadcaster.Projector.TractorRollTurnProvider = value; }
+    }
+    private Func<TractorRollTurnDto?>? _tractorRollTurnProvider;
+
+    /// <summary>... and its roll for the roll gauge, in every Tick (NaN while it is not heard).</summary>
+    public Func<double>? ImplementRollProvider
+    {
+        get => _broadcaster?.Projector.ImplementRollProvider;
+        set { _implementRollProvider = value; if (_broadcaster is not null) _broadcaster.Projector.ImplementRollProvider = value; }
+    }
+    private Func<double>? _implementRollProvider;
+
     public Func<IReadOnlyList<HeadlandSegInfoDto>>? HeadlandSegsProvider
     {
         get => _broadcaster?.Projector.HeadlandSegsProvider;
@@ -424,6 +465,9 @@ public sealed class RemoteServerHost
         _broadcaster.Projector.ImplementGpsProvider = _implementGpsProvider;
         _broadcaster.Projector.ImplementSteerProvider = _implementSteerProvider;
         _broadcaster.Projector.ImplementPoseProvider = _implementPoseProvider;
+        _broadcaster.Projector.ImplementRollProvider = _implementRollProvider;
+        _broadcaster.Projector.SteerTrimProvider = _steerTrimProvider;
+        _broadcaster.Projector.TractorRollTurnProvider = _tractorRollTurnProvider;
         _broadcaster.Projector.TramLinesProvider = _tramLinesProvider;
 
         // Control authority → broadcast state to clients + drive the native banner;
@@ -442,9 +486,7 @@ public sealed class RemoteServerHost
         {
             if (id == "config.set") _broadcaster.ResendConfig();
             if (tell)
-                _ws.SendTo(conn, WireCodec.EncodeToast(authority.Snapshot().Held
-                    ? "This screen is view only: another screen has control"
-                    : "This screen has no control: nothing was changed"));
+                _ws.SendTo(conn, WireCodec.EncodeToast(RefusalFor(authority.Snapshot().Held)));
         };
 
         var server = new SimpleWebServer(port);

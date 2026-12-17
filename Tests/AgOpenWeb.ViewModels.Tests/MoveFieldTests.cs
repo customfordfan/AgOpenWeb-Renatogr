@@ -136,6 +136,103 @@ public class MoveFieldTests
         });
     }
 
+    // Sourcery on fork #192: a field that could not be saved, a path being recorded, a field being saved or opened,
+    // and a field that did not open again.
+
+    [Test]
+    public async Task A_field_that_cannot_be_saved_is_not_moved_and_stays_open()
+    {
+        var fields = new FieldServiceThatFails();
+        _b.FieldService = fields;
+        var vm = await Open();
+        fields.FailSave = true;
+
+        await vm.RemoteMoveFieldAsync(1.2, -0.4, moveTracks: true);
+
+        fields.FailSave = false;
+        Assert.Multiple(() =>
+        {
+            Assert.That(_said, Has.Some.EqualTo("The field could not be saved, so it was not moved"));
+            Assert.That(vm.IsFieldOpen, Is.True, "still open, with what was not saved");
+            Assert.That(new FieldService().LoadField(_dir).Boundary!.OuterBoundary!.Points[0].Easting, Is.EqualTo(0).Within(0.001), "nothing moved");
+            Assert.That(vm.State.Field.DriftEasting, Is.EqualTo(0).Within(1e-9), "the offset as it was");
+        });
+    }
+
+    [Test]
+    public async Task Refused_while_a_path_is_recorded_or_the_field_is_saved_or_opened()
+    {
+        var vm = await Open();
+
+        vm.IsRecordingPath = true;
+        await vm.RemoteMoveFieldAsync(1, 0, moveTracks: true);
+        vm.IsRecordingPath = false;
+        vm.State.UI.IsBusy = true;
+        await vm.RemoteMoveFieldAsync(1, 0, moveTracks: true);
+        vm.State.UI.IsBusy = false;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_said, Is.EqualTo(new[]
+            {
+                "Stop recording the path before moving the field",
+                "Wait until the field is saved or opened before moving it",
+            }));
+            Assert.That(new FieldService().LoadField(_dir).Boundary!.OuterBoundary!.Points[0].Easting, Is.EqualTo(0).Within(0.001), "nothing moved");
+        });
+    }
+
+    [Test]
+    public async Task A_field_that_does_not_open_again_is_not_told_as_moved()
+    {
+        var fields = new FieldServiceThatFails();
+        _b.FieldService = fields;
+        var vm = await Open();
+        fields.FailLoad = true;
+
+        await vm.RemoteMoveFieldAsync(1.2, -0.4, moveTracks: true);
+
+        fields.FailLoad = false;
+        Assert.Multiple(() =>
+        {
+            Assert.That(_said, Has.Some.EqualTo("The field was moved, but it did not open again: open it from the field list"));
+            Assert.That(_said, Has.None.StartsWith("Field moved"));
+            Assert.That(new FieldService().LoadField(_dir).Boundary!.OuterBoundary!.Points[0].Easting, Is.EqualTo(1.2).Within(0.001), "moved on the disk");
+            Assert.That(vm.State.Field.DriftEasting, Is.EqualTo(1.2).Within(1e-9), "so the offset moved with it");
+        });
+    }
+
+    /// <summary>The real field service, whose saves or loads fail when asked to.</summary>
+    private sealed class FieldServiceThatFails : IFieldService
+    {
+        private readonly FieldService _real = new();
+        public bool FailSave, FailLoad;
+        public event EventHandler<Field?>? ActiveFieldChanged
+        {
+            add => _real.ActiveFieldChanged += value;
+            remove => _real.ActiveFieldChanged -= value;
+        }
+        public Field? ActiveField => _real.ActiveField;
+        public List<string> GetAvailableFields(string root) => _real.GetAvailableFields(root);
+        public Field LoadField(string dir) => FailLoad ? throw new InvalidDataException("field.geojson is unreadable") : _real.LoadField(dir);
+        public Field PeekField(string dir) => _real.PeekField(dir);
+        public List<TrackModel> PeekTracks(string dir) => _real.PeekTracks(dir);
+        public List<Flag> PeekFlags(string dir) => _real.PeekFlags(dir);
+        public Models.Guidance.HeadlandLine PeekHeadlandLine(string dir) => _real.PeekHeadlandLine(dir);
+        public FieldBackground? PeekBackground(string dir) => _real.PeekBackground(dir);
+        public void SaveField(Field field)
+        {
+            if (FailSave) throw new IOException("No space left on device");
+            _real.SaveField(field);
+        }
+        public Field CreateField(string root, string name, Position origin) => _real.CreateField(root, name, origin);
+        public void DeleteField(string dir) => _real.DeleteField(dir);
+        public bool FieldExists(string dir) => _real.FieldExists(dir);
+        public void SetActiveField(Field? field) => _real.SetActiveField(field);
+        public IReadOnlyList<NearbyField> FindFieldsNear(string root, double lat, double lon, double maxKm) =>
+            _real.FindFieldsNear(root, lat, lon, maxKm);
+    }
+
     private static bool Near((double, double) a, (double, double) b) =>
         Math.Abs(a.Item1 - b.Item1) < 0.001 && Math.Abs(a.Item2 - b.Item2) < 0.001;
 }

@@ -76,6 +76,10 @@ namespace AgOpenWeb.Services
                 Copy(sourceDirectory, newDirectory, "TramConfig.json");
                 Copy(sourceDirectory, newDirectory, "TramSystems.json");
                 Copy(sourceDirectory, newDirectory, YouTurn.UTurnSkipFileService.FileName);
+                // PerImplement.json copied with the headland names the implement whose line the field's own file holds
+                // (fork only): without it, that implement's line was the one lost (Sourcery on fork #481)
+                if (copyHeadland && File.Exists(Path.Combine(sourceDirectory, Headland.PerImplementFile.FileName)))
+                    Copy(sourceDirectory, newDirectory, Headland.PerImplementFile.ChosenLineFileName);
             }
 
             if (copyMapping)

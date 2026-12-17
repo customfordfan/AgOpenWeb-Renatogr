@@ -2,7 +2,10 @@
 // Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+using System;
 using System.Collections.Generic;
+using AgOpenWeb.Models;
+using AgOpenWeb.Services.Gps;
 
 namespace AgOpenWeb.Services.Network;
 
@@ -16,13 +19,15 @@ namespace AgOpenWeb.Services.Network;
 /// from it is used, on either link, and the operator is told to disconnect one.
 ///
 /// <para>Strict, because a detection stops the app: a module is on two links when it is heard on
-/// both, on each at least <see cref="Repeats"/> datagrams in a row with no gap over
-/// <see cref="GapMs"/>. One stray datagram, or a few, never is. It clears when one of the links
-/// has been quiet for <see cref="GapMs"/>, and the module is taken again. Nothing is compared or
-/// kept per datagram: one lookup, nothing allocated once a module is known.</para>
+/// two, on each at least <see cref="Repeats"/> datagrams in a row with no gap over
+/// <see cref="GapMs"/>. One stray datagram, or a few, never is, and only what the app uses counts
+/// (<see cref="IsModuleData"/>). It clears when no two links carry it, one of them quiet for
+/// <see cref="GapMs"/>, and the module is taken again. Nothing is compared or kept per datagram:
+/// one lookup, nothing allocated once a module is known.</para>
 ///
-/// <para>One instance per listening socket; its receive callbacks are serial. The lock is for
-/// <see cref="AddTo"/>, read from the host loop.</para>
+/// <para>One for all the sockets that say which link a datagram came in on (the module port and the
+/// GPS ports), so a module held back on one port is held back on all of them. Their receive
+/// callbacks and the host loop's <see cref="AddTo"/> take turns at the lock.</para>
 /// </summary>
 internal sealed class TwoLinkDetector
 {
@@ -32,8 +37,20 @@ internal sealed class TwoLinkDetector
     /// <summary>A gap longer than this ends a run on a link; a link this quiet clears a detection.</summary>
     public const long GapMs = 1000;
 
-    /// <summary>Modules kept; past this the list starts again (strangers broadcasting to the port).</summary>
+    /// <summary>
+    /// Modules followed (strangers broadcasting to the port come and go). A new one past this takes the
+    /// place of the one quiet longest that was never on two links; with none, the new one is not
+    /// followed. One found on two links is never forgotten: the list started again, a module held back
+    /// was used at once, and so were floods of new addresses able to let it go (Sourcery on fork #328).
+    /// </summary>
     public const int MaxSenders = 64;
+
+    /// <summary>
+    /// Links followed for one module. A third link heard keeps the runs of the first two: with two
+    /// kept, it took the place of one and started its run again, so a module heard on three links
+    /// at once was never found (Sourcery on fork #328).
+    /// </summary>
+    public const int MaxLinks = 4;
 
     public enum Change { None, Detected, Cleared }
 
@@ -49,13 +66,35 @@ internal sealed class TwoLinkDetector
 
     private sealed class Sender
     {
-        public Heard A, B;
+        public readonly Heard[] On = new Heard[MaxLinks];
+        /// <summary>The two links it was last found on (0 = never).</summary>
+        public int LinkA, LinkB;
+        public long LastMs;
         public bool OnTwo;
         public long NotUsed, Times;
     }
 
     private readonly Dictionary<uint, Sender> _senders = new();
     private readonly object _lock = new();
+
+    /// <summary>
+    /// What the app uses from a module: a PGN (0x80 0x81 and the bytes after, six at least) or GPS text.
+    /// Anything else on the port (a stranger broadcasting to it) is not used anyway, and never
+    /// finds a module on two links: it stopped AutoSteer and the sections (Sourcery on fork #328).
+    /// </summary>
+    public static bool IsModuleData(ReadOnlySpan<byte> datagram) =>
+        (datagram.Length >= 6 && datagram[0] == PgnMessage.HEADER1 && datagram[1] == PgnMessage.HEADER2)
+        || NmeaLineSplitter.IsTextDatagram(datagram);
+
+    /// <summary>
+    /// <see cref="Take(uint, int, long, out Change)"/> for <paramref name="datagram"/>: one the app does
+    /// not use (<see cref="IsModuleData"/>) is neither counted nor held back.
+    /// </summary>
+    public bool Take(uint sender, int link, ReadOnlySpan<byte> datagram, long nowMs, out Change change)
+    {
+        change = Change.None;
+        return !IsModuleData(datagram) || Take(sender, link, nowMs, out change);
+    }
 
     /// <summary>
     /// Whether to use a datagram from <paramref name="sender"/> that came in on <paramref name="link"/>
@@ -70,21 +109,17 @@ internal sealed class TwoLinkDetector
         {
             if (!_senders.TryGetValue(sender, out var s))
             {
-                if (_senders.Count >= MaxSenders) _senders.Clear();
+                if (_senders.Count >= MaxSenders && !ForgetOne()) return true;
                 s = new Sender();
                 _senders[sender] = s;
             }
+            s.LastMs = nowMs;
 
-            // The two links last heard: a third replaces the one quiet longest.
-            bool onA = s.A.Link == link || s.A.Link == 0
-                || (s.B.Link != link && s.B.Link != 0 && s.A.LastMs <= s.B.LastMs);
-            ref Heard h = ref onA ? ref s.A : ref s.B;
-            if (h.Link != link)
-            {
-                h.Link = link;
-                h.Run = 0;
-            }
-            h.Run = h.Run > 0 && nowMs - h.LastMs <= GapMs ? h.Run + 1 : 1;
+            // A run of datagrams goes up to Repeats and stays there: an int counted on for ever
+            // turns negative after 2^31 datagrams (248 days at 100 a second; Sourcery on fork #328).
+            ref Heard h = ref Slot(s, link);
+            h.Run = h.Link == link && h.Run > 0 && nowMs - h.LastMs <= GapMs ? Math.Min(h.Run + 1, Repeats) : 1;
+            h.Link = link;
             h.LastMs = nowMs;
 
             bool onTwo = OnTwo(s, nowMs);
@@ -100,15 +135,62 @@ internal sealed class TwoLinkDetector
         }
     }
 
-    private static bool OnTwo(Sender s, long nowMs) => s.B.Link != 0 && Carries(s.A, nowMs) && Carries(s.B, nowMs);
+    // The link's own record, else an empty one, else the one quiet longest (a fifth link).
+    private static ref Heard Slot(Sender s, int link)
+    {
+        int free = -1, quiet = -1;
+        for (int i = 0; i < MaxLinks; i++)
+        {
+            if (s.On[i].Link == link) return ref s.On[i];
+            if (s.On[i].Link == 0) { if (free < 0) free = i; }
+            else if (quiet < 0 || s.On[i].LastMs < s.On[quiet].LastMs) quiet = i;
+        }
+        return ref s.On[free >= 0 ? free : quiet];
+    }
 
-    private static bool Carries(in Heard h, long nowMs) => h.Run >= Repeats && nowMs - h.LastMs <= GapMs;
+    // The place of the sender quiet longest that was never on two links, for a new one.
+    private bool ForgetOne()
+    {
+        uint quietest = 0;
+        Sender? q = null;
+        foreach (var (ip, s) in _senders)
+            if (s.Times == 0 && (q == null || s.LastMs < q.LastMs)) { quietest = ip; q = s; }
+        return q != null && _senders.Remove(quietest);
+    }
 
-    /// <summary>The two links a module was last heard on (0 = none).</summary>
+    // Two links carry it now; they are kept as the two it is on.
+    private static bool OnTwo(Sender s, long nowMs)
+    {
+        int first = 0;
+        foreach (ref readonly var h in s.On.AsSpan())
+        {
+            if (!Carries(h, nowMs)) continue;
+            if (first == 0) { first = h.Link; continue; }
+            s.LinkA = first;
+            s.LinkB = h.Link;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool Carries(in Heard h, long nowMs) => h.Link != 0 && h.Run >= Repeats && nowMs - h.LastMs <= GapMs;
+
+    /// <summary>The two links a module was last found on (0 = never).</summary>
     public (int A, int B) Links(uint sender)
     {
         lock (_lock)
-            return _senders.TryGetValue(sender, out var s) ? (s.A.Link, s.B.Link) : (0, 0);
+            return _senders.TryGetValue(sender, out var s) ? (s.LinkA, s.LinkB) : (0, 0);
+    }
+
+    /// <summary>The run of datagrams in a row on a link, for the tests (0 = not followed).</summary>
+    internal int RunOn(uint sender, int link)
+    {
+        lock (_lock)
+        {
+            if (!_senders.TryGetValue(sender, out var s)) return 0;
+            foreach (var h in s.On) if (h.Link == link) return h.Run;
+            return 0;
+        }
     }
 
     /// <summary>Adds each module found on two links since the start. Allocates nothing when there is none.</summary>
@@ -117,7 +199,7 @@ internal sealed class TwoLinkDetector
         lock (_lock)
             foreach (var (ip, s) in _senders)
                 if (s.Times > 0)
-                    list.Add(new ModuleOnTwoLinks(ip, s.A.Link, s.B.Link, s.NotUsed, s.Times, OnTwo(s, nowMs)));
+                    list.Add(new ModuleOnTwoLinks(ip, s.LinkA, s.LinkB, s.NotUsed, s.Times, OnTwo(s, nowMs)));
     }
 
     /// <summary>Whether any module was found on two links since the start.</summary>

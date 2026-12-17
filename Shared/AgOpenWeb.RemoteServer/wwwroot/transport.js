@@ -50,6 +50,18 @@ window.RemoteTransport = {
     const pageId = Math.random().toString(36).slice(2, 8), loadedAt = Date.now();
     const notes = [];
     let links = 0, watchAt = Date.now(), frozenAt = 0;
+
+    // The host's build, from the first Hello (fork only). The host serves the page it was built with, so a
+    // link that comes back to another build is a page left open over an update of the host: its frames
+    // may have fields this page does not read, and read at the wrong places they draw a wrong field or
+    // fail. The page says so in the host's log and loads itself again, reading nothing more from that link.
+    let hostBuild = null, reloading = false;
+    function reloadForBuild(build) {
+      reloading = true; stopped = true;
+      note(`the host is another build (${(hostBuild || 'none').slice(0, 8)} -> ${(build || 'none').slice(0, 8)}): the page loads itself again`);
+      try { ws && ws.close(); } catch (err) { /* already closing */ }
+      location.reload();
+    }
     function note(what) {
       notes.push({ at: Date.now(), what });
       if (notes.length > 30) notes.shift();
@@ -189,7 +201,8 @@ window.RemoteTransport = {
           op.outOfBounds = !!u8(); // #494 — pivot outside the field: red boundary, orange frame
           op.contourAhead = u8();    // contour: 0 clear, 1 the line turns back, 2 runs over sprayed ground, 3 ends
           op.contourAheadM = f32();  // ... that far ahead along the line (m): take over
-          // The real implement from its own GPS (fork only, UDP 9990): ready 0 none, 1 paired, 2 nearest fix; then
+          // The real implement from its own GPS (fork only, UDP 9990): ready 0 none (no pose without RTK), 1 paired and
+          // RTK fixed, 2 nearest fix or RTK float (drawn pale); then
           // its working centre across / along the model's (m, + right, + ahead), its heading less the model's (deg),
           // the antenna the same way, and the fix's age (s). Always sent.
           let implementPose = null;
@@ -197,16 +210,23 @@ window.RemoteTransport = {
             const ready = u8();
             const ip = { ready, across: f32(), along: f32(), headingDiff: f32(), antAcross: f32(), antAlong: f32(), age: f32(),
               hitchAcross: NaN, hitchAlong: NaN };
-            // a tow-between tool's hitch on the cart against the model's working centre (m; NaN otherwise), when the frame has it
-            if (o + 8 <= dv.byteLength) { ip.hitchAcross = f32(); ip.hitchAlong = f32(); }
             if (ready) implementPose = ip;
+          }
+          // ... and its roll for the roll gauge (deg, + right side down; NaN while it is not heard), pose or not.
+          // Read only when the frame has it (a host from before it ends with the pose).
+          const implementRoll = o + 4 <= dv.byteLength ? f32() : NaN;
+          // a tow-between tool's hitch on the cart against the model's working centre (m; NaN otherwise), when the frame
+          // has it (fork only, after the roll)
+          if (o + 8 <= dv.byteLength) {
+            const hitchAcross = f32(), hitchAlong = f32();
+            if (implementPose) { implementPose.hitchAcross = hitchAcross; implementPose.hitchAlong = hitchAlong; }
           }
           handlers.onTick && handlers.onTick({
             sceneVersion, pose, fix, sections, crossTrackError, guidanceActive, lineLabel,
             activeTrackName: atn.length ? atn : null, tool, op, roll, tools,
             headlandDist, headlandWarn, steerAngleError,
             chartSetSteer, chartActualSteer, chartPwm, chartImuHeading,
-            hitchE, hitchN, vehicleSteerAngle, hostMs, goal, chartGpsHeading, implementPose,
+            hitchE, hitchN, vehicleSteerAngle, hostMs, goal, chartGpsHeading, implementPose, implementRoll,
           });
           break;
         }
@@ -269,8 +289,8 @@ window.RemoteTransport = {
             isobus = { sectionControl, sections, clients, reported };
           }
           // Field data card (append-only, #321); null with no field open. m² and m; the work
-          // rate of the sections that are on in ha/hr; the ground inside the field painted and
-          // still to paint (m²), the job's pace (ha/hr) and the time left (s); the area selected
+          // rate of the sections that are on in ha/h; the ground inside the field painted and
+          // still to paint (m²), the job's pace (ha/h) and the time left (s); the area selected
           // on the map: inside the field, still to paint (m²), its time left (s); NaN when not
           // known (fork). The job's work time and its time with a section on come in the frame's
           // tail (below).
@@ -339,6 +359,8 @@ window.RemoteTransport = {
               antennaHeight: f32(), antennaRight: f32(), rollInvert: !!u8(), rollZero: f32(), behindPin: f32(), trailed: !!u8(),
               lost: i32(), repeated: i32(), otherSender: str(), fromOthers: i32(),
               workInput: 0, workUse: 0, towBetween: false, antennaBehindHitch: 0,
+              turnStep: 0, turnFirst: NaN, turnLeft: 0, turnChecks: 0, turnOff: NaN, turnAcross: NaN, turnAlong: NaN,
+              sectionsOn: false, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 0, sectionsSet: false,
             };
             // Each later group is read only when the frame has it: ImplementGps ends the Status frame, so a page newer
             // than its host (the host updated back, a page kept open) finds the frame ending here, where reading on
@@ -358,6 +380,66 @@ window.RemoteTransport = {
           if (o + 16 <= dv.byteLength) {
             const workS = f64(), sectionsOnS = f64();
             if (fieldData) { fieldData.workS = workS; fieldData.sectionsOnS = sectionsOnS; }
+          }
+          // The implement's roll zero by turning round: its step (0 not started, 1 first way, 2 turn round, 3 second
+          // way), the first way's roll as sent and the seconds of the way being measured still to go.
+          if (o + 9 <= dv.byteLength) {
+            const turnStep = u8(), turnFirst = f32(), turnLeft = f32();
+            if (implementGps) { implementGps.turnStep = turnStep; implementGps.turnFirst = turnFirst; implementGps.turnLeft = turnLeft; }
+          }
+          // Its card's live checks (bits: 1 heard, 2 RTK fixed, 4 the antennas' heading, 8 standing still, 16 turned
+          // round, 32 on the first way's spot), how far its heading is from the first way's turned round (+ right) and its
+          // centre line from the first way's, across and along (NaN before the first way is measured).
+          if (o + 13 <= dv.byteLength) {
+            const turnChecks = u8(), turnOff = f32(), turnAcross = f32(), turnAlong = f32();
+            if (implementGps) Object.assign(implementGps, { turnChecks, turnOff, turnAcross, turnAlong });
+          }
+          // Where a trailed implement's sections are placed: the option in use (bit 0), by its GPS now (bit 1), with the
+          // option in use and its GPS not followed why (bits 2 to 4, ImplementSectionsWhy), the option ticked, in use or
+          // not (bit 5: its box), and the working centre against the model's (metres, + right).
+          if (o + 5 <= dv.byteLength) {
+            const sections = u8(), sectionsAcross = f32();
+            if (implementGps) {
+              implementGps.sectionsOn = !!(sections & 1); implementGps.sectionsByGps = !!(sections & 2);
+              implementGps.sectionsWhy = (sections >> 2) & 7;
+              implementGps.sectionsSet = !!(sections & 32);
+              implementGps.sectionsAcross = sectionsAcross;
+            }
+          }
+          // Smart WAS: the share of its samples kept taken with a section on (NaN with none) and the samples left out
+          // because the tractor's path was not straight around them.
+          let swSectionOn = NaN, swNotStraight = 0;
+          if (o + 8 <= dv.byteLength) { swSectionOn = f32(); swNotStraight = i32(); }
+          // Smart WAS: the samples left out for the GPS fix (turned down for its quality or HDOP, moved by the RTK hold);
+          // null from a host from before it.
+          let swNoFix = null;
+          if (o + 4 <= dv.byteLength) swNoFix = i32();
+          // The implement's own steer angle in work (fork): Smart WAS's readings told apart by the work switch (bit 0),
+          // the ones in work giving an angle (bit 1), how many, the angle and how sure, those left out just after the
+          // implement went in or out, what the work switch says for the steering now (0 not told apart, 1 lifted,
+          // 2 in work, 3 just changed) and the angle added now; null from a host from before it.
+          let steerTrim = null;
+          if (o + 22 <= dv.byteLength) {
+            const flags = u8(), workSamples = i32(), trimDeg = f32(), trimConfidence = f32(), settling = i32();
+            const workNow = u8(), appliedDeg = f32();
+            steerTrim = { splits: !!(flags & 1), valid: !!(flags & 2), workSamples, trimDeg, trimConfidence, settling,
+              workNow, appliedDeg };
+          }
+          // The ground painted (m²) and the work (seconds) since AgOpenWeb was opened, over every field and job (the field
+          // card's Session area and Session work time; NaN with no field); not known from a host from before them.
+          if (o + 16 <= dv.byteLength) {
+            const sessionSqM = f64(), sessionWorkS = f64();
+            if (fieldData) { fieldData.sessionSqM = sessionSqM; fieldData.sessionWorkS = sessionWorkS; }
+          }
+          // The tractor's roll zero by turning round, for the Tractor Roll Zero card: where the run under way was started
+          // (0 none, 1 the steer wizard, 2 the card; 255 a host without it), its step (0 not started, 1 first way, 2 turn
+          // round, 3 second way), the first way's roll as sent, the seconds to go, the checks (as the implement's card's,
+          // 64 its roll read), the heading from turned round (+ right) and the rear axle from the first spot, across and
+          // along (NaN before the first way); null from a host from before it.
+          let tractorTurn = null;
+          if (o + 23 <= dv.byteLength) {
+            const place = u8(), step = u8(), first = f32(), left = f32(), checks = u8(), off = f32(), across = f32(), along = f32();
+            tractorTurn = { place, step, first, left, checks, off, across, along };
           }
           // The implement GPS's tool is a tow-between one, and its antenna's place behind the cart's hitch (m).
           if (o + 5 <= dv.byteLength) {
@@ -388,7 +470,7 @@ window.RemoteTransport = {
             lat, lon, altitude, hdop,
             simEnabled, simSpeedKph, simSteerAngle, sim10x,
             actualSteerAngle, sensorPercent, setSteerAngle, freeDriveAngle, steerFreeDrive,
-            swCollecting, swSamples, swMean, swMedian, swStdDev, swOffsetDeg, swConfidence, swValid,
+            swCollecting, swSamples, swMean, swMedian, swStdDev, swOffsetDeg, swConfidence, swValid, swSectionOn, swNotStraight, swNoFix, steerTrim, tractorTurn,
             gpsIp, moduleSubnet, hostIps, ntripConnected, ntripStatus, ntripBytes, ntripDestination, ntripUnicast, rtcmBroadcast, ntripEnabled, ntripTestStatus,
             simPanelVisible, driftEasting, driftNorthing, unsavedCoveragePrompt,
             devOverlay, gpsToPgnLatencyMs, gpsSentence, dualHeadingMissing, ntripRtcm, systemData,
@@ -507,6 +589,9 @@ window.RemoteTransport = {
         }
         case TYPE.HELLO: {
           const clientId = str(), features = u8(); // features: SwitchedFeature bits (VT 1, web cards 2, AgShare 4)
+          const build = o < dv.byteLength ? str() : ''; // the host's build (WireCodec.BuildId); none from an older host
+          if (hostBuild !== null && build !== hostBuild) { reloadForBuild(build); return; }
+          hostBuild = build;
           handlers.onHello && handlers.onHello(clientId, features);
           break;
         }
@@ -544,8 +629,10 @@ window.RemoteTransport = {
             paintedArea: i32(), // how the painted area looks with it: 0 the work's texture, 1 the colour with its pattern, 2 plain (fork only)
             passesOverLow: !!u8(), // the implement passes over low obstacles, a ditch (fork only)
             trailingMaxAngle: f64(), // a trailed implement's largest angle to the tractor, degrees; 0 none (fork only)
+            // fork: none until the frame's tail says otherwise (below); a host from before the setting has none
+            steerTrimInWork: 0,
           };
-          const uturn = { style: i32(), extension: f64(), smoothing: i32(), radius: f64(), distanceFromBoundary: f64(),
+          const uturn = { style: i32(), extension: f64(), smoothing: i32(), radius: f64(), distanceFromBoundary: f64(), maxTurnLength: f64(),
             goAroundRadius: f64(), goAroundMargin: f64(), crossGap: f64(), entryMode: i32(), entryStraight: f64(),
             frontTool: u8(),     // U-turns planned for a front implement's centre: 0 the tractor, 1 the implement (fork only)
             trailedTool: u8(),   // U-turns for a trailed implement: 0 the tractor, 1 the exit swung wide, 2 the whole turn sized for it (fork only)
@@ -596,6 +683,8 @@ window.RemoteTransport = {
           // than this page ends before it), in WireCodec's order.
           // How solid the field card's background is, percent (Screen & Alerts > Field Card Background).
           if (o + 4 <= dv.byteLength) display.fieldCardOpacity = i32();
+          // The implement's own steer angle in work, degrees (Tool > Switches; 0 from a host from before it).
+          if (o + 8 <= dv.byteLength) tool.steerTrimInWork = f64();
           handlers.onConfig && handlers.onConfig({ vehicle, gps, roll, tool, uturn, tram, machine, display, autosteer, forkExtrasOff, barButtonsHidden });
           break;
         }
@@ -611,13 +700,19 @@ window.RemoteTransport = {
           const recordHint = str(), canRecord = !!u8();
           const testStage = i32(), testChoice = f32();
           const closed = !!u8(); // the host closed the wizard (the screen in control went)
+          // The frame's tail (fork only), read only when the frame has it: the Roll step's zero by turning round (a byte,
+          // then its step, the first way's roll as sent, the seconds to go, the checks' bits, the heading from turned round
+          // and the rear axle from the first spot across and along; null on another step).
+          let rollTurn = null;
+          if (o < dv.byteLength && u8() && o + 22 <= dv.byteLength)
+            rollTurn = { step: u8(), first: f32(), left: f32(), checks: u8(), off: f32(), across: f32(), along: f32() };
           handlers.onWizard && handlers.onWizard({
             stepIndex, totalSteps, stepKind, title, description,
             canBack, canNext, canSkip, isLast, validation,
             statusWas, statusRoll, statusGps, statusSpeed, statusPwm, statusConnected,
             hardwareLevel, liveAngle, liveRoll, liveError,
             testPhase, testResult, testProgress, testActive, rtkFixed, fixLabel, diameter,
-            recordHint, canRecord, testStage, testChoice, closed,
+            recordHint, canRecord, testStage, testChoice, closed, rollTurn,
           });
           break;
         }
@@ -730,7 +825,7 @@ window.RemoteTransport = {
         flushNotes();
       };
       sock.onmessage = e => {
-        if (ws !== sock) return;
+        if (ws !== sock || reloading) return;
         const gap = Date.now() - lastFrameAt;
         // Over the host's deadman (1.5 s), short of giving the link up: the host may have taken
         // control away though the page never lost the link.

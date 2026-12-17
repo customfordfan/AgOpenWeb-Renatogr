@@ -321,7 +321,7 @@ public sealed class LineTuneBothModes : ILineTuneSession
         if (!level.Good(LineTuneRun.StepM))
             sb.Append(string.Create(Inv,
                     $" No value came back without going more than {LineTuneRun.GoodOvershootShare * LineTuneRun.StepM * 100:0} cm past the line; this one went past it the least. ")
-                + "A calmer value does not cure that: look for slack in the steering (play at the wheels or at the wheel angle sensor, a Minimum To Move that is too low).");
+                + LineTuneRun.NotCleanAdvice);
         sb.Append(" If you work faster than that, measure again at that speed: a value found slower can swing there.");
         _stage = LineTuneStage.Result;
         _result = sb.ToString();

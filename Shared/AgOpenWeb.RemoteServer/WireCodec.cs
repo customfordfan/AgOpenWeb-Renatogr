@@ -384,8 +384,8 @@ public static class WireCodec
         w.Write(v.ImuOffset);
         w.Write(v.Color);              // i32, 0xRRGGBB (fork only)
         w.Write(v.DualWheels);         // i32, 0 single, 1 drive axle, 2 both (fork only)
-        WriteStr(w, v.FrontTyre);      // a tractor's tyres as written on them, "" the picture's (fork only)
-        WriteStr(w, v.RearTyre);
+        WriteStr(w, v.FrontTyre);      // the vehicle's tyres as written on them, "" the picture's: front and rear (a
+        WriteStr(w, v.RearTyre);       // combine's drive and steering wheels, an articulated tractor's halves; fork only)
         w.Write(v.CabWidth);           // f64 x3: a tractor's cab roof, width, length, back edge (m; fork only)
         w.Write(v.CabLength);
         w.Write(v.CabBack);
@@ -455,6 +455,7 @@ public static class WireCodec
         w.Write(u.Smoothing);          // i32
         w.Write(u.Radius);             // f64
         w.Write(u.DistanceFromBoundary);
+        w.Write(u.MaxTurnLength);      // f64
         w.Write(u.GoAroundRadius);     // f64
         w.Write(u.GoAroundMargin);     // f64
         w.Write(u.CrossGap);           // f64
@@ -538,6 +539,8 @@ public static class WireCodec
         // field after it was misread by a page from before it (Sourcery on fork #568).
         // i32: how solid the field card's background is, percent (DisplayConfigDto.FieldCardOpacity).
         w.Write(d.FieldCardOpacity);
+        // f64: the implement's own steer angle in work, degrees (ToolConfigDto.SteerTrimInWork).
+        w.Write(c.Tool.SteerTrimInWork);
         return ms.ToArray();
     }
 
@@ -576,6 +579,20 @@ public static class WireCodec
         bw.Write(w.TestStage);          // i32
         bw.Write((float)w.TestChoice);
         B(w.Closed);
+        // the frame's tail (fork only): the Roll step's zero by turning round, a byte 1 and its fields, written only on
+        // that step (so Closed stays the last byte of every other frame); the page reads it only when the frame has it.
+        // A field added after it writes the byte 0 when there is none.
+        if (w.RollTurn is { } t)
+        {
+            B(true);
+            bw.Write(t.Step);
+            bw.Write((float)t.FirstDeg);
+            bw.Write((float)t.SecondsLeft);
+            bw.Write(t.Checks);
+            bw.Write((float)t.OffRoundDeg);
+            bw.Write((float)t.AcrossM);
+            bw.Write((float)t.AlongM);
+        }
         return ms.ToArray();
     }
 
@@ -759,7 +776,8 @@ public static class WireCodec
         w.Write((byte)(t.IsOutOfBounds ? 1 : 0)); // #494 — pivot outside the field
         w.Write((byte)t.ContourAhead);   // contour: 0 clear, 1 the line turns back, 2 runs over sprayed ground, 3 ends
         w.Write((float)t.ContourAheadM); // f32 — how far ahead along the line (m)
-        // The real implement from its own GPS (fork only): u8 ready (0 none, 1 paired, 2 nearest fix), then always
+        // The real implement from its own GPS (fork only): u8 ready (0 none, 1 paired and RTK fixed, 2 nearest fix or RTK
+        // float, drawn pale; no pose without RTK), then always
         // f32 across, along (m), heading diff (deg), antenna across, along (m), age (s).
         var ip = t.ImplementPose;
         w.Write((byte)(ip?.Ready ?? 0));
@@ -769,6 +787,9 @@ public static class WireCodec
         w.Write((float)(ip?.AntennaAcrossM ?? 0));
         w.Write((float)(ip?.AntennaAlongM ?? 0));
         w.Write((float)(ip?.AgeS ?? 0));
+        // ... then its roll for the roll gauge (f32, deg, + right side down; NaN while it is not heard), with no pose
+        // too. The Tick's tail: a new field goes after it, and the page reads each only when the frame has it.
+        w.Write((float)t.ImplementRollDeg);
         // f32, f32 (fork only, after the implement part; a page reads them only when the frame has them): a
         // tow-between tool's hitch on the cart against the model's working centre, across and along (m); NaN otherwise.
         w.Write((float)(ip?.HitchAcrossM ?? double.NaN));
@@ -916,8 +937,8 @@ public static class WireCodec
             w.Write((uint)(iso.Reported >> 32));
         }
         // Field data card (append-only, #321): [u8 present] then f64 boundary area,
-        // actual area, trip area (m²), trip distance (m), work rate of the sections on (ha/hr, fork),
-        // ground inside the field painted and still to paint (m²), the job's pace (ha/hr) and the
+        // actual area, trip area (m²), trip distance (m), work rate of the sections on (ha/h, fork),
+        // ground inside the field painted and still to paint (m²), the job's pace (ha/h) and the
         // time left (s), the area selected on the map: inside the field, still to paint (m²) and
         // its time left (s); NaN when not known (fork). The job's work time and its time with a
         // section on are in the frame's tail (below), not here: older pages read this block, and two
@@ -1098,6 +1119,60 @@ public static class WireCodec
         // NaN with no field open).
         w.Write(fd?.WorkSeconds ?? double.NaN);
         w.Write(fd?.SectionsOnSeconds ?? double.NaN);
+        // u8, f32, f32: the implement's roll zero by turning round (ImplementGpsDto.TurnStep, TurnFirstDeg,
+        // TurnSecondsLeft; 0, NaN, 0 with Implement GPS off).
+        w.Write((byte)(ig?.TurnStep ?? 0));
+        w.Write((float)(ig?.TurnFirstDeg ?? double.NaN));
+        w.Write((float)(ig?.TurnSecondsLeft ?? 0));
+        // u8, f32, f32, f32: its card's live checks (ImplementGpsDto.TurnChecks) and, once the first way is measured,
+        // how far the implement's heading is from the first way's turned round (+ right) and its centre line from the
+        // first way's across and along (0, NaN, NaN, NaN with Implement GPS off).
+        w.Write((byte)(ig?.TurnChecks ?? 0));
+        w.Write((float)(ig?.TurnOffRoundDeg ?? double.NaN));
+        w.Write((float)(ig?.TurnApartAcrossM ?? double.NaN));
+        w.Write((float)(ig?.TurnApartAlongM ?? double.NaN));
+        // u8, f32: where a trailed implement's sections are placed (ImplementGpsDto.SectionsOn bit 0, SectionsByGps bit 1,
+        // SectionsWhy bits 2 to 4, SectionsSet bit 5; SectionsAcrossM, + right of the model's; 0, 0 with Implement GPS off).
+        w.Write((byte)((ig is { SectionsOn: true } ? 1 : 0) | (ig is { SectionsByGps: true } ? 2 : 0)
+            | ((ig?.SectionsWhy ?? 0) & 7) << 2 | (ig is { SectionsSet: true } ? 32 : 0)));
+        w.Write((float)(ig?.SectionsAcrossM ?? 0));
+        // f32, i32: Smart WAS, the share of its samples kept taken with a section on (NaN with none) and the samples
+        // left out because the tractor's path was not straight around them.
+        w.Write((float)s.SmartWasSectionOnShare);
+        w.Write(s.SmartWasNotStraight);
+        // i32: Smart WAS, the samples left out for the GPS fix (fixes turned down for their quality or HDOP, moved by
+        // the RTK hold), told apart from a path that was not straight.
+        w.Write(s.SmartWasNoFix);
+        // u8, i32, f32, f32, i32, u8, f32: the implement's own steer angle in work (SteerTrimDto): bit 0 Smart WAS tells
+        // the readings apart by the work switch, bit 1 the ones in work give an angle; the readings in work kept, the
+        // angle they give and how sure (0 to 100), the readings left out just after the implement went in or out of
+        // work; what the work switch says for the steering now (SteerWork) and the angle added now, degrees.
+        var st = s.SteerTrim;
+        w.Write((byte)((st is { Splits: true } ? 1 : 0) | (st is { HasValidTrim: true } ? 2 : 0)));
+        w.Write(st?.WorkSamples ?? 0);
+        w.Write((float)(st?.RecommendedTrimDeg ?? 0));
+        w.Write((float)(st?.TrimConfidence ?? 0));
+        w.Write(st?.Settling ?? 0);
+        w.Write((byte)(st?.WorkNow ?? 0));
+        w.Write((float)(st?.AppliedDeg ?? 0));
+        // f64, f64: the ground painted and the work since AgOpenWeb was opened, m² and seconds, over every field and job
+        // (the field card's Session area and Session work time; NaN with no field open).
+        w.Write(fd?.SessionPaintedSqM ?? double.NaN);
+        w.Write(fd?.SessionWorkSeconds ?? double.NaN);
+        // u8, u8, f32, f32, u8, f32, f32, f32: the tractor's roll zero by turning round for the Tractor Roll Zero card
+        // (TractorRollTurnDto: where the run under way was started, its step, the first way's roll as sent, the seconds to
+        // go, the checks, the heading from turned round and the rear axle from the first spot, across and along; 0, 0, NaN,
+        // 0, 0, NaN, NaN, NaN with none looked at; the place NoService from a host without the service, a rig's own, so
+        // the card offers no Start that does nothing: Sourcery on fork #674).
+        var tt = s.TractorRollTurn;
+        w.Write(tt?.Place ?? TractorRollTurnDto.NoService);
+        w.Write((byte)(tt?.Step ?? 0));
+        w.Write((float)(tt?.FirstDeg ?? double.NaN));
+        w.Write((float)(tt?.SecondsLeft ?? 0));
+        w.Write((byte)(tt?.Checks ?? 0));
+        w.Write((float)(tt?.OffRoundDeg ?? double.NaN));
+        w.Write((float)(tt?.AcrossM ?? double.NaN));
+        w.Write((float)(tt?.AlongM ?? double.NaN));
         // u8, f32: the implement GPS's tool is a tow-between one, and its antenna's place behind the cart's hitch (m)
         // (Network IO; 0 and 0 with the implement GPS off).
         w.Write((byte)(ig is { TowBetween: true } ? 1 : 0));
@@ -1108,23 +1183,23 @@ public static class WireCodec
         // f32 the error predicted, f32 the plan's share, f32 the map's trust, f32 the gain learned, f32 the plan's ms,
         // i32 n and n pairs of f32 east, north (the predicted path), f32 the implement's average distance from its line,
         // f32 the roll borrowed for an implement with no roll sensor (last in the frame: a page from before it stops reading before it).
-        var st = s.ImplementSteer;
-        w.Write((byte)(st != null ? 1 : 0));
-        if (st != null)
+        var ist = s.ImplementSteer;
+        w.Write((byte)(ist != null ? 1 : 0));
+        if (ist != null)
         {
-            w.Write((byte)st.Flags);
-            WriteStr(w, st.WhyNot);
-            w.Write((float)st.MeasuredErrorM);
-            w.Write((float)st.PredictedErrorM);
-            w.Write((float)st.Confidence);
-            w.Write((float)st.MapTrust);
-            w.Write((float)st.LearnedGain);
-            w.Write((float)st.SolveMs);
-            int n = Math.Min(st.PathE.Length, st.PathN.Length);
+            w.Write((byte)ist.Flags);
+            WriteStr(w, ist.WhyNot);
+            w.Write((float)ist.MeasuredErrorM);
+            w.Write((float)ist.PredictedErrorM);
+            w.Write((float)ist.Confidence);
+            w.Write((float)ist.MapTrust);
+            w.Write((float)ist.LearnedGain);
+            w.Write((float)ist.SolveMs);
+            int n = Math.Min(ist.PathE.Length, ist.PathN.Length);
             w.Write(n);
-            for (int i = 0; i < n; i++) { w.Write(st.PathE[i]); w.Write(st.PathN[i]); }
-            w.Write((float)st.AverageErrorM);
-            w.Write((float)st.BorrowedRollDeg);
+            for (int i = 0; i < n; i++) { w.Write(ist.PathE[i]); w.Write(ist.PathN[i]); }
+            w.Write((float)ist.AverageErrorM);
+            w.Write((float)ist.BorrowedRollDeg);
         }
         return ms.ToArray();
     }
@@ -1174,13 +1249,25 @@ public static class WireCodec
     // Sent once per connection so the client learns its own id (to compare against
     // ControlState.HolderId and know whether it holds actuation authority), then the features
     // this host runs of those that can be switched off (SwitchedFeature bits: the page shows only these).
-    public static byte[] EncodeHello(string clientId, AgOpenWeb.Models.SwitchedFeature features)
+    /// <summary>
+    /// The build this host runs, as the page is told it in the Hello frame: the module version id of this
+    /// assembly, which holds the web client (wwwroot is embedded in it) and the wire codec. The build is
+    /// deterministic, so the same sources give the same id and any change to the page or a frame gives
+    /// another. A page left open while the host is updated (a tab over a restart) reloads when its link
+    /// comes back to another build (transport.js), before it reads a frame it does not know (fork only).
+    /// </summary>
+    public static readonly string BuildId = typeof(WireCodec).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+
+    /// <summary>The Hello frame: the client's id, the switched features the host runs, then the host's
+    /// build (<see cref="BuildId"/>, last: a page from before it reads the first two and stops).</summary>
+    public static byte[] EncodeHello(string clientId, AgOpenWeb.Models.SwitchedFeature features, string? build = null)
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
         w.Write(Hello);
         WriteStr(w, clientId);
         w.Write((byte)features);
+        WriteStr(w, build ?? BuildId);
         return ms.ToArray();
     }
 

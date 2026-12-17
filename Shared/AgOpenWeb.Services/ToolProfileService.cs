@@ -114,6 +114,7 @@ public class ToolProfileService : IToolProfileService
         store.Tool.PaintedArea = Models.Configuration.PaintedAreaLook.WorkTexture;
         store.Tool.PassesOverLowObstacles = false; // a new implement keeps out of a ditch (fork only)
         store.Tool.TrailingMaxAngle = 0; // no limit until it is measured (fork only)
+        store.Tool.SteerTrimInWork = 0; // nothing added in work until it is learned (fork only)
         store.Tool.WorkingPointFromHitch = 0.0;
         store.Tool.TrailingHitchLength = 2.5;
         store.Tool.TankTrailingHitchLength = 3.0;
@@ -166,6 +167,7 @@ public class ToolProfileService : IToolProfileService
         store.Guidance.UTurnSmoothing = dg.UTurnSmoothing;
         store.Guidance.GoAroundRadius = dg.GoAroundRadius;
         store.Guidance.GoAroundMargin = dg.GoAroundMargin;
+        store.Guidance.MaxTurnLength = dg.MaxTurnLength;
         store.Tram.TramWidth = new TramConfig().TramWidth;
         store.Guidance.TramPasses = dg.TramPasses;
         store.Guidance.TramDisplay = dg.TramDisplay;

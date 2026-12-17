@@ -202,6 +202,36 @@ public class TrailedToolPathOnMapTests
         Assert.That(projector.SceneFingerprint(), Is.Not.EqualTo(before), "no longer a trailed implement");
     }
 
+    // Fork Extras › Map drawings off: the paths are drawn as planned, for the pivot, as official
+    // draws them; switching it draws a path already on the map again.
+    [Test]
+    public void Switched_off_the_paths_are_drawn_as_planned_for_the_pivot()
+    {
+        foreach (string type in new[] { "trailing", "tbt" })
+        {
+            var (projector, state, config) = Make(type);
+            var turn = NorthThenRound(6, 0.5);
+            state.YouTurn.TurnPath = turn;
+            state.Operation.LineEntryPath = North();
+            long on = projector.SceneFingerprint();
+            var whereItGoes = projector.BuildScene(1);
+            Assert.That(whereItGoes.UTurnPath![0].N, Is.LessThan(-1), type + ": behind the tractor");
+
+            config.ForkExtras.Off = ForkExtra.MapDrawings;
+            Assert.That(projector.SceneFingerprint(), Is.Not.EqualTo(on), type + ": the Scene is sent again when it is switched off");
+            var scene = projector.BuildScene(1);
+            Assert.That(scene.UTurnPath!.Select(p => (p.E, p.N)), Is.EqualTo(turn.Select(p => (p.Easting, p.Northing))), type);
+            Assert.That(scene.EntryPath!.Select(p => (p.E, p.N)), Is.EqualTo(North().Select(p => (p.Easting, p.Northing))), type);
+
+            config.ForkExtras.Off = ForkExtra.None; // switched on again
+            Assert.That(projector.SceneFingerprint(), Is.EqualTo(on), type + ": and when it is switched on again");
+            // Every point as before it was switched off (Sourcery on fork #577: the first point alone was looked at).
+            var again = projector.BuildScene(1);
+            FrontToolPathOnMapTests.AssertPath(again.UTurnPath!, whereItGoes.UTurnPath!.Select(p => (p.E, p.N)).ToList(), type + ": the U-turn again");
+            FrontToolPathOnMapTests.AssertPath(again.EntryPath!, whereItGoes.EntryPath!.Select(p => (p.E, p.N)).ToList(), type + ": the way onto a pass again");
+        }
+    }
+
     [Test]
     public void The_way_to_a_recorded_path_is_drawn_as_it_is()
     {

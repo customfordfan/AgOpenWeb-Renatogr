@@ -42,6 +42,13 @@ public class ConfigurationService(
     /// </summary>
     public ProfileLoadProbe? LastRecovery { get; private set; }
 
+    /// <inheritdoc/>
+    public bool LastToolProfileNotRead { get; private set; }
+
+    /// <inheritdoc/>
+    public bool LastToolSettingsFromVehicle { get; private set; }
+
+
     #region Profile Management
 
     public IReadOnlyList<string> GetAvailableProfiles()
@@ -159,6 +166,8 @@ public class ConfigurationService(
         // can record it for the startup recovery prompt after the load.
         var probe = ProbeProfiles(vehicleName, toolName);
         Store.ProfileMigrationNote = null;
+        LastToolProfileNotRead = false;
+        LastToolSettingsFromVehicle = false;
 
         // profileService.Load transparently recovers from the .bak
         // last-known-good copy when the primary v2 file is damaged.
@@ -171,8 +180,9 @@ public class ConfigurationService(
         // Tool side is best-effort: a matching tool file may not exist yet
         // (pre-#346 user, no migration run, fresh install with no tool yet).
         // Failure leaves the tool/sections sub-store as the v1 reader (or
-        // CreateDefaultProfile path) populated it.
-        toolProfileService.Load(toolName, Store);
+        // CreateDefaultProfile path) populated it. Kept, for the picker to say so.
+        LastToolProfileNotRead = !toolProfileService.Load(toolName, Store);
+        LastToolSettingsFromVehicle = LastToolProfileNotRead && profileService.LastLoadCarriedTool;
 
         // A vehicle file from before the hitch moved to the vehicle loads with no hitch (NaN); a
         // format-2 tool loaded with it filled it in (HitchMigration). With no tool file to take it
@@ -219,12 +229,26 @@ public class ConfigurationService(
         return true;
     }
 
-    public void SaveProfiles(string vehicleName, string toolName)
+    public void SaveProfiles(string vehicleName, string toolName) =>
+        SaveProfiles(vehicleName, toolName, new ProfilesSaveOutcome());
+
+    /// <inheritdoc/>
+    public void SaveProfiles(string vehicleName, string toolName, ProfilesSaveOutcome outcome)
     {
-        profileService.Save(vehicleName, Store);
+        // fork: whether the vehicle profile was written is told to this save's caller: not until its save says so (a
+        // save that throws before it, or leaves a newer build's file as it is, is no save), and so after it whatever the
+        // tool profile's and the AutoSteer settings' saves do; in the caller's own object, never in one every save
+        // shares (Sourcery on fork #674)
+        outcome.VehicleProfileNotSaved = true;
+        outcome.ProfilesWritten = false;
+        bool vehicleWritten = profileService.Save(vehicleName, Store);
+        outcome.VehicleProfileNotSaved = !vehicleWritten;
         toolProfileService.Save(toolName, Store);
         SaveAutoSteerConfig(vehicleName);
-        Store.HasUnsavedChanges = false;
+        // past the saves: a throw from here on is a subscriber's of the notices below, not a file (Sourcery on fork #674)
+        outcome.ProfilesWritten = true;
+        // a vehicle profile not written leaves what was changed unsaved (Sourcery on fork #674)
+        if (vehicleWritten) Store.HasUnsavedChanges = false;
         Store.OnProfileSaved();
         ProfileSaved?.Invoke(this, vehicleName);
     }
@@ -495,6 +519,12 @@ public class ConfigurationService(
         settingsService.Save();
     }
 
+    public bool TrySaveAppSettings()
+    {
+        ApplyStoreToAppSettings(settingsService.Settings);
+        return settingsService.Save();
+    }
+
     /// <summary>
     /// Reconcile the device-scoped <see cref="AppSettings.IsMetric"/> with
     /// whatever value a vehicle profile just wrote into the store. Called
@@ -602,6 +632,7 @@ public class ConfigurationService(
         store.Connections.ImplementGpsRollZero = settings.ImplementGpsRollZero;
         store.Connections.ImplementGpsWorkSwitch = settings.ImplementGpsWorkSwitch;
         store.Connections.ImplementSteerEnabled = settings.ImplementSteerEnabled;
+        store.Connections.ImplementGpsSections = settings.ImplementGpsSections;
         store.Connections.SendCorrectedPosition = settings.SendCorrectedPosition;
         store.Connections.NtripEnabled = settings.NtripEnabled;
         store.Connections.NtripProfilePerField = settings.NtripProfilePerField;
@@ -692,6 +723,7 @@ public class ConfigurationService(
         settings.ImplementGpsRollZero = store.Connections.ImplementGpsRollZero;
         settings.ImplementGpsWorkSwitch = store.Connections.ImplementGpsWorkSwitch;
         settings.ImplementSteerEnabled = store.Connections.ImplementSteerEnabled;
+        settings.ImplementGpsSections = store.Connections.ImplementGpsSections;
         settings.SendCorrectedPosition = store.Connections.SendCorrectedPosition;
         settings.NtripEnabled = store.Connections.NtripEnabled;
         settings.NtripProfilePerField = store.Connections.NtripProfilePerField;

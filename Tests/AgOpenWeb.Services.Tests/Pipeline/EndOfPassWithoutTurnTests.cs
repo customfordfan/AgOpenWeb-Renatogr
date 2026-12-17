@@ -49,7 +49,13 @@ public class EndOfPassWithoutTurnTests
     private PipelineIntents _intents = null!;
 
     [SetUp]
-    public void SetUp() => Build(Substitute.For<AgOpenWeb.Services.Geometry.IPolygonOffsetService>());
+    public void SetUp()
+    {
+        // NUnit keeps one instance of the fixture: a test that switched U-turns off left them off for the tests after it
+        // (Sourcery on fork #299).
+        _uTurnsOn = true;
+        Build(Substitute.For<AgOpenWeb.Services.Geometry.IPolygonOffsetService>());
+    }
 
     /// <summary>The pipeline, with <paramref name="offsetService"/> for the U-turn's turn lines (the real one plans turns).</summary>
     private void Build(AgOpenWeb.Services.Geometry.IPolygonOffsetService offsetService)
@@ -93,7 +99,7 @@ public class EndOfPassWithoutTurnTests
             new PositionEstimator(),
             // The passes bent round Go around obstacles need the real offset service whatever the
             // U-turn is given: with none of its own the pipeline steers by the planner's.
-            new GoAroundPasses(config, new AgOpenWeb.Services.Geometry.PolygonOffsetService()));
+            goAround: new GoAroundPasses(config, new AgOpenWeb.Services.Geometry.PolygonOffsetService()));
         _plane = new LocalPlane(new Wgs84(43.7128, -74.006), new SharedFieldProperties());
         _pipeline.SetLocalPlane(_plane);
         _pipeline.SynchronousMode = true;
@@ -330,6 +336,9 @@ public class EndOfPassWithoutTurnTests
         var off = WentOff();
         Assert.That(off, Is.Not.Null, "AutoSteer steered on towards the fence");
         Assert.That(off!.Value.Northing, Is.InRange(47.9, 48.6), "a metre past the headland line");
+        // Stopped for U-turns switched off, not for the end of a pass with U-turns on and no turn that fits there
+        // (Sourcery on fork #299: the place alone is the same for both).
+        Assert.That(off.Value.Result.DisengageReason, Does.Contain(UTurnsOff));
     }
 
     [Test]

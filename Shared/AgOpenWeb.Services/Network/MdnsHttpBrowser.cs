@@ -65,22 +65,29 @@ public static class MdnsHttpBrowser
         Task.Run(() => AskHosts(local, own, hosts, MdnsPort, false, ct, note), ct);
 
     /// <summary>The addresses of the pages in <paramref name="swept"/> that no page in
-    /// <paramref name="announced"/> is at: the hosts to ask for their name directly.</summary>
+    /// <paramref name="announced"/> is at, address and port: the hosts to ask for their name directly. A page
+    /// announced on another port of the same host is another server, and leaves the swept one unnamed
+    /// (Sourcery on fork #183).</summary>
     public static List<IPAddress> Unnamed(IEnumerable<FoundWebPage> announced, IEnumerable<FoundWebPage> swept)
     {
-        var named = new HashSet<IPAddress>(announced.Select(HostOf).OfType<IPAddress>());
-        return swept.Select(HostOf).OfType<IPAddress>().Where(a => !named.Contains(a)).Distinct().ToList();
+        var named = new HashSet<(IPAddress, int)>(announced.Select(EndpointOf).OfType<(IPAddress, int)>());
+        return swept.Select(EndpointOf).OfType<(IPAddress Address, int Port)>().Where(e => !named.Contains(e))
+            .Select(e => e.Address).Distinct().ToList();
     }
 
-    private static IPAddress? HostOf(FoundWebPage page) =>
+    private static (IPAddress Address, int Port)? EndpointOf(FoundWebPage page) =>
         Uri.TryCreate(page.Url, UriKind.Absolute, out var u) && u.HostNameType == UriHostNameType.IPv4
-            && IPAddress.TryParse(u.Host, out var a) ? a : null;
+            && IPAddress.TryParse(u.Host, out var a) ? (a, u.Port) : null;
 
     private static List<FoundWebPage> Browse(IEnumerable<LocalNetworkAddress> local, ISet<IPAddress> own, CancellationToken ct, Action<string>? note)
     {
         var answers = new Answers();
         using var link = new Link(local, false, shared: MdnsPort);
-        if (link.Own.Count == 0) return [];
+        if (link.Own.Count == 0)
+        {
+            note?.Invoke("mDNS: no network to ask" + link.FailureNote);
+            return [];
+        }
         var heard = new Heard();
         // The instances first; then what their answers left out (an instance's SRV and TXT, its host's
         // address), twice at most, for a responder that sends the records one question at a time.
@@ -93,7 +100,7 @@ public static class MdnsHttpBrowser
         }
         var pages = answers.Pages(own);
         note?.Invoke($"mDNS: asked {ServiceName} on {string.Join(", ", link.Own.Select(o => o.Net.Ip))} "
-            + $"(own port{(link.Shared != null ? " and port 5353" : "; port 5353 not available")}); {heard}; {Listed(pages)}");
+            + $"(own port{(link.Shared != null ? " and port 5353" : "; port 5353 not available")}); {heard}; {Listed(pages)}{link.FailureNote}");
         return pages;
     }
 
@@ -104,7 +111,11 @@ public static class MdnsHttpBrowser
         using var link = new Link(local, loopback, shared: 0);
         // Only hosts on one of the host's own networks: the question leaves by that network's socket.
         var asked = hosts.Where(h => h.AddressFamily == AddressFamily.InterNetwork && link.For(Answers.ToUInt(h)) != null).Distinct().ToList();
-        if (asked.Count == 0) return [];
+        if (asked.Count == 0)
+        {
+            if (link.Own.Count == 0) note?.Invoke("mDNS: no network to ask directly" + link.FailureNote);
+            return [];
+        }
         var heard = new Heard();
         Ask(link, Answers.Query([(ServiceName, TypePtr)]), asked, port, DirectAsks, DirectListen, answers, heard,
             () => asked.All(heard.From), ct);
@@ -112,7 +123,7 @@ public static class MdnsHttpBrowser
         if (missing.Count > 0 && !ct.IsCancellationRequested)
             Ask(link, Answers.Query(missing), asked, port, DirectAsks, DirectListen, answers, heard, () => answers.Missing().Count == 0, ct);
         var pages = answers.Pages(own);
-        note?.Invoke($"mDNS: asked {string.Join(", ", asked)} directly; {heard}; {Listed(pages)}");
+        note?.Invoke($"mDNS: asked {string.Join(", ", asked)} directly; {heard}; {Listed(pages)}{link.FailureNote}");
         return pages;
     }
 
@@ -151,6 +162,13 @@ public static class MdnsHttpBrowser
         public readonly List<(Socket Socket, Net Net)> Own = [];
         public readonly Socket? Shared;
         public readonly List<Net> SharedNets = [];
+        // What could not be opened or sent, for the log: a socket refused or a send that failed reads
+        // otherwise as modules that did not answer (Sourcery on fork #183).
+        private readonly SortedSet<string> _failures = new(StringComparer.Ordinal);
+
+        public void Failed(string what, SocketException e) => _failures.Add($"{what} ({e.SocketErrorCode})");
+
+        public string FailureNote => _failures.Count == 0 ? "" : "; failed: " + string.Join(", ", _failures);
 
         public Link(IEnumerable<LocalNetworkAddress> local, bool loopback, int shared)
         {
@@ -168,7 +186,7 @@ public static class MdnsHttpBrowser
                     uint mask = a.PrefixLength is >= 1 and <= 32 ? uint.MaxValue << (32 - a.PrefixLength) : 0xFFFFFF00;
                     Own.Add((s, new Net(a.Address, Answers.ToUInt(a.Address), mask)));
                 }
-                catch (SocketException) { s.Dispose(); }
+                catch (SocketException e) { s.Dispose(); Failed($"socket on {a.Address}", e); }
             }
             if (shared > 0 && Own.Count > 0) Shared = OpenShared(shared);
         }
@@ -191,11 +209,11 @@ public static class MdnsHttpBrowser
                         s.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.AddMembership, new MulticastOption(GroupAddress, net.Ip));
                         SharedNets.Add(net);
                     }
-                    catch (SocketException) { }   // no multicast on this network
+                    catch (SocketException e) { Failed($"group on {net.Ip}", e); }   // no multicast on this network
                 }
                 if (SharedNets.Count > 0) return s;
             }
-            catch (SocketException) { }
+            catch (SocketException e) { Failed($"port {port}", e); }
             s.Dispose();
             return null;
         }
@@ -239,13 +257,16 @@ public static class MdnsHttpBrowser
         EndPoint from = new IPEndPoint(IPAddress.Any, 0);
         long start = Environment.TickCount64;
         int sent = 0;
+        // Who answered this question: a host that answered the question before is asked this one too, as it
+        // is what its answer to that one left out (Sourcery on fork #183).
+        var answered = new HashSet<uint>();
         while (!ct.IsCancellationRequested)
         {
             long now = Environment.TickCount64 - start;
             if (sent < asks.Length && now >= asks[sent])
             {
-                // A host that answered is not asked again.
-                Send(link, query, hosts?.Where(h => !heard.From(h)).ToList(), port);
+                // A host that answered this question is not asked it again.
+                Send(link, query, hosts?.Where(h => !answered.Contains(Answers.ToUInt(h))).ToList(), port);
                 sent++;
             }
             if (now >= listen) break;
@@ -262,7 +283,7 @@ public static class MdnsHttpBrowser
                 bool shared = sock == link.Shared;
                 // The network the answer came in on: the socket's own, or for the shared one the sender's.
                 var via = shared ? link.For(sender)?.Net ?? default : link.Own.Find(o => o.Socket == sock).Net;
-                if (answers.Read(buffer.AsSpan(0, n), via.Address, via.Mask)) heard.Add(sender, shared);
+                if (answers.Read(buffer.AsSpan(0, n), via.Address, via.Mask)) { heard.Add(sender, shared); answered.Add(sender); }
             }
             if (done != null && done()) break;
         }
@@ -272,18 +293,26 @@ public static class MdnsHttpBrowser
     {
         if (hosts != null)
         {
+            // From every network of the host's that holds the address: two networks that overlap (a cable and
+            // a Wi-Fi on one router, or two routers with the same addresses) each may be the one that reaches
+            // it (Sourcery on fork #183).
             foreach (var h in hosts)
             {
-                try { link.For(Answers.ToUInt(h))?.Socket.SendTo(query, new IPEndPoint(h, port)); }
-                catch (SocketException) { }
+                uint a = Answers.ToUInt(h);
+                foreach (var (socket, net) in link.Own)
+                {
+                    if (!net.Holds(a)) continue;
+                    try { socket.SendTo(query, new IPEndPoint(h, port)); }
+                    catch (SocketException e) { link.Failed($"to {h} from {net.Ip}", e); }
+                }
             }
             return;
         }
         var group = new IPEndPoint(GroupAddress, port);
-        foreach (var (socket, _) in link.Own)
+        foreach (var (socket, net) in link.Own)
         {
             try { socket.SendTo(query, group); }
-            catch (SocketException) { }   // no multicast on this network
+            catch (SocketException e) { link.Failed($"send on {net.Ip}", e); }   // no multicast on this network
         }
         if (link.Shared == null) return;
         foreach (var net in link.SharedNets)
@@ -293,7 +322,7 @@ public static class MdnsHttpBrowser
                 link.Shared.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, net.Ip.GetAddressBytes());
                 link.Shared.SendTo(query, group);
             }
-            catch (SocketException) { }
+            catch (SocketException e) { link.Failed($"send on {net.Ip} from port 5353", e); }
         }
     }
 
@@ -310,6 +339,7 @@ public static class MdnsHttpBrowser
             public string Target = "";     // the host name of its SRV record, "" until heard
             public int Port;
             public Dictionary<string, string> Txt = new(StringComparer.OrdinalIgnoreCase);
+            public bool TxtHeard;          // its TXT record came: the page's path, if any (RFC 6763 section 6.4)
         }
 
         private static readonly Regex PathRx = new(@"^/[!-~]{0,200}$", RegexOptions.CultureInvariant);
@@ -319,15 +349,19 @@ public static class MdnsHttpBrowser
         // networks answers with all of them.
         private readonly Dictionary<string, Dictionary<string, bool>> _addresses = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>The questions the answers so far leave open: SRV and TXT for an instance without a host,
-        /// A for a host without an address.</summary>
+        /// <summary>The questions the answers so far leave open: SRV for an instance without a host, TXT for
+        /// one whose text has not come (also once its host is known: the text has the page's path, and a page
+        /// listed at "/" for want of it opened at the wrong place; Sourcery on fork #49 and #183), A for a host
+        /// without an address.</summary>
         public List<(string Name, ushort Type)> Missing()
         {
             var list = new List<(string, ushort)>();
             foreach (var (name, i) in _instances)
             {
-                if (i.Target.Length == 0) { list.Add((name, TypeSrv)); list.Add((name, TypeTxt)); }
-                else if (!_addresses.ContainsKey(i.Target) && !list.Contains((i.Target, TypeA))) list.Add((i.Target, TypeA));
+                if (i.Target.Length == 0) list.Add((name, TypeSrv));
+                if (!i.TxtHeard) list.Add((name, TypeTxt));
+                if (i.Target.Length > 0 && (!_addresses.TryGetValue(i.Target, out var ips) || ips.Count == 0)
+                    && !list.Contains((i.Target, TypeA))) list.Add((i.Target, TypeA));
             }
             return list;
         }
@@ -345,8 +379,9 @@ public static class MdnsHttpBrowser
                 string url = "http://" + (own.Contains(IPAddress.Parse(ip)) ? "{host}" : ip) + (i.Port == 80 ? "" : ":" + i.Port) + path;
                 list.Add(new FoundWebPage(Name(i.Label), url));
             }
+            // A URL here is an address or {host} and the path as announced: two paths in another case are two pages.
             return list.OrderBy(p => p.Title, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Url, StringComparer.Ordinal)
-                .DistinctBy(p => p.Url, StringComparer.OrdinalIgnoreCase).ToList();
+                .DistinctBy(p => p.Url, StringComparer.Ordinal).ToList();
         }
 
         // The address on the network that heard the host; else any, the same each time.
@@ -410,12 +445,25 @@ public static class MdnsHttpBrowser
                 int at = data;
                 switch (type)
                 {
+                    // A record with no time to live is a goodbye (RFC 6762 section 10.1): what it said is taken
+                    // out, and a page left without a host, an address or its text is asked for again, or not
+                    // listed (Sourcery on fork #49).
+                    case TypeSrv when _instances.TryGetValue(owner, out var i) && ttl == 0:
+                        about = true;
+                        i.Target = "";
+                        i.Port = 0;
+                        break;
                     case TypeSrv when _instances.TryGetValue(owner, out var i):
                         about = true;
                         i.Port = m[at + 4] << 8 | m[at + 5];
                         at += 6;
                         var target = string.Join('.', ReadLabels(m, ref at));
                         i.Target = target == "." || target.Length == 0 ? "" : target;
+                        break;
+                    case TypeTxt when _instances.TryGetValue(owner, out var i) && ttl == 0:
+                        about = true;
+                        i.Txt = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        i.TxtHeard = false;
                         break;
                     case TypeTxt when _instances.TryGetValue(owner, out var i):
                     {
@@ -431,14 +479,20 @@ public static class MdnsHttpBrowser
                             if (entry.Length > 0 && eq != 0) txt[eq < 0 ? entry : entry[..eq]] = eq < 0 ? "" : entry[(eq + 1)..];
                         }
                         i.Txt = txt;
+                        i.TxtHeard = true;
                         break;
                     }
-                    case TypeA when end - data == 4 && ttl > 0:
+                    case TypeA when end - data == 4:
                     {
                         uint a = (uint)(m[at] << 24 | m[at + 1] << 16 | m[at + 2] << 8 | m[at + 3]);
+                        string ip = $"{m[at]}.{m[at + 1]}.{m[at + 2]}.{m[at + 3]}";
+                        if (ttl == 0)
+                        {
+                            if (_addresses.TryGetValue(owner, out var gone)) gone.Remove(ip);
+                            break;
+                        }
                         if (!_addresses.TryGetValue(owner, out var ips)) _addresses[owner] = ips = new Dictionary<string, bool>(StringComparer.Ordinal);
                         bool here = viaMask != 0 && (a & viaMask) == (viaAddress & viaMask);
-                        string ip = $"{m[at]}.{m[at + 1]}.{m[at + 2]}.{m[at + 3]}";
                         if (here || !ips.ContainsKey(ip)) ips[ip] = here;
                         break;
                     }
