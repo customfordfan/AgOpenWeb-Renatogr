@@ -2055,7 +2055,7 @@ curves are three strokes; drawn from `drawnPts`' copy, an AB line from `extendAb
 *Cancel* (the highlight goes, the view stays). Use sends `track.pickAny|index[,1]`: the host shows a hidden line when asked, then
 chooses it as the Tracks list does (`SelectTrackAt`). **Only with AutoSteer off**: with it on, `lines.request` and
 `track.pickAny` are both refused with the toast "Turn AutoSteer off to pick a line" and nothing changes; the view also closes when
-AutoSteer goes on, the field changes or the screen loses control. The button shows with any line in the field, outside contour.
+AutoSteer goes on, the field changes or the screen loses control. The button shows whenever a field is open, outside contour, even with no line (then it says so); the cycle and auto-track buttons the same, from the first frame (T, 17 Dec 2026).
 Speed (a field of 20 curves of 2,000 points and 6 AB lines, headless Chromium on SwiftShader, the CPU drawing worst case):
 24 frames a second with the view off, 21 on, 18 to 21 zoomed out. Tests: `AllLinesTests`, `BarButtonsPageTests`.
 

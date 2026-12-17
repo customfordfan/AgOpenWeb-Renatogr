@@ -27,6 +27,7 @@ function allLinesArrived(list) {
   AllLines.pick = was ? list.findIndex(l => l.index === was.index) : -1;
   if (AllLines.waiting) {
     AllLines.waiting = false;
+    if (!list.length) { showToast(tr('This field has no lines yet')); return; }
     allLinesOpen();
   }
   allLinesPop();
