@@ -35,7 +35,7 @@ public partial class MainViewModel
         ToggleAutoTrackCommand = new RelayCommand(() =>
         {
             IsAutoTrackEnabled = !IsAutoTrackEnabled;
-            _lastAutoTrackTime = DateTime.MinValue; // on with no line chosen: the closest at once
+            _autoTrack.FirstPickWanted = true; // on with no line chosen: the best fit at once
             StatusMessage = IsAutoTrackEnabled ? "Auto track select ON" : "Auto track select OFF";
         });
 

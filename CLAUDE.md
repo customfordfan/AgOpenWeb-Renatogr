@@ -1237,6 +1237,17 @@ the cycle's thread). After Sourcery's review of fork #649 (7 Dec 2026): a line c
 and never was. A safety fix: no Fork Extras switch. Official develop reads every line so (it keeps no width). Tests:
 `LineNudgeQuestionTests` (the service, and through the view model).
 
+**Auto Track** (the right bar's button, `track.autoTrack`; fork only in its rule for closed tracks): while AutoSteer
+is off, the track the tractor drives along (`AutoTrackPicker` in `Services/Track`, run on every fix by
+`MainViewModel.UpdateAutoTrackSelection`), as AgOpenGPS's newer `CTrack.UpdateAutoTrack`: a 25° heading gate for every
+track (a curve by its heading beside the tractor), then the distance to the track's nearest pass, not its reference
+line, a track not in use paying half its distance to its first pass; the one in use kept unless another is 1 m better or
+its heading clearly fits better, held standing still, and a better pass taken after 2 m driven. A closed track (the
+boundary curve, a pivot's circle) is a candidate only within 1.5 pass widths of its first lap: measured to its reference
+it was nearer than the AB lines and curves over much of every field, and Auto Track brought up the boundary line only (T,
+17 Dec 2026). With no track chosen it picks none, unless its button has just turned it on: then the best fit at once
+(`AutoTrackPicker.PickFirst`, a field just opened; fork only). Tests: `AutoTrackPickerTests`, `AutoTrackSwitchTests`.
+
 **Single guidance service** (`TrackGuidanceService`) handles both Pure Pursuit and Stanley algorithms for all track types. This replaced 4 separate guidance services and reduced ~2,100 lines of duplicated code.
 
 **Shared utilities** in `GeometryMath.cs`:
