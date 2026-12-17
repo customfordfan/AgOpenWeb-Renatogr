@@ -561,9 +561,13 @@ heard and written with no pose. **It changes nothing the model does**: turns sti
 and coverage unless its own option says otherwise (*Sections and painting where it really is*, below); steering the
 tractor for the implement is a setting of its own (*Steering the tractor for the implement*, above). Upstream's *Move the
 line so the implement stays on it* is not in this fork: the passive implement steering plan's phase 1 took it out, as it
-works against the implement steering. It is drawn beside the model (the Tick ends with `ImplementPose`, relative to the model's implement
-so it moves with it: `implementGpsSk` in `js/map-layers.js`, a dashed magenta line where it really works, its centre
-line to the pin and the antenna; paler when not paired or on RTK float, `ImplementGpsView.PoseReady`, gone when 2 s old), shown in Network IO (the Status frame's
+works against the implement steering. It is drawn where it really is (the Tick ends with `ImplementPose`, relative to the model's implement
+so it moves with it): the implement's picture and its hitch line are drawn at its real working centre and heading
+(`renderToolShown` in `js/overlays.js`, eased in and out over 0.4 s; the model's place with no fix that is RTK fixed,
+paired and under 2 s old, `ImplementGpsView.PoseReady`), and its receiver is an antenna drawn as the tractor's are
+(`implementGpsSk` in `js/map-layers.js`, `gpsAntennaAt`; fainter when not paired or on RTK float; no line over the
+implement; a plain dot with Map drawings off); the section strip is drawn there too only while the sections follow its GPS;
+tests `ImplementShownOnMapTests` (17 Dec 2026, T asked), shown in Network IO (the Status frame's
 `ImplementGps`, after `DataQuality` and before the frame's tail; `renderImplementGps` in `js/network.js`) and written, one row per fix, to
 `<data folder>/ImplementGps/ImplementGps_yyyy-MM-dd.csv` (`ImplementGpsLog`: on a worker of its own, numbers with a
 point; the columns in `ImplementGpsLog.Header`, raw and solved, so it can be solved again with other measures; a row
@@ -818,7 +822,7 @@ turn about the same pin, so its working centre and heading are the model's turne
 (`IToolPositionService.HitchPosition`) by the difference of their headings (`ImplementGpsPose.HeadingDiffDeg`,
 `ImplementSectionPlacement.TurnAboutPin`, Models/GPS, pure), and `ControlTick` gives `SectionControlService.Update` that
 place and heading in place of the model's. Nothing else moves: the tool's position (the guidance, the guards, the U-turns,
-the line shift's own measure against the model, the map's implement and section bars) stays the model's; the magenta line
+the line shift's own measure against the model, the section bars while the option is off) stays the model's; the picture
 shows where the drill is. **When its GPS is followed** (`ImplementGpsService.SectionsTrusted`): a pose of the two fixes of
 the same instant, both receivers RTK fixed, the tractor's fix taken by the fix checks (not kept for its corrections' age
 alone) and not held off its receiver (`RtkHoldM`); moving or not, in work or not; within 15° of the model

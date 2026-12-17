@@ -114,9 +114,9 @@ fixes more than 1 s apart are followed, not held; the simulator is never held.
 The app **models** a trailed implement: it follows the tractor's drawbar pin and never slides sideways. On a slope a
 trailed drill slides downhill, and the model cannot know. A second GPS on the implement shows where it really is.
 
-**What it does, and does not.** With Network IO › *Implement GPS* on, the app listens on **UDP 9990**, draws the real
-implement beside the model's (a dashed magenta line where it works, its centre line to the pin, a dot for the antenna)
-and writes every fix to a file. It changes nothing else: sections, coverage and turns still use the model. Three things
+**What it does, and does not.** With Network IO › *Implement GPS* on, the app listens on **UDP 9990**, draws the implement
+where it really is (the picture follows its own GPS while the fix is RTK fixed and paired, and the receiver is drawn as an
+antenna like the tractor's) and writes every fix to a file. It changes nothing else: sections, coverage and turns still use the model. Three things
 more only when asked: the board's WORK input as the work switch, the tractor's line moved so the implement works on the
 pass, and the sections and the painted area placed where the implement really is (all below).
 

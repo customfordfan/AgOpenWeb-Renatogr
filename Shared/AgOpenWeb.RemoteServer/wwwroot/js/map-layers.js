@@ -757,7 +757,9 @@ function drawCoverageEdgeSk(canvas) {
 // all four are projected via w2s (the tool is always near the camera, so no near-plane
 // clipping is needed) and filled/stroked as a quad.
 function toolFootprintSk(canvas) {
-  const t = renderTool();
+  // where the sections paint: the model's place, or the implement's own when its GPS places them (the picture is there too)
+  const gps = statusBar && statusBar.implementGps;
+  const t = gps && gps.sectionsByGps ? renderToolShown() : renderTool();
   if (!t || !scene || !scene.toolSections || !scene.toolSections.length) return;
   if (!t.e && !t.n) return;
   const perp = t.heading + Math.PI / 2;
@@ -789,11 +791,6 @@ function toolFootprintSk(canvas) {
     path.delete();
   }
 }
-// The real implement, from a GPS on it (fork only; UDP 9990, ImplementGpsService): the Tick says where its
-// working centre and antenna are against the model's implement (across / along its heading, its heading less the
-// model's), so it is drawn from the model's implement as drawn and moves with it. A dashed magenta line where it
-// really works, as wide as the tool, its centre line to the tractor's pin, and the antenna. Paler when the fix was not
-// of the tractor's instant; not drawn once the fix is 2 s old.
 // Steering the tractor for the implement (phase 8; fork only): where the plan expects the implement's working centre over
 // its next seconds, a thin cyan line ahead of it, from the Status frame (5 a second).
 function implementSteerPathSk(canvas) {
@@ -809,47 +806,37 @@ function implementSteerPathSk(canvas) {
   }
   strokePtsSk(canvas, st.path.map(p => ({ e: p[0], n: p[1] })), false, SKP.implSteer);
 }
+// The implement's own GPS receiver (fork only; UDP 9990, ImplementGpsService): drawn where it really is, as the tractor's
+// is, a black antenna on a grey plate turned with the implement. The Tick says where its antenna is against the model's
+// implement (across / along its heading, its heading less the model's). The implement's picture is drawn at its real
+// place (renderToolShown), so nothing else is drawn for it: no line across it, none to the pin. Half as strong when the
+// fix was not of the tractor's instant or not RTK fixed (the picture is then the model's); not drawn once the fix is 2 s
+// old. Map drawings off: a plain dot, as there are no antennas drawn then.
 function implementGpsSk(canvas) {
   const ip = tick && tick.implementPose, t = renderTool();
   if (!ip || !t || !(ip.age < 2) || (!t.e && !t.n)) return;
-  if (!SKP.implGps) {
-    SKP.implGps = new CK.Paint();
-    SKP.implGps.setStyle(CK.PaintStyle.Stroke);
-    SKP.implGps.setAntiAlias(true);
-    SKP.implGps.setStrokeCap(CK.StrokeCap.Round);
-    SKP.implGpsDash = CK.PathEffect.MakeDash([10, 6], 0);
-    SKP.implGpsDot = new CK.Paint();
-    SKP.implGpsDot.setStyle(CK.PaintStyle.Fill);
-    SKP.implGpsDot.setAntiAlias(true);
+  if (!Number.isFinite(ip.antAcross) || !Number.isFinite(ip.antAlong)) return;
+  const hs = Math.sin(t.heading), hc = Math.cos(t.heading);   // the model's frame: right and ahead of its heading
+  const e = t.e + hc * ip.antAcross + hs * ip.antAlong, n = t.n - hs * ip.antAcross + hc * ip.antAlong;
+  if (pw(e, n) < 1.0) return;                                 // behind the near plane
+  const h = t.heading + (Number.isFinite(ip.headingDiff) ? ip.headingDiff : 0) * Math.PI / 180;
+  const faint = ip.ready !== 1;
+  if (!extraOn(FX.MAP_DRAWINGS)) {
+    if (!SKP.implGpsDot) { SKP.implGpsDot = new CK.Paint(); SKP.implGpsDot.setStyle(CK.PaintStyle.Fill); SKP.implGpsDot.setAntiAlias(true); }
+    SKP.implGpsDot.setColor(ckColor(faint ? 'rgba(255,43,214,0.5)' : '#FF2BD6'));
+    const xy = w2s(e, n);
+    canvas.drawCircle(xy[0], xy[1], 5, SKP.implGpsDot);
+    return;
   }
-  const col = ckColor(ip.ready === 1 ? '#FF2BD6' : 'rgba(255,43,214,0.5)');
-  SKP.implGps.setColor(col);
-  SKP.implGpsDot.setColor(col);
-  // the model's frame: right and ahead of its heading
-  const hs = Math.sin(t.heading), hc = Math.cos(t.heading);
-  const at = (across, along) => ({ e: t.e + hc * across + hs * along, n: t.n - hs * across + hc * along });
-  const work = at(ip.across, ip.along);
-  const h = t.heading + ip.headingDiff * Math.PI / 180;
-  const rs = Math.cos(h), rc = -Math.sin(h);                  // right of the real heading
-  let left = -1.5, right = 1.5;
-  const secs = scene && scene.toolSections;
-  if (secs && secs.length) { left = secs[0].left; right = secs[secs.length - 1].right; }
-  SKP.implGps.setStrokeWidth(4);
-  SKP.implGps.setPathEffect(SKP.implGpsDash);
-  strokePtsSk(canvas, [{ e: work.e + rs * left, n: work.n + rc * left }, { e: work.e + rs * right, n: work.n + rc * right }], false, SKP.implGps);
-  SKP.implGps.setPathEffect(null);
-  SKP.implGps.setStrokeWidth(2);
-  if (tick.hitchE != null && (tick.hitchE || tick.hitchN)) {
-    // a tow-between tool: the tractor's pin to the cart's hitch, then to the tool; a trailing one: pin to tool
-    const pts = [{ e: tick.hitchE, n: tick.hitchN }];
-    if (Number.isFinite(ip.hitchAcross) && Number.isFinite(ip.hitchAlong)) pts.push(at(ip.hitchAcross, ip.hitchAlong));
-    pts.push(work);
-    strokePtsSk(canvas, pts, false, SKP.implGps);
+  gpsAntennaPaints();
+  if (faint) {
+    if (!SKP.implGpsFaint) { SKP.implGpsFaint = new CK.Paint(); SKP.implGpsFaint.setAlphaf(0.5); }
+    canvas.saveLayer(SKP.implGpsFaint);
   }
-  const ant = at(ip.antAcross, ip.antAlong);
-  if (pw(ant.e, ant.n) < 1.0) return;                         // behind the near plane
-  const xy = w2s(ant.e, ant.n);
-  canvas.drawCircle(xy[0], xy[1], 5, SKP.implGpsDot);
+  beginVehicleFrame(canvas, { e, n, heading: h });
+  gpsAntennaAt(canvas, 0, 0);
+  canvas.restore();
+  if (faint) canvas.restore();
 }
 // Lightbar — screen-space LED strip, identical logic/geometry to the 2D
 // lightbar(). The arrow + cm/label text lives in the HUD div (no CanvasKit font

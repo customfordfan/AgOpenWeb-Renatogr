@@ -31,6 +31,37 @@ function renderTool() {
     heading: lerpAngle(pt.heading, qt.heading, f),
   };
 }
+// The implement as drawn (fork only): where its own GPS puts it. The model's implement follows the tractor's pin and
+// never slides; with the implement's GPS heard, RTK fixed and paired with the tractor (the Tick's `implementPose`,
+// ready 1, under 2 s old) the picture, its hitch line and, when the sections follow that GPS, the section strip are
+// drawn at its real working centre and heading, which the Tick gives against the model's. Everything else keeps the
+// model's (renderTool): the guidance, the recorded points, the guards. When the GPS comes or goes the drawing eases
+// between the two over IMPL_SHOWN_EASE_S instead of jumping a few centimetres at once. A tool that is not trailing has
+// no real pose, so it is drawn as before.
+const IMPL_SHOWN_EASE_S = 0.4;
+let implShownBlend = 0, implShownAt = 0, implShownLast = null; // the last real pose, which the drawing eases away from
+function implShownStep(want, nowMs) {
+  const dt = implShownAt ? Math.max(0, Math.min(1, (nowMs - implShownAt) / 1000)) : 0;
+  implShownAt = nowMs;
+  implShownBlend = want ? Math.min(1, implShownBlend + dt / IMPL_SHOWN_EASE_S) : Math.max(0, implShownBlend - dt / IMPL_SHOWN_EASE_S);
+  return implShownBlend;
+}
+// The model's tool pose t moved k (0 to 1) of the way to the real one the Tick's pose ip gives.
+function implRealPose(t, ip, k) {
+  const hs = Math.sin(t.heading), hc = Math.cos(t.heading);
+  return { e: t.e + (hc * ip.across + hs * ip.along) * k, n: t.n + (-hs * ip.across + hc * ip.along) * k,
+           heading: t.heading + ip.headingDiff * k * Math.PI / 180 };
+}
+function renderToolShown() {
+  const t = renderTool();
+  if (!t) return t;
+  const ip = tick && tick.implementPose;
+  const want = !!(ip && ip.ready === 1 && ip.age < 2 && (t.e || t.n) && Number.isFinite(ip.across) && Number.isFinite(ip.along)
+    && Number.isFinite(ip.headingDiff));
+  if (want) implShownLast = { across: ip.across, along: ip.along, headingDiff: ip.headingDiff };
+  const k = implShownStep(want, performance.now());
+  return k > 0 && implShownLast ? implRealPose(t, implShownLast, k) : t;
+}
 // Pure Pursuit goal point (#95), interpolated on the same playback timeline as the pose so
 // it slides with the vehicle instead of stepping at the Tick rate. Hidden as soon as the
 // newest Tick has no goal (track deselected / contour).
