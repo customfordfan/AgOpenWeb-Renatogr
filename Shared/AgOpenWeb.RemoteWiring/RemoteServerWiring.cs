@@ -105,6 +105,9 @@ public static partial class RemoteServerWiring
                     // Guided hand tests (fork only): their own service, commands and frame.
                     var handTests = services.GetService<AgOpenWeb.Services.HandTests.HandTestService>();
                     var handTestSetup = WireHandTests(server, handTests, services, vm, operatorLog);
+                    // GPS_Out started with the app (fork only): its own service, its own frame.
+                    var gpsOut = services.GetService<AgOpenWeb.Services.GpsOut.GpsOutService>();
+                    if (gpsOut is not null) server.GpsOutProvider = () => gpsOut.Snapshot;
                     // The Fork Extras page's switches (fork only): their own service, not the view model.
                     var forkExtras = services.GetService<AgOpenWeb.Services.Extras.ForkExtrasService>();
                     // The ground left to paint, the job's pace and the area looked at (fork only).
@@ -115,6 +118,11 @@ public static partial class RemoteServerWiring
                             if (cmd.StartsWith("handtest.", StringComparison.Ordinal))
                             {
                                 if (handTests is not null) HandTestCommand(handTests, handTestSetup, server, cmd, arg);
+                                return;
+                            }
+                            if (cmd.StartsWith("gpsout.", StringComparison.Ordinal))
+                            {
+                                if (gpsOut is not null) GpsOutCommand(gpsOut, cmd, arg);
                                 return;
                             }
                             switch (cmd)

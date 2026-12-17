@@ -1284,6 +1284,15 @@ in the vehicle profile and the Config frame after `rtkLostAction`); never with t
 new plane. Told by `GpsCycleResult.RtkHoldNotice` (a toast), shown in the fix label from
 `GpsCycleResult.RtkHoldM` (`VehicleState.FixQualityText`: "GPS Fix, held 0.9 m"). Docs/GPS_RECEIVERS.md.
 
+### GPS_Out started with the app
+Network IO › *Start GPS_Out with AgOpenWeb*, a path to `GPS_Out.exe` and *Start GPS_Out now* (`GpsOutService`,
+`Services/GpsOut`, registered in `BackendServices`, started and stopped by `WebBackend`; Windows only; fork only; T asked
+14 Dec 2026): AgIO's *Auto run GPS_Out*, for NMEA out to a third-party device. Only a file named `GPS_Out.exe` is
+started, starting it turns *Send corrected position* on, and the one the app started is closed at the stop. Its own
+frame (type 101). The Windows zip carries GPS_Out in `GPS_Out\`, built from AgOpenGPS's source at the commit pinned in
+`deploy/windows/package.sh` (`GPS_OUT_COMMIT`; T asked 17 Dec 2026); an empty path finds it (`BundledFolder`).
+Docs/GPS_RECEIVERS.md, "NMEA out to another device". Tests: `GpsOutServiceTests`.
+
 ## Features switched off
 The work is on the foundation and navigation first. The VT cards, web cards (with the card pane) and AgShare
 are built but switched off (`FeatureSwitches` in `AgOpenWeb.Models`, `Default` none): the host doesn't register

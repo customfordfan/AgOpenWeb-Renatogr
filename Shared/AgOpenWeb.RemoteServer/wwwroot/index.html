@@ -1038,6 +1038,18 @@
       <input type="checkbox" class="nio-chk" id="nio-pgn100" data-key="conn.sendCorrectedPosition">
       <span class="nio-mod">Send corrected position</span>
     </label>
+    <!-- GPS_Out started with the app (fork only, Windows only; GpsOutService). Shown when the host runs on Windows. -->
+    <div id="nio-gpsout" hidden>
+      <label class="nio-bcrow" title="Opens AgOpenGPS's GPS_Out program each time AgOpenWeb starts, to send NMEA to another device on a serial port">
+        <input type="checkbox" id="nio-gpsout-auto">
+        <span class="nio-mod">Start GPS_Out with AgOpenWeb</span>
+      </label>
+      <input id="nio-gpsout-path" class="cfg-text" type="text" autocomplete="off" spellcheck="false" translate="no"
+        placeholder="C:\AgOpenGPS\GPS_Out.exe">
+      <div class="sa-hint">Where GPS_Out.exe is: the folder or the file. Empty: the GPS_Out that comes with AgOpenWeb.</div>
+      <button id="nio-gpsout-start" class="cfg-act cfg-actwide">Start GPS_Out now</button>
+      <div class="sa-hint" id="nio-gpsout-msg"></div>
+    </div>
     <hr class="nio-rule">
     <div class="nio-ntriprow">
       <span class="nio-dot" id="nio-ntrip-dot"></span>

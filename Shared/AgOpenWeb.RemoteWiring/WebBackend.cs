@@ -177,6 +177,11 @@ public sealed class WebBackend
         // The calibration history of the vehicle profile in use, after the profiles are loaded (fork only; a rig
         // without it keeps none).
         sp.GetService<Services.Calibration.CalibrationHistoryService>()?.Start();
+        if (sp.GetService<Services.GpsOut.GpsOutService>() is { } gpsOut)
+        {   // GPS_Out started with the app when ticked (fork only, Windows only); what it says as a toast
+            gpsOut.Notice += vm.ReportFailure;
+            gpsOut.Start();
+        }
         vm.Start(sp.GetRequiredService<IUdpCommunicationService>().StartAsync());
     }
 
@@ -191,6 +196,11 @@ public sealed class WebBackend
     public static void StopServices(IServiceProvider sp, MainViewModel vm)
     {
         vm.StopBackgroundLoops();
+        if (sp.GetService<Services.GpsOut.GpsOutService>() is { } gpsOut)
+        {   // the GPS_Out this app started asked to close, as AgIO does on exit (fork only)
+            gpsOut.Stop();
+            gpsOut.Notice -= vm.ReportFailure;
+        }
         sp.GetService<Services.Calibration.CalibrationHistoryService>()?.Stop();
         sp.GetService<Services.Extras.ForkExtrasService>()?.Stop(); // no longer follows the store's choice (fork only)
         sp.GetService<Services.Implement.ImplementModelTrainer>()?.Stop(); // a training left is answered with no model

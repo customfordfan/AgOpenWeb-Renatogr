@@ -494,6 +494,7 @@ const transport = RemoteTransport.create({
   onControlState(s) { lastControl = s; updateControlUi(); claimSeatIfFree(); Vt.render(); WebCards.render(); },
   onWebCards(list, scan) { WebCards.setBookmarks(list, scan); },
   onHandTests(s) { HandTests.set(s); }, // fork only: js/hand-tests.js
+  onGpsOut(s) { renderGpsOut(s); }, // fork only: js/network.js
   onSound(id) { Sounds.play(id); },
   onPrompt(p) { hostPrompt = p; renderHostPrompt(); },
   onToast(msg) { showToast(msg); },
