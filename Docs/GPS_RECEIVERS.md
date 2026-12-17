@@ -132,13 +132,13 @@ until that one is silent for 5 s. A second one (another board left in the Implem
 says so with its address. The same position arriving twice is taken once, and more than 50 a second are not taken.
 If another program already has the port, the app says so and tries again every 5 s.
 
-**The measures** (Network IO › Implement GPS):
+**The measures** (the three antenna measures are in Tool › Hitch › *Implement GPS antenna*, with the implement's other settings, shown with Implement GPS on, in the units the app is set to (only that system is shown: one box in metres, or a feet box and an inches box) and kept in metres; the rest are in Network IO › Implement GPS). Switching Implement GPS on in Network IO shows a reminder to set the antenna measures, with a button that opens Tool › Hitch:
 
 | Setting | What |
 |---|---|
-| Antenna height (m) | The position antenna over the ground |
-| Antenna right of centre (m) | How far right of the implement's centre line it is; left is a minus. A dual's first antenna is on the right |
-| Antenna behind the tool's hitch (m) | A tow-between tool only: from the tool's hitch on the cart back to the antenna, along the tool's centre line. 0 (not measured) draws nothing |
+| Antenna height | The position antenna over the ground |
+| Antenna right of centre | How far right of the implement's centre line it is; left is a minus. A dual's first antenna is on the right |
+| Antenna behind the tool's hitch | A tow-between tool only: from the tool's hitch on the cart back to the antenna, along the tool's centre line. 0 (not measured) draws nothing |
 | Invert roll | When the roll shown is to the wrong side on a slope |
 | Zero roll | Press on level ground: the roll read then is "level" |
 | Zero by turning round… | No level ground: opens its own card. Lift the implement, stand still and press; turn it round on the same spot (180 ± 5°, its centre line within 0.5 m across and 5 m along: the card shows the turn and the spot as you make them, green when they are taken) and press again. Each way is 10 s of roll, RTK fixed, with the dual's heading ($PAOGI) and standing still, no gap over 2 s; the zero is the mean of the two ways (the board's mounting error reads the same both ways, the ground's roll the other way round), and the message says how much the ground tilts there |

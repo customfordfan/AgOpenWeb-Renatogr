@@ -93,11 +93,11 @@
 .cfg-grid label { color: var(--text-2); font: 500 13px system-ui, sans-serif; }
 /* Right-sized to expected data (#41): ~5-6 digits (e.g. "12.34", "360.0", "-0.35").
    Wider boxes just waste horizontal space. Spinners removed (useless on touch, eat width). */
-.cfg-num { width: 68px; height: 34px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-input);
+.cfg-num, .ia-num { width: 68px; height: 34px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-input);
   color: var(--text); font: 600 14px ui-monospace, monospace; padding: 0 8px; box-sizing: border-box; text-align: right;
   appearance: textfield; -moz-appearance: textfield; }
-.cfg-num::-webkit-outer-spin-button, .cfg-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.cfg-num:focus { outline: none; border-color: #4A90D9; }
+.cfg-num::-webkit-outer-spin-button, .cfg-num::-webkit-inner-spin-button, .ia-num::-webkit-outer-spin-button, .ia-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.cfg-num:focus, .ia-num:focus { outline: none; border-color: #4A90D9; }
 .cfg-sel, .cfg-isel { height: 34px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-input);
   color: var(--text); font: 600 12px system-ui, sans-serif; padding: 0 6px; box-sizing: border-box; }
 .cfg-tgl { height: 34px; border-radius: 6px; border: 1px solid var(--border); background: rgba(var(--ov),0.06);
