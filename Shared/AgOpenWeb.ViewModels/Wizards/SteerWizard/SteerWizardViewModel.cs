@@ -63,6 +63,9 @@ public class SteerWizardViewModel : WizardViewModel
         // Step 5: Antenna Position (pivot + height + offset)
         AddStep(new AntennaSetupStepViewModel(configService));
 
+        // Step 5b: the implement GPS's antenna and roll zero (fork only; skipped unless Implement GPS is on)
+        AddStep(new ImplementGpsStepViewModel(configService));
+
         // Steps 6-10: AutoSteer-only steps (skipped when GPS Only)
         var hwConfig = new HardwareConfigStepViewModel(configService);
         hwConfig.SetHardwareStep(hardwareStep);

@@ -130,7 +130,7 @@ function renderGpsOut(s) {
 // The host puts each beside the tractor's fix of the same instant and works out where the implement really is
 // (ImplementGpsService); here its numbers and its own measures. The map draws it (implementGpsSk). ----
 // The antenna's measures (height, right of centre, behind the hitch) live with the implement's other settings, Tool ›
-// Hitch (#tc-ia, below): shown and sent in the units the app is set to, stored in metres.
+// Implement GPS (#tc-ia, below): shown and sent in the units the app is set to, stored in metres.
 const IA_KEYS = { h: 'conn.implementGpsAntennaHeight', r: 'conn.implementGpsAntennaRight', b: 'conn.implementGpsAntennaBehindHitch' };
 const IA_M_PER_IN = 0.0254;
 // Metric: one box in metres. Imperial: a feet box and an inches box, so nobody works out the decimal.
@@ -161,19 +161,23 @@ for (const k of Object.keys(IA_KEYS)) {
 document.getElementById('nio-impl-on').addEventListener('change', e => {
   if (!e.target.checked || !iHoldControl) return;
   showConfirm(tr('Implement GPS: set the antenna measures'),
-    tr('Now go to Tool settings › Hitch and enter the implement antenna\'s height, its distance right of the centre line and, for a trailed or tow-between tool, its distance behind the hitch. Steering for the implement needs them.'),
+    tr('Now go to Tool settings › Implement GPS and enter the implement antenna\'s height, its distance right of the centre line and, for a trailed or tow-between tool, its distance behind the hitch. Steering for the implement needs them.'),
     openImplAntennaSettings, null, tr('Open Tool settings'), tr('Later'));
 });
 function openImplAntennaSettings() {
   lnOpen('toolcfg', 'ln-vehicle', () => populateToolCfg(true));
-  const hitch = document.querySelector('#toolcfg .cfg-tab[data-strip="tc-sub"][data-tab="tcs-hitch"]');
+  const hitch = document.querySelector('#toolcfg .cfg-tab[data-strip="tc-sub"][data-tab="tcs-implgps"]');
   if (hitch) hitch.dispatchEvent(new Event('pointerdown'));
 }
 // Tool › Hitch › Implement GPS antenna, drawn every frame while the panel is open (its numbers ride the Status frame).
 function renderToolImplAntenna() {
   const g = statusBar && statusBar.implementGps;
   document.getElementById('tc-ia').hidden = !g;
+  document.getElementById('tc-ig-roll').hidden = !g;
+  document.getElementById('tc-ig-off').hidden = !!g;
+  document.getElementById('tc-implgps-tab').hidden = !g;
   if (!g) return;
+  renderImplementSettings(g);
   const metric = isMetric();
   for (const [k, v] of [['h', g.antennaHeight], ['r', g.antennaRight], ['b', g.antennaBehindHitch]]) {
     const e = ia[k];
@@ -381,23 +385,7 @@ function renderImplementGps(s) {
   if (g.logFile) lines.push(tr('Written to {file} in the data folder ({n} rows)', { file: g.logFile, n: g.logRows }));
   document.getElementById('nio-impl-lines').textContent = lines.join('\n');
   renderImplementSteer(s, g);
-  const inv = document.getElementById('nio-impl-inv');
-  if (document.activeElement !== inv) inv.checked = !!g.rollInvert;
-  const levelZero = document.getElementById('nio-impl-zero');
-  levelZero.textContent = tr('Zero roll (on level ground)') + (Math.abs(g.rollZero) > 0.005 ? ' · ' + num(g.rollZero, 1) + '°' : '');
-  levelZero.classList.toggle('disabled', !iHoldControl || !!g.turnStep);
-  // the card's button: where it is, while it is under way
-  document.getElementById('nio-impl-turnhint').textContent = g.turnStep ? implGpsTurnTexts(g).button
-    : tr('No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.');
-  const work = document.getElementById('nio-impl-work');
-  if (document.activeElement !== work) work.checked = g.workUse !== 0;
-  const ww = document.getElementById('nio-impl-workwarn');
-  const wwText = g.workUse === 1 ? tr('Work switch is Off in Tool › Switches: nothing follows the input yet.')
-    : g.workUse === 4 ? (g.heard ? tr('This board\'s firmware does not send its WORK input: read as not in work. Update the board.')
-      : tr('The board is not heard: its WORK input reads as not in work.'))
-    : '';
-  ww.hidden = !wwText;
-  ww.textContent = wwText;
+  renderImplementSettings(g);
   document.getElementById('nio-impl-sections-line').textContent = implGpsSectionsLine(g);
 }
 // Where the sections and the painted area are placed: by the implement's own GPS, going back to the model's place, or the
@@ -1069,3 +1057,25 @@ document.getElementById('nte-save').addEventListener('pointerdown', e => {
   transport.send('ntrip.save|' + fields.join('\t'));
   openNtripProfiles(); // back to the list
 });
+
+// The roll and work-input settings live in Tool › Implement GPS; drawn from the same numbers as the status above.
+function renderImplementSettings(g) {
+  const num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—';
+  const inv = document.getElementById('nio-impl-inv');
+  if (document.activeElement !== inv) inv.checked = !!g.rollInvert;
+  const levelZero = document.getElementById('nio-impl-zero');
+  levelZero.textContent = tr('Zero roll (on level ground)') + (Math.abs(g.rollZero) > 0.005 ? ' · ' + num(g.rollZero, 1) + '°' : '');
+  levelZero.classList.toggle('disabled', !iHoldControl || !!g.turnStep);
+  // the card's button: where it is, while it is under way
+  document.getElementById('nio-impl-turnhint').textContent = g.turnStep ? implGpsTurnTexts(g).button
+    : tr('No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.');
+  const work = document.getElementById('nio-impl-work');
+  if (document.activeElement !== work) work.checked = g.workUse !== 0;
+  const ww = document.getElementById('nio-impl-workwarn');
+  const wwText = g.workUse === 1 ? tr('Work switch is Off in Tool › Switches: nothing follows the input yet.')
+    : g.workUse === 4 ? (g.heard ? tr('This board\'s firmware does not send its WORK input: read as not in work. Update the board.')
+      : tr('The board is not heard: its WORK input reads as not in work.'))
+    : '';
+  ww.hidden = !wwText;
+  ww.textContent = wwText;
+}

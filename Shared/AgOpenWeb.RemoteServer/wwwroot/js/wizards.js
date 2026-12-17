@@ -112,18 +112,19 @@ function wzCircleTest() {
 // The Roll step's zero by turning round (fork only; the host's TractorRollTurnZeroService, the frame's rollTurn): one
 // button for both ways and Cancel, then the checks, the turn and the spot as the implement's card draws them
 // (drawRollTurnBox in js/network.js). Shown only when the frame carries it.
-function wzRollTurn() {
-  return '<div class="wz-rt" id="wz-rt" hidden><div class="wz-row"><div class="lbl">' + esc(tr('No level ground')) + '</div>' +
-    '<div class="wz-rt-btns"><button class="wz-testbtn" id="wz-rt-go" data-act="TurnRoundStart">' + esc(tr('Zero by turning round')) + '</button>' +
-    '<button class="wz-testbtn" id="wz-rt-cancel" data-act="TurnRoundCancel" hidden>' + esc(tr('Cancel')) + '</button></div></div>' +
-    '<div class="rt-step" id="wz-rt-step"></div>' +
-    '<div class="rt-checks" id="wz-rt-checks"><div class="rt-check" id="wz-rt-c1"></div><div class="rt-check" id="wz-rt-c2"></div>' +
-    '<div class="rt-check" id="wz-rt-c3"></div></div>' +
-    '<div class="rt-turnbox" id="wz-rt-turnbox" hidden><div class="rt-turned" id="wz-rt-turned"></div>' +
-    '<div class="rt-bar"><div class="rt-zone"></div><div class="rt-mid"></div><div class="rt-pin" id="wz-rt-pin"></div></div>' +
+function wzRollTurn(p) {
+  p = p || 'wz-rt';
+  return '<div class="wz-rt" id="' + p + '" hidden><div class="wz-row"><div class="lbl">' + esc(tr('No level ground')) + '</div>' +
+    '<div class="wz-rt-btns"><button class="wz-testbtn" id="' + p + '-go"' + (p === 'wz-rt' ? ' data-act="TurnRoundStart"' : '') + '>' + esc(tr('Zero by turning round')) + '</button>' +
+    '<button class="wz-testbtn" id="' + p + '-cancel"' + (p === 'wz-rt' ? ' data-act="TurnRoundCancel"' : '') + ' hidden>' + esc(tr('Cancel')) + '</button></div></div>' +
+    '<div class="rt-step" id=\"' + p + '-step\"></div>' +
+    '<div class="rt-checks" id=\"' + p + '-checks\"><div class="rt-check" id=\"' + p + '-c1\"></div><div class="rt-check" id=\"' + p + '-c2\"></div>' +
+    '<div class="rt-check" id=\"' + p + '-c3\"></div></div>' +
+    '<div class="rt-turnbox" id=\"' + p + '-turnbox\" hidden><div class="rt-turned" id=\"' + p + '-turned\"></div>' +
+    '<div class="rt-bar"><div class="rt-zone"></div><div class="rt-mid"></div><div class="rt-pin" id=\"' + p + '-pin\"></div></div>' +
     '<div class="rt-scale"><span>' + esc(tr('20° left')) + '</span><span>180°</span><span>' + esc(tr('20° right')) + '</span></div>' +
-    '<div class="sa-hint" id="wz-rt-side"></div><div class="rt-check" id="wz-rt-spot"></div></div>' +
-    '<div class="wz-hint" id="wz-rt-hint"></div></div>';
+    '<div class="sa-hint" id=\"' + p + '-side\"></div><div class="rt-check" id=\"' + p + '-spot\"></div></div>' +
+    '<div class="wz-hint" id=\"' + p + '-hint\"></div></div>';
 }
 // Draws it from the frame's rollTurn (null: not shown). The button names the way to measure; it takes no tap while a way
 // is measured (no data-act then), as the host would refuse it.
@@ -211,6 +212,7 @@ function buildWizardContent(w) {
         '<div class="wz-row"><div class="lbl">Zero Roll</div><button class="wz-testbtn" data-act="ZeroRoll">Zero Roll</button></div>' +
         '<div class="wz-row"><div class="lbl">Roll Zero Offset</div><div class="lbl"><span data-live="rollzero">—</span></div></div></div>' +
         wzRollTurn() + '<div class="wz-desc" data-live="result"></div>';
+    case 'implgps': return head + wzImplGps();
     case 'was':
       return head + wzLive(tr('Live Steer Angle'), 'angle') +
         '<div class="wz-rows"><div class="wz-row"><div class="lbl">Zero WAS</div><button class="wz-testbtn" data-act="ZeroWas">Zero WAS</button></div>' +
@@ -375,6 +377,7 @@ function renderWizard() {
   if (rb) { const rv = w.liveRoll || w.statusRoll || 0; rb.setAttribute('transform', 'rotate(' + rv.toFixed(2) + ' 100 40)'); const rd = document.getElementById('wz-roll-deg'); if (rd) rd.textContent = rv.toFixed(1); }
   live('hint', w.recordHint || '');
   if (document.getElementById('wz-rt')) wzRenderRollTurn(w.rollTurn);
+  if (document.getElementById('wzi-rt')) wzRenderImplGps();
   const rec = document.getElementById('wz-recbtn');
   if (rec) {
     rec.textContent = w.testActive ? tr('Stop') : tr('Record'); rec.dataset.act = w.testActive ? 'StopRecording' : 'StartRecording';
@@ -560,3 +563,71 @@ document.getElementById('vth-toolconfig').addEventListener('pointerdown', e => {
   if (HUB.toolList.value) hubSend('profile.configureTool', HUB.toolList.value);
   lnOpen('toolcfg', 'ln-vehicle', () => populateToolCfg(true));
 });
+
+// ---- The implement GPS step (fork only): the antenna's measures and the roll zero, the same commands as Tool › Implement
+// GPS (the numbers ride the Status frame's implementGps block, not the Config frame). The implement's turning-round card
+// is drawn here too, as the Roll step draws the tractor's, because the wizard covers the map and the card. ----
+function wzImplGps() {
+  const f = (k, label, sub, extra) => '<div class="wz-fld"' + (extra || '') + '><label>' + esc(label) + '</label><div class="sub">' + esc(sub) + '</div>' +
+    '<input class="wz-num" data-implnum="' + k + '" data-unit="m" type="number" step="0.01"><span class="wz-unit">' + esc(unitLabel('m')) + '</span></div>';
+  return '<div class="wz-panels"><div class="wz-panel">' +
+    f('h', tr('Antenna height'), tr('Above ground level')) +
+    f('r', tr('Antenna right of centre'), tr('Right of the implement\'s centre line (left: a minus)')) +
+    f('b', tr('Antenna behind the hitch'), tr('Along the centre line, trailed or tow-between tools'), ' id="wzi-b"') +
+    '</div></div>' +
+    '<div class="wz-rows" id="wzi-roll"><div class="wz-row"><div class="lbl">' + esc(tr('Invert roll')) + '</div><button class="wz-testbtn" data-impl="inv" id="wzi-inv">—</button></div>' +
+    '<div class="wz-row"><div class="lbl">' + esc(tr('Zero roll (on level ground)')) + '</div><button class="wz-testbtn" data-impl="zero" id="wzi-zero">' + esc(tr('Zero roll (on level ground)')) + '</button></div>' +
+    '<div class="wz-row"><div class="lbl">' + esc(tr('Roll zero in use')) + '</div><div class="lbl"><span id="wzi-zeroval">—</span></div></div></div>' +
+    wzRollTurn('wzi-rt') +
+    '<div class="wz-desc" id="wzi-off" hidden>' + esc(tr('Implement GPS is off: switch it on in Network IO.')) + '</div>';
+}
+wzContent.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-impl],#wzi-rt-go,#wzi-rt-cancel'); if (!el) return;
+  e.stopPropagation();
+  const g = statusBar && statusBar.implementGps;
+  if (!iHoldControl || !g) return;
+  if (el.id === 'wzi-rt-go') {
+    if (g.turnStep === 0) transport.send('implGps.rollZeroTurn|start');
+    else if (g.turnStep === 2) transport.send('implGps.rollZeroTurn|second');
+  } else if (el.id === 'wzi-rt-cancel') transport.send('implGps.rollZeroTurn|cancel');
+  else if (el.dataset.impl === 'inv') { if (!g.turnStep) cfgSend('conn.implementGpsRollInvert', g.rollInvert ? '0' : '1'); }
+  else if (el.dataset.impl === 'zero') {
+    if (!g.turnStep && Number.isFinite(g.rollRaw)) cfgSend('conn.implementGpsRollZero', (g.rollInvert ? -g.rollRaw : g.rollRaw).toFixed(2));
+  }
+}, true);
+wzContent.addEventListener('change', e => {
+  const inp = e.target.closest('[data-implnum]'); if (!inp) return;
+  const v = fromDisplayUnit(parseFloat(inp.value), 'm');
+  if (Number.isFinite(v)) cfgSend(IA_KEYS[inp.dataset.implnum], String(Math.round(v * 1000) / 1000));
+});
+function wzRenderImplGps() {
+  const g = statusBar && statusBar.implementGps;
+  document.getElementById('wzi-off').hidden = !!g;
+  document.getElementById('wzi-roll').hidden = !g;
+  document.getElementById('wzi-b').style.display = g && (g.trailed || g.towBetween) ? '' : 'none';
+  const keys = { h: 'antennaHeight', r: 'antennaRight', b: 'antennaBehindHitch' };
+  for (const el of wzContent.querySelectorAll('input[data-implnum]')) {
+    if (el === document.activeElement || !g || !Number.isFinite(g[keys[el.dataset.implnum]])) continue;
+    const v = String(roundDisplay(toDisplayUnit(g[keys[el.dataset.implnum]], 'm'), 'm'));
+    if (el.value !== v) el.value = v;
+  }
+  if (!g) { document.getElementById('wzi-rt').hidden = true; return; }
+  const num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—';
+  document.getElementById('wzi-inv').textContent = g.rollInvert ? tr('On') : tr('Off');
+  document.getElementById('wzi-zeroval').textContent = num(g.rollZero, 2) + '°';
+  const step = g.turnStep || 0, turn = implGpsTurnTexts(g);
+  const box = document.getElementById('wzi-rt');
+  box.hidden = false;
+  document.getElementById('wzi-rt-step').textContent = [tr('Not started'), tr('Measuring the first way'), tr('First way measured: turn round'), tr('Measuring the second way')][step] || '';
+  const go = document.getElementById('wzi-rt-go');
+  go.textContent = turn.button;
+  go.classList.toggle('disabled', !iHoldControl || step === 1 || step === 3);
+  document.getElementById('wzi-rt-cancel').hidden = !step;
+  for (const id of ['wzi-inv', 'wzi-zero']) document.getElementById(id).classList.toggle('disabled', !iHoldControl || !!step);
+  drawRollTurnBox('wzi-rt-', {
+    checks: g.turnChecks || 0, off: g.turnOff, across: g.turnAcross, along: g.turnAlong,
+    notHeard: tr('The implement\'s GPS is not heard'),
+    spot: (a, l) => tr('From the first spot: {a} cm across (50 at most), {l} m along (5 at most)', { a, l }),
+  });
+  document.getElementById('wzi-rt-hint').textContent = turn.hint;
+}
