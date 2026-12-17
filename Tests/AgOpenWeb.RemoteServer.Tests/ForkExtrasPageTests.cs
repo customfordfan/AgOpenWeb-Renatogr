@@ -296,23 +296,31 @@ public class ForkExtrasPageTests
         });
     }
 
+    // Off, the report is made as official (no Take Screenshot, the image always in) and still sent to Renato: the
+    // official maintainers' service takes reports only from the official repository's builds (Chris, 17 Dec 2026), so
+    // the panel has no choice of who it goes to (BugReportPanelPageTests runs the press).
     [Test]
-    public void With_the_bug_report_extra_off_the_report_is_made_and_sent_as_official()
+    public void With_the_bug_report_extra_off_the_report_is_made_as_official_and_still_sent_to_Renato()
     {
         var html = File.ReadAllText(Path.Combine(WwwRoot(), "index.html"));
         var menu = File.ReadAllText(Path.Combine(WwwRoot(), "js", "app-menu.js"));
-        // Line ends read as \n whatever the checkout (a Windows one may give \r\n).
-        var extras = File.ReadAllText(Path.Combine(WwwRoot(), "js", "fork-extras.js")).Replace("\r\n", "\n");
+        var css = File.ReadAllText(Path.Combine(WwwRoot(), "css", "panels.css"));
+        var extras = File.ReadAllText(Path.Combine(WwwRoot(), "js", "fork-extras.js"));
         Assert.Multiple(() =>
         {
             Assert.That(html, Does.Contain("<label class=\"nio-cklbl\" data-fx=\"bugReport\"><input type=\"checkbox\" id=\"br-bgimage\">"), "the image choice hidden");
             Assert.That(menu, Does.Contain("const bg = !extraOn(FX.BUG_REPORT) || document.getElementById('br-bgimage').checked ? '1' : '0';"),
                 "and the image always in");
             Assert.That(html, Does.Contain("id=\"br-screenshot\" style=\"margin-top:4px\" data-fx=\"bugReport\">"), "no Take Screenshot");
-            Assert.That(html, Does.Contain("<div class=\"ln-seg cfg-seg-full\" id=\"br-to\" data-fx=\"bugReport\">"), "no choice of who it goes to");
-            Assert.That(menu, Does.Contain("function brToNow() { return extraOn(FX.BUG_REPORT) ? brTo : 'official'; }"), "Send Report to the official maintainers");
-            Assert.That(menu, Does.Not.Contain("\nbrShowTo();"), "app-menu.js loads before extraOn: no recipient shown while it loads");
-            Assert.That(extras, Does.EndWith("brShowTo();\n"), "shown once fork-extras.js has loaded");
+            foreach (var gone in new[] { "id=\"br-to\"", "data-to=\"official\"", "br-official", "br-fork\"", "Send the report to" })
+                Assert.That(html, Does.Not.Contain(gone), "no choice of who it goes to: " + gone);
+            foreach (var gone in new[] { "brToNow", "brShowTo", "getItem('agopenweb.bugReportTo')", "'app.bugReport.send'", "'app.bugReport.send|" })
+            {
+                Assert.That(menu, Does.Not.Contain(gone), gone);
+                Assert.That(extras, Does.Not.Contain(gone), gone);
+            }
+            Assert.That(menu, Does.Contain("transport.send('app.bugReport.sendFork|'"), "to Renato's version's own service");
+            Assert.That(css, Does.Contain("#br-download { display: none !important; }"), "Save the Report is the download");
         });
     }
 
@@ -502,7 +510,7 @@ public class ForkExtrasPageTests
             const $ = id => document.getElementById(id), list = $('fx-list');
             const tr = (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]);
             let config = null;
-            const transport = { send() {} }, LN_NAV_PANELS = [], brShowTo = () => {};
+            const transport = { send() {} }, LN_NAV_PANELS = [];
             const WebCards = { enable() {}, disable() {} }, UNIT_DEFS = { kmh: {} }, applyUnits = () => {}, I18n = { setKph() {} };
             let areaDraw = null; const endAreaDraw = () => {};
             const lnOpen = (id, from, then) => { $(id).classList.add('open'); then(); };

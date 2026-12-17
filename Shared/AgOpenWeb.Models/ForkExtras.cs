@@ -114,10 +114,11 @@ public enum ForkExtra : uint
     /// </summary>
     MapDrawings = 262144,
     /// <summary>
-    /// The fork's bug report: Take Screenshot, the choice to leave the field's background image out (off by default)
-    /// and who the report goes to (Renato, by his version's own report service, or the official maintainers). Off, as
-    /// official: no screenshot button, the background image always in, and Send Report to the official maintainers'
-    /// service. The page only; the choice of who it goes to is kept in the browser.
+    /// The fork's bug report: Take Screenshot, and the choice to leave the field's background image out (off by
+    /// default). Off, as official: no screenshot button and the background image always in. The page only. Send Report
+    /// goes to Renato's version's own report service either way (<c>app.bugReport.sendFork</c>, taken with the extra
+    /// off): the official maintainers' service takes reports only from builds of the official repository (Chris,
+    /// 17 Dec 2026), so it was a dead end for this version, and the panel no longer offers it.
     /// </summary>
     BugReport = 524288,
     /// <summary>
@@ -233,7 +234,7 @@ public static class ForkExtras
             OnlyWithSimulator10xOff: true),
         new ForkExtraInfo(ForkExtra.SimButtonOnlyWhileSimulatorOn, "simButton", "SIM button on the map only while the simulator is on"),
         // Bug reports, logs and diagnostics
-        new ForkExtraInfo(ForkExtra.BugReport, "bugReport", "Bug report: screenshot, field image, send to Renato"),
+        new ForkExtraInfo(ForkExtra.BugReport, "bugReport", "Bug report: screenshot and field image"),
         new ForkExtraInfo(ForkExtra.DayLogs, "dayLogs", "Whole day's logs kept, and sent with a report to Renato"),
         new ForkExtraInfo(ForkExtra.DiagnosticsLine, "diagLine", "Diagnostics line (FPS, LINK, CTRL)", OffByDefault: true),
         // Cards and AgShare (off in the official app)
@@ -257,8 +258,6 @@ public static class ForkExtras
     {
         "field.move" or "headland.alongPasses" or "area.select" => ForkExtra.FieldTools,
         "linetune.start" or "linetune.accept" or "sim.driveSteering" => ForkExtra.SteerTests,
-        // Send Report to Renato's version's own service: with the extra off the page sends to the official one.
-        "app.bugReport.sendFork" => ForkExtra.BugReport,
         // The obstacle tools (round obstacles, one drawn on the map) and the fork's two choices. U-turn, drive through,
         // hard, soft and deleting are the official app's and are taken with the extra off.
         "boundary.circle.add" or "boundary.circle.diameter" or "boundary.circle.diameterAll" or "boundary.circle.move"
