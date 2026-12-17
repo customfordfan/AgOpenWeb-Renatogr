@@ -333,6 +333,9 @@ const SB = {
   gcAge: document.getElementById('gc-age'), gcHdg: document.getElementById('gc-hdg'),
   gcRoll: document.getElementById('gc-roll'), gcFps: document.getElementById('gc-fps'),
   gcSentence: document.getElementById('gc-sentence'),
+  // Implement-GPS card (fork only): the implement receiver's own, beside the tractor's.
+  implBtn: document.getElementById('sb-implbtn'), implDot: document.getElementById('sb-impldot'),
+  implCard: document.getElementById('sb-implcard'),
   // Dev diagnostics line (marker-gated by .show_dev_overlay).
   diagRow: document.getElementById('sb-diag'),
   sbdFps: document.getElementById('sbd-fps'), sbdLink: document.getElementById('sbd-link'),
@@ -495,10 +498,19 @@ SB.fixBtn.addEventListener('pointerdown', e => {
   SB.gpsCard.style.display = show ? 'block' : 'none';
   if (show) document.getElementById('sb-fieldcard').style.display = 'none'; // one card at a time
   if (show) SB.modPop.style.display = 'none';
+  if (show) SB.implCard.style.display = 'none';
+});
+// The implement's button: the same card for the implement's own receiver, one card at a time.
+SB.implBtn.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const show = SB.implCard.style.display !== 'block';
+  SB.implCard.style.display = show ? 'block' : 'none';
+  if (show) { SB.gpsCard.style.display = 'none'; SB.modPop.style.display = 'none'; document.getElementById('sb-fieldcard').style.display = 'none'; }
 });
 addEventListener('pointerdown', () => {
   if (SB.modPop) SB.modPop.style.display = 'none';
   if (SB.gpsCard) SB.gpsCard.style.display = 'none';
+  if (SB.implCard) SB.implCard.style.display = 'none';
   document.getElementById('sb-fieldcard').style.display = 'none';
   // Close bottom-nav flyouts on any outside click (clicks inside #bottomnav
   // stopPropagation, so they don't reach here).
@@ -555,7 +567,7 @@ SB.rot.addEventListener('pointerdown', e => {
   if (!scene || !scene.hasField) return;
   const show = FC.card.style.display !== 'block';
   FC.card.style.display = show ? 'block' : 'none';
-  if (show) { SB.gpsCard.style.display = 'none'; renderFieldCard(); }
+  if (show) { SB.gpsCard.style.display = 'none'; SB.implCard.style.display = 'none'; renderFieldCard(); }
   renderAreaPanel(); // the card takes the panel's place
 });
 FC.card.addEventListener('pointerdown', e => e.stopPropagation());
@@ -773,6 +785,7 @@ function renderStatusBar() {
     SB.gcRoll.textContent = (tick && typeof tick.roll === 'number') ? tick.roll.toFixed(1) + '°' : '—';
     SB.gcFps.textContent = fps.toFixed(0);
   }
+  renderImplementCard(s);
   // Dev diagnostics line (the marker, or Fork Extras › Diagnostics line, fork only). DOM text only — no canvas overlay — so reading FPS
   // doesn't perturb the frame loop (an overlay/dialog did, hence the status-line approach).
   // Throttled to ~4 Hz; that tick also fires the link probe. FPS = client render rate; LINK =
@@ -791,6 +804,30 @@ function renderStatusBar() {
   } else if (SB.diagRow.style.display !== 'none') {
     SB.diagRow.style.display = 'none';
   }
+}
+// The implement receiver's button and card (fork only): the button is there only while the implement GPS is on, the
+// card holds what its own receiver sends, as the tractor's card does (Network IO has the rest: the pose, the board's
+// settings). While nothing is heard the numbers are dashes and the dot grey.
+function renderImplementCard(s) {
+  const g = s.implementGps;
+  if (SB.implBtn.hidden !== !g) SB.implBtn.hidden = !g;
+  if (!g) { SB.implCard.style.display = 'none'; return; }
+  SB.implDot.style.background = g.heard ? fixColor(g.fixQuality) : '#6b7280';
+  if (SB.implCard.style.display !== 'block') return;
+  const num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—';
+  const ok = g.heard;
+  document.getElementById('ic-lat').textContent = ok ? num(g.latitude, 7) : '—';
+  document.getElementById('ic-lon').textContent = ok ? num(g.longitude, 7) : '—';
+  document.getElementById('ic-elev').textContent = ok && Number.isFinite(g.altitude) ? fmtUnit(g.altitude, 'm', 1) : '—';
+  document.getElementById('ic-sats').textContent = ok ? g.sats : '—';
+  document.getElementById('ic-hdop').textContent = ok ? num(g.hdop, 2) : '—';
+  document.getElementById('ic-fix').textContent = ok ? implGpsFixName(g.fixQuality) : tr('Nothing heard');
+  document.getElementById('ic-age').textContent = ok ? num(g.age, 1) : '—';
+  document.getElementById('ic-sentence').textContent = ok && g.sentence ? '$' + g.sentence : '—';
+  document.getElementById('ic-hdg').textContent = ok && Number.isFinite(g.receiverHeading)
+    ? (((g.receiverHeading % 360) + 360) % 360).toFixed(1) + '°' : '—';
+  document.getElementById('ic-roll').textContent = ok && Number.isFinite(g.rollUsed) ? g.rollUsed.toFixed(1) + '°' : '—';
+  document.getElementById('ic-rate').textContent = ok ? num(g.rateHz, 0) + ' Hz' : '—';
 }
 // Heading in AgOpen 000.0° form (constant width). Input degrees, any sign.
 function fmtHdg(deg) {

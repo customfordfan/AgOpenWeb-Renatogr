@@ -74,9 +74,17 @@ body.fs-on #sb-role { margin-left: 75px; }
 #sb-fs:hover { background: rgba(var(--ov),0.14); }
 /* GPS-detail card — popup toggled by the fix dot. */
 #sb-fixbtn { padding: 0; }
-#sb-gpscard { display: none; position: absolute; top: calc(100% + 8px); left: 0; min-width: 180px;
+#sb-implbtn { padding: 0; }
+#sb-implbtn[hidden] { display: none; }
+#sb-gpscard, #sb-implcard { display: none; position: absolute; top: calc(100% + 8px); left: 0; min-width: 180px;
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
   box-shadow: 0 6px 20px rgba(0,0,0,0.5); z-index: 10; font-weight: 500; }
+#sb-implcard .gc-ll { color: #F1C40F; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#sb-implcard .gc-rule { height: 1px; background: var(--border); margin: 5px 0; }
+#sb-implcard .gc-row { display: flex; justify-content: space-between; gap: 16px; padding: 1px 0; }
+#sb-implcard .gc-k { color: var(--text-muted); font-size: 12px; }
+#sb-implcard .gc-v { color: var(--text-2); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#sb-implcard #ic-title { color: var(--text-muted); font-size: 12px; }
 #sb-gpscard .gc-ll { color: #F1C40F; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 #sb-gpscard .gc-rule { height: 1px; background: var(--border); margin: 5px 0; }
 #sb-gpscard .gc-row { display: flex; justify-content: space-between; gap: 16px; padding: 1px 0; }

@@ -169,12 +169,12 @@ public class FieldCardFrameTests
                 "w.Write(fd?.WorkSeconds ?? double.NaN);\n        w.Write(fd?.SectionsOnSeconds ?? double.NaN);"),
             "the two times, one after the other");
         string afterTimes = status[(status.IndexOf("w.Write(fd?.SectionsOnSeconds", StringComparison.Ordinal))..];
-        Assert.That(Regex.Matches(afterTimes, @"w\.Write\(").Count, Is.EqualTo(1 + 3 + 4 + 2 + 3 + 7 + 2 + 8 + (2 + 1 + 1 + 12)),
+        Assert.That(Regex.Matches(afterTimes, @"w\.Write\(").Count, Is.EqualTo(1 + 3 + 4 + 2 + 3 + 7 + 2 + 8 + (2 + 1 + 1 + 12 + 1 + 4)),
             "after them only the implement's roll zero by turning round and its card (ImplementRollTurnZeroFrameTests), "
             + "where its sections are placed (ImplementSectionsFrameTests), Smart WAS's three (SmartWasFrameTests), the "
             + "implement's own steer angle in work (SteerTrimFrameTests), the session's count (SessionCountFrameTests), the "
             + "tractor's roll zero card (TractorRollTurnCardTests), then the fork's own end: the tow-between tool's two "
-            + "fields, the simulator's realistic tick box and the implement steering's part (ImplementGpsTowBetweenFrameTests)");
+            + "fields, the simulator's realistic tick box, the implement steering's part and the implement receiver's fix for the top bar card (ImplementGpsTowBetweenFrameTests, ImplementReceiverCardTests)");
         string afterRollTurn = status[status.IndexOf("var tt = s.TractorRollTurn;", StringComparison.Ordinal)..];
         Assert.That(afterRollTurn, Does.Contain(
                 "w.Write((byte)(ig is { TowBetween: true } ? 1 : 0));\n        w.Write((float)(ig?.AntennaBehindHitch ?? 0));\n"),

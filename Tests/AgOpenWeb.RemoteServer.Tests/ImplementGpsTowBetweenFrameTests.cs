@@ -25,8 +25,9 @@ namespace AgOpenWeb.RemoteServer.Tests;
 public class ImplementGpsTowBetweenFrameTests
 {
     /// <summary>The fork's own end of the Status frame, after upstream's tail (TractorRollTurnCardTests): the tow-between
-    /// flag and antenna (u8, f32), the simulator's realistic tick box (u8) and the implement steering (u8, 0 with it off).</summary>
-    public const int ForkTailBytes = 5 + 1 + 1;
+    /// flag and antenna (u8, f32), the simulator's realistic tick box (u8), the implement steering (u8, 0 with it off) and the implement receiver's fix (u8, 0 with it off).</summary>
+    /// <summary>The implement receiver's fix for the top bar card is last: u8, 0 with the implement GPS off.</summary>
+    public const int ForkTailBytes = 5 + 1 + 1 + 1;
 
     private static SceneProjector Projector()
     {
@@ -55,9 +56,9 @@ public class ImplementGpsTowBetweenFrameTests
     public void The_status_frame_ends_with_the_tow_between_flag_and_the_antennas_place_behind_the_carts_hitch()
     {
         var status = Projector().BuildStatus();
-        byte[] tbt = WireCodec.EncodeStatus(status with { ImplementGps = Gps(true, 1.6) });
-        byte[] trailing = WireCodec.EncodeStatus(status with { ImplementGps = Gps(false, 0) });
-        byte[] off = WireCodec.EncodeStatus(status);
+        byte[] tbt = BeforeReceiverFix(WireCodec.EncodeStatus(status with { ImplementGps = Gps(true, 1.6) }), true);
+        byte[] trailing = BeforeReceiverFix(WireCodec.EncodeStatus(status with { ImplementGps = Gps(false, 0) }), true);
+        byte[] off = BeforeReceiverFix(WireCodec.EncodeStatus(status), false);
         Assert.Multiple(() =>
         {
             Assert.That(tbt[^7], Is.EqualTo(1));
@@ -74,9 +75,9 @@ public class ImplementGpsTowBetweenFrameTests
         var status = Projector().BuildStatus();
         Assert.Multiple(() =>
         {
-            Assert.That(WireCodec.EncodeStatus(status with { SimRealistic = true })[^2], Is.EqualTo(1));
-            Assert.That(WireCodec.EncodeStatus(status)[^2], Is.EqualTo(0));
-            Assert.That(WireCodec.EncodeStatus(status)[^1], Is.EqualTo(0), "then no implement steering (phase 8)");
+            Assert.That(BeforeReceiverFix(WireCodec.EncodeStatus(status with { SimRealistic = true }), false)[^2], Is.EqualTo(1));
+            Assert.That(BeforeReceiverFix(WireCodec.EncodeStatus(status), false)[^2], Is.EqualTo(0));
+            Assert.That(BeforeReceiverFix(WireCodec.EncodeStatus(status), false)[^1], Is.EqualTo(0), "then no implement steering (phase 8)");
             string js = File.ReadAllText(Path.Combine(WwwRoot(), "transport.js"));
             Assert.That(js, Does.Contain("const simRealistic = o < dv.byteLength && !!u8();"),
                 "read only when the frame has it: a host from before it still works");
@@ -115,6 +116,15 @@ public class ImplementGpsTowBetweenFrameTests
         });
     }
 
+    /// <summary>The frame without its last part, the implement receiver's fix for the top bar card (u8 there; with the
+    /// implement GPS on, f64 latitude, f64 longitude, f32 altitude, f32 HDOP), so what comes before it is read from the end.</summary>
+    public static byte[] BeforeReceiverFix(byte[] frame, bool implementGpsOn) => frame[..^(implementGpsOn ? 1 + 8 + 8 + 4 + 4 : 1)];
+
+    /// <summary>The frame as it was before the receiver's fix: that part replaced by its one byte, 0 (not there), so a test of
+    /// a part earlier in the tail reads from the end as it always did.</summary>
+    public static byte[] WithoutReceiverFix(byte[] frame, bool implementGpsOn) =>
+        implementGpsOn ? [.. frame[..^(1 + 8 + 8 + 4 + 4)], 0] : frame;
+
     private static string WwwRoot()
     {
         var dir = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
@@ -132,7 +142,7 @@ public class ImplementGpsTowBetweenFrameTests
             ImplementSteer = new ImplementSteerDto(1 | 2 | 8, "", 0.021, 0.018, 0.9, 0.7, 1.1, 1.6,
                 [10f, 11f], [20f, 21f], 0.013, 1.25),
         };
-        byte[] frame = WireCodec.EncodeStatus(status);
+        byte[] frame = BeforeReceiverFix(WireCodec.EncodeStatus(status), false);
         // from the end: f32 the borrowed roll, f32 the average, n pairs of f32 (16), i32 n, six f32 (24), the why-not string (empty), u8 flags, u8 there
         int rollAt = frame.Length - 4, avgAt = rollAt - 4, pathAt = avgAt - 16, nAt = pathAt - 4, floatsAt = nAt - 24;
         Assert.Multiple(() =>

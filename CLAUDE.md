@@ -588,6 +588,13 @@ hidden by their `display` attribute, so `placeCorner` leaves them out while hidd
 hide: a side card open over the gauge was measured without them, Sourcery on fork #648). Drawing only. Tests:
 `ImplementRollGaugeTests` (RemoteServer: the frame, `transport.js` and `renderRoll` run in node).
 
+**The implement receiver's card on the top bar** (17 Dec 2026; T asked for the tractor's GNSS card again for the implement):
+a button (`#sb-implbtn`, "Impl") sits right after the tractor's fix button, shown only while Implement GPS is on, and opens
+`#sb-implcard` (`renderImplementCard` in `js/overlays.js`): position, height, satellites, HDOP, fix, age, sentence, heading, roll
+and rate of the implement's own receiver; dashes and a grey dot while nothing is heard; one card open at a time. The position,
+height and HDOP are the Status frame's last part (u8 there, f64, f64, f32, f32: `ImplementGpsDto.Latitude` ...), read only when
+the frame has it. Tests: `ImplementReceiverCardTests`.
+
 **The implement's roll zero by turning round** (8 Dec 2026; a tester has no level place long enough for his tractor
 and seed drill, and the drill rolls on its own about a horizontal pin at the tractor's arms, so only the spots its own
 wheels stand on matter): Network IO › Implement GPS › *Zero by turning round* (`implGps.rollZeroTurn|start|second|cancel`,
