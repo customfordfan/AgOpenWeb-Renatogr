@@ -826,14 +826,18 @@ place and heading in place of the model's. Nothing else moves: the tool's positi
 the line shift's own measure against the model, the section bars while the option is off) stays the model's; the picture
 shows where the drill is. **When its GPS is followed** (`ImplementGpsService.SectionsTrusted`): a pose of the two fixes of
 the same instant, both receivers RTK fixed, the tractor's fix taken by the fix checks (not kept for its corrections' age
-alone) and not held off its receiver (`RtkHoldM`); moving or not, in work or not; within 15° of the model
-(`ImplementSectionPlacement.MaxDiffDeg`: further is a wrong measure or a tight turn, not a slope). The mean of the fixes
+alone) and not held off its receiver (`RtkHoldM`); moving or not, in work or not, whatever its angle to the model (T, 17 Dec 2026: the 15° limit,
+`MaxDiffDeg`, is gone). The mean of the fixes
 drained between two tractor fixes is followed while one was taken in the last second of the tractor receiver's time
 (`FreshMs`, the time of day on the fixes the implement's are paired with, so a host loop late with them changes nothing;
-the day's end taken across); else the model. **No step in the painted area**: the heading used moves to the one measured,
-or back to the model's, by at most 3° a metre driven (`RateDegPerM`: 13 cm a metre at a working centre 2.5 m behind the
-pin), at most a metre's worth in one fix (`RateStepM`), nothing while standing; switching the option or Implement GPS
-off eases back as the tractor drives, as the line shift does. A tool that is not trailed, or another tool profile in use
+the day's end taken across); else the model. **No easing** (T, 17 Dec 2026: the gentle move, `RateDegPerM`, is gone): the heading used is the
+one measured, or the model's, at once, in the follower (`Step`) and on the control tick (`ImplementSectionHeading.Place`).
+The 1 s a measure stays fresh is kept: with nothing trusted to follow the model is all there is, and a step shows in the
+painted area where a receiver gains or loses RTK. **The safety stops look where the receiver puts the implement too**:
+`GpsPipelineService.ImplementHeading` (set by `WebBackend`) is the holder the tick places by, and the hard fence guard's
+look-ahead (`HeadingOut`) and the hard obstacle guard (`In`, `HeadingIn`) take the model's place turned about the pin by
+`PlacedRad` (`guardPos`, `guardHeading`, after step 8); with no trusted fix that turn is 0 and they look at the model's
+place, as before. The fence-in-turn watch, the end-of-pass stop, the U-turn checks and the guidance stay the model's. A tool that is not trailed, or another tool profile in use
 (`ForgetMeasuresOfAnotherTool`), goes back to the model at once with every measure forgotten. The rule is
 `ImplementSectionPlacement` (pure); following it fix by fix is `ImplementSectionFollower` (`Services/Implement`, the
 service's own: state is a service's, CONTRIBUTING.md). **Threads**: the host loop
@@ -841,8 +845,8 @@ steps it once per tractor fix (`StepSections`, after `StepLineShift` in `OnCycle
 fixes each drain trusted (`TakeSectionHeadings`, after the drain's loop) and hands the turn to `ImplementSectionHeading`
 (`Services/Implement`, registered in `BackendServices`, taken by the service and by `ControlTick` as an optional last
 parameter: one object replaced whole, volatile, no allocation on the tick); a turn not set again for 2 s (`StaleMs`: the
-host loop held up) is none, and the tick eases back to the model as the pin goes on. A scenario rig that registers no
-holder runs the model as before. After Sourcery's review of fork #654 (8 Dec 2026): the tick follows the host loop's turn at
+host loop held up) is none, and the tick uses the model (no easing since 17 Dec 2026). A scenario rig that registers no
+holder runs the model as before. After Sourcery's review of fork #654 (8 Dec 2026; the easing parts below are gone since 17 Dec 2026): the tick follows the host loop's turn at
 the same 3° a metre the pin moves, and only another implement (`Forget`, a generation) puts it in place at once
 (`ImplementSectionHeading.Place`: a turn gone stale dropped the sections back to the model in one tick, a step in the
 painted area); standing is the tractor under 0.2 m/s (`ImplementSectionPlacement.Driven`, `MovingMps`: a receiver's

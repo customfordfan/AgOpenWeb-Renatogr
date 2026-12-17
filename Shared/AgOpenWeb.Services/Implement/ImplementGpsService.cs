@@ -779,7 +779,7 @@ public sealed class ImplementGpsService : IDisposable
     /// fixes of the same instant, both receivers RTK fixed, the tractor's fix taken by the fix checks (not one kept for its
     /// corrections' age alone) and not held off its receiver (Hold the line when RTK is lost: the pin would be where the
     /// tractor is held, the implement's antenna where its receiver is). Moving or not, in work or not, in a turn or not:
-    /// what is not a slope's slip is left out by <see cref="ImplementSectionPlacement.MaxDiffDeg"/>.</summary>
+    /// there is no limit against the model since 17 Dec 2026.</summary>
     internal static bool SectionsTrusted(in ImplementGpsSample s) => SectionsRefusal(s) == ImplementSectionsWhy.None;
 
     /// <summary>Why <see cref="SectionsTrusted"/> refuses a fix (<see cref="ImplementSectionsWhy.None"/>: it does not), the
@@ -817,8 +817,7 @@ public sealed class ImplementGpsService : IDisposable
             {
                 double diff = s.Pose!.Value.HeadingDiffDeg;
                 if (!_sections.Take(diff, s.Tractor.TimeCentiseconds * 10L))
-                    why = Math.Abs(diff) > ImplementSectionPlacement.MaxDiffDeg ? ImplementSectionsWhy.PastLimit
-                        : ImplementSectionsWhy.NotRecent;   // no receiver time, or a copy come too late
+                    why = ImplementSectionsWhy.NotRecent;   // no receiver time, or a copy come too late
             }
             if (DecidesWhy(cs, now)) _sectionsWhy = why;   // the newest decides
         }
@@ -964,7 +963,6 @@ public sealed class ImplementGpsService : IDisposable
         ImplementSectionsWhy.NoPose => "no pose of the implement",
         ImplementSectionsWhy.NotRtkFixed => "a receiver is not RTK fixed",
         ImplementSectionsWhy.TractorFixNotUsed => "the tractor's fix is on old corrections or held since RTK was lost",
-        ImplementSectionsWhy.PastLimit => "more than 15 deg off the model",
         _ => "no fix of both receivers at the same instant in the last second",
     };
 

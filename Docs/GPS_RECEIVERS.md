@@ -212,11 +212,12 @@ Offset), not a slope.
 
 **Sections and painting where it really is.** With Implement GPS on (no setting of its own since 17 Dec 2026) the app switches the sections and paints the area where the implement's own GPS puts it, not where the model
 puts it: the model's working line turned about the drawbar pin by the angle between the real implement and the model.
-It follows the implement's GPS only while both receivers are RTK fixed at the same instant and the implement is within
-15° of the model; without that for 1 s it goes back to the model's place. It moves at most 3° for each metre driven, so
-starting, stopping and every change leave no step in the painted area, and nothing moves while the tractor stands
-(under 0.2 m/s, so a receiver's noise moves nothing).
-The steering, the U-turns, the map's implement and the line are not moved. Network IO says whether the sections follow
+It follows the implement's GPS only while both receivers are RTK fixed at the same instant, whatever the angle to the
+model; without that for 1 s it goes back to the model's place. Both changes are at once: no limit against the model and
+no gentle move (17 Dec 2026), so a step shows in the painted area where a receiver gains or loses RTK.
+The safety stops that switch AutoSteer off near a hard fence or a hard obstacle (the look-ahead of the fence guard and the
+obstacle guard) look at the implement where its GPS puts it while it is followed, and at the model's place otherwise.
+The steering, the U-turns, the fence watch during a turn, the end-of-pass stop and the line are not moved. Network IO says whether the sections follow
 the implement's GPS and how far right or left of the model that puts them (the tool's side offset counted). Check the measures first, as for the line
 above: a wrong *Antenna right of centre* or roll zero moves the painted area by as much.
 

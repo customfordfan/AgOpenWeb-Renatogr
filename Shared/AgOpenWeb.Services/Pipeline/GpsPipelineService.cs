@@ -158,6 +158,12 @@ public sealed class GpsPipelineService : IGpsPipelineService
     private readonly GuidanceStep _guidance;
     private ImplementSteerStep? _implementSteer; // fork only: steering for the implement (phase 8)
 
+    /// <summary>The turn a trailed implement's own GPS gives its place about the pin (fork only; the holder the control tick
+    /// places the sections by). The fence and obstacle guards look at the implement where its receiver puts it while that
+    /// receiver is trusted (<see cref="ImplementSectionHeading.PlacedRad"/> not 0), and at the model's place otherwise. Set
+    /// once, before the first fix, by the backend; null: always the model's.</summary>
+    public Implement.ImplementSectionHeading? ImplementHeading { get; set; }
+
     /// <summary>
     /// Steering the tractor for an implement with its own GPS (passive implement steering, fork only): the link the
     /// cycle shares with <c>ImplementSteerService</c> (its settings in, the implement's fixes, the view, the stops and
@@ -2032,6 +2038,23 @@ public sealed class GpsPipelineService : IGpsPipelineService
         double toolHeading = toolPose.Heading;
         bool isToolReady = _toolPositionService.IsToolPositionReady;
         double toolWidth = config.ActualToolWidth;
+        // Fork: the fence and obstacle guards look at the implement where its own GPS puts it while that receiver is
+        // trusted (both receivers RTK fixed at the same instant: the sections follow it then), the model's place turned
+        // about the pin by the heading the control tick places the sections by; with no trusted fix that turn is 0 and
+        // the guards look at the model's place, as before (17 Dec 2026, T). Guidance, turns and saved points stay the model's.
+        var guardPos = toolPos;
+        double guardHeading = toolHeading;
+        if (ImplementHeading is { } implHeading && toolPose.HasPosition)
+        {
+            double placed = implHeading.PlacedRad;
+            if (placed != 0 && double.IsFinite(placed) && double.IsFinite(hitchPos.Easting) && double.IsFinite(hitchPos.Northing))
+            {
+                var (ge, gn, gh) = Models.GPS.ImplementSectionPlacement.TurnAboutPin(hitchPos.Easting, hitchPos.Northing,
+                    toolPos.Easting, toolPos.Northing, toolHeading, placed);
+                guardPos = new Vec3(ge, gn, gh);
+                guardHeading = gh;
+            }
+        }
 
 
         // Map positions are now sent via GpsCycleResult → ViewModel → MapRenderState.
@@ -2484,11 +2507,11 @@ public sealed class GpsPipelineService : IGpsPipelineService
             // other, where only the tractor's wheels are: with a pass driven past a tip of the fence on
             // that side (the rig fits there, PassEnds.RigSides), AutoSteer went off at the tip.
             double offset = double.IsFinite(config.Tool.Offset) ? config.Tool.Offset : 0;
-            var toolCentre = new Vec3(toolPos.Easting + Math.Cos(toolHeading) * offset,
-                toolPos.Northing - Math.Sin(toolHeading) * offset, toolPos.Heading);
+            var toolCentre = new Vec3(guardPos.Easting + Math.Cos(guardHeading) * offset,
+                guardPos.Northing - Math.Sin(guardHeading) * offset, guardPos.Heading);
             double reach = toolWidth / 2;
             double curvature = HardFenceGuard.Curvature(lastSteer, config.Vehicle.Wheelbase, config.Vehicle.MaxSteerAngle);
-            double outBy = HardFenceGuard.HeadingOut(hardOuter, toolCentre, toolHeading, reach, lookAhead,
+            double outBy = HardFenceGuard.HeadingOut(hardOuter, toolCentre, guardHeading, reach, lookAhead,
                 new Vec3(driftedEasting, driftedNorthing, headingRad), curvature, TrailOf(config));
             if (outBy > 0)
             {
@@ -2635,9 +2658,9 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // starts, as for any. Not on a closed track's lap, which is still bent round it.
                 bool turnedAt = inner.AtObstacle == ObstacleAction.Turn || noRoom.Contains(i)
                     || (_goAround.ByThePlanner && track is { IsClosed: false } && inner.AtObstacle == ObstacleAction.GoRound);
-                bool inIt = HardFenceGuard.In(inner, toolPos, toolHeading, reach) > HardFenceGuard.ObstacleMargin;
+                bool inIt = HardFenceGuard.In(inner, guardPos, guardHeading, reach) > HardFenceGuard.ObstacleMargin;
                 if (!inIt && (turning || (!offLine && !turnedAt))) continue;
-                if (!inIt && HardFenceGuard.HeadingIn(inner, toolPos, toolHeading, reach, offLine ? lookOffLine : lookOnLine,
+                if (!inIt && HardFenceGuard.HeadingIn(inner, guardPos, guardHeading, reach, offLine ? lookOffLine : lookOnLine,
                         pivotNow, curvature, trail) <= 0) continue;
                 autoSteerEngaged = false;
                 autoSteerDisengaged = true;

@@ -124,7 +124,6 @@ public class ImplementSectionsFrameTests
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 2 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 3 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 4 });
-            show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 5 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 6 });
             show({ sectionsOn: false, sectionsByGps: false, sectionsAcross: 0.04 });
             show({ sectionsSet: true, sectionsOn: false, sectionsByGps: false, sectionsAcross: 0, trailed: false });
@@ -142,7 +141,6 @@ public class ImplementSectionsFrameTests
             "Sections and painting by the model: no pose of the implement",
             "Sections and painting by the model: a receiver is not RTK fixed",
             "Sections and painting by the model: the tractor's fix is on old corrections or held since RTK was lost",
-            "Sections and painting by the model: more than 15° off the model",
             "Sections and painting by the model: no fix of both receivers at the same instant in the last second",
             "Sections going back to the model's place: 4 cm right of the model",
             // a fixed tool: kept and not used

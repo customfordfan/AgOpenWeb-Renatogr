@@ -13,10 +13,11 @@ namespace AgOpenWeb.Services.Implement;
 /// <summary>
 /// How far a trailed implement's sections and painted area are turned about the pin from the model's, as
 /// <see cref="ImplementGpsService"/> last set it (fork only; Network IO › Implement GPS › <i>Sections and painting where
-/// it really is</i>, off by default): the heading its own GPS measures against the model's
+/// it really is</i>, always on with Implement GPS on): the heading its own GPS measures against the model's
 /// (<see cref="ImplementSectionFollower"/>). <c>ControlTick</c> turns the model's working centre and heading by it before
-/// the sections are switched and the coverage is painted; nothing else reads it, so the guidance, the U-turns, the
-/// guards and the map's implement stay the model's.
+/// the sections are switched and the coverage is painted, and the GPS cycle's fence and obstacle guards look at the
+/// implement turned by it too (<see cref="PlacedRad"/>; 17 Dec 2026); the guidance, the U-turns and the saved points
+/// stay the model's.
 ///
 /// <para><b>Thread.</b> Written on the host loop (<see cref="ImplementGpsService"/>, once per tractor fix and when the
 /// implement is forgotten), read on the control loop's tick at 100 Hz. One object replaced whole (volatile): a read
@@ -26,13 +27,9 @@ namespace AgOpenWeb.Services.Implement;
 /// tick could take the next field's turn with the last field's count, and the pin's step across the change as metres
 /// driven). The turn the tick places by (<see cref="Place"/>) is the tick's own: only the control tick calls it.</para>
 ///
-/// <para><b>No step on the tick either.</b> The host loop eases its turn as the tractor drives; the tick follows it at
-/// the same rate (<see cref="ImplementSectionPlacement.RateDegPerM"/> for each metre the pin goes, nothing standing,
-/// <see cref="ImplementSectionPlacement.Driven"/>), a fix behind at most. A turn not set again for <see cref="StaleMs"/>
-/// (the host loop held up, the tractor's GPS silent) is eased back to the model's the same way as the pin goes on: put
-/// back at once, the painted strip jumped by the slip (Sourcery on fork #654). Only another implement, or one that is
-/// not trailed (<see cref="Forget"/>), goes back at once: its turn was not this implement's. A turn of the next one is
-/// eased in from the model's place, never put in place at once.</para>
+/// <para><b>No easing on the tick either</b> (17 Dec 2026): the tick places the sections by the turn the host loop asks
+/// for, at once. A turn not set again for <see cref="StaleMs"/> (the host loop held up, the tractor's GPS silent) is the
+/// model's. Another implement, or one that is not trailed (<see cref="Forget"/>), is the model's at once too.</para>
 ///
 /// <para><b>One tool profile's turn.</b> Each turn is set with the tool profile in use then
 /// (<see cref="ConfigurationStore.ActiveToolProfileName"/>), and the tick places by it only while that profile is still
@@ -45,8 +42,6 @@ public sealed class ImplementSectionHeading
     /// <summary>A turn set longer ago than this is not followed (ms, <see cref="System.Environment.TickCount64"/>): the
     /// sections are eased back to the model's place as the pin goes on.</summary>
     public const long StaleMs = 2000;
-
-    private const double RateRadPerM = ImplementSectionPlacement.RateDegPerM * Math.PI / 180.0;
 
     // Tool: the tool profile in use when it was set; null for none, which is the model's place for any profile.
     // Forgotten: how many Forgets came before it was set (the tick measures no way from a pin taken before one).
@@ -66,8 +61,6 @@ public sealed class ImplementSectionHeading
     private double _placedRad;
     private long _placedBits;   // _placedRad as the tick last placed, for the screens (written whole, read on any thread)
     private int _placedGeneration = -1;
-    private double _lastPinE = double.NaN, _lastPinN = double.NaN;
-    private int _pinForgotten;   // the Forget the pin's last place was taken after
 
     /// <param name="store">The configuration, for the tool profile in use (none: a turn is placed whatever the profile,
     /// a test's own).</param>
@@ -132,20 +125,14 @@ public sealed class ImplementSectionHeading
         return age >= 0 && age <= StaleMs ? t.DiffRad : 0;
     }
 
-    /// <summary>The model's working centre and heading turned about the pin by the turn the tick is at: where the
-    /// sections are placed. That turn goes to the one the host loop asks for (<see cref="DiffRadAt"/>), or back to the
-    /// model's once that is stale, by <see cref="ImplementSectionPlacement.RateDegPerM"/> for each metre the pin went
-    /// since the last tick (<see cref="ImplementSectionPlacement.Driven"/>, at the tractor's
-    /// <paramref name="speedMps"/>). Unchanged at no turn. The control tick's only.</summary>
-    /// <remarks>The way is measured from the pin's place at the last tick: after a <see cref="Forget"/> (another field,
-    /// another implement) it starts again from here.
-    /// Measured across the change, another field's pin a few metres from the last field's read as metres driven, and the
-    /// new field's turn was eased in by them with the tractor standing (Sourcery on fork #654).</remarks>
+    /// <summary>The model's working centre and heading turned about the pin by the turn the host loop asks for
+    /// (<see cref="DiffRadAt"/>), or the model's once that is stale: where the sections are placed. Unchanged at no turn.
+    /// <paramref name="speedMps"/> is not used since the turn is no longer eased (17 Dec 2026). The control tick's
+    /// only.</summary>
     public (Vec3 Position, double Heading) Place(Vec3 pin, Vec3 toolPosition, double toolHeading, double speedMps,
         long nowMs)
     {
         var t = _turn;   // one read: the turn and the Forget it was set after, together
-        int forgotten = t?.Forgotten ?? 0;
         double target;
         int generation;
         // a turn set for another tool profile than the one in use, or a tool in use that is not trailed (the profile's own
@@ -162,28 +149,12 @@ public sealed class ImplementSectionHeading
             target = Asked(t, nowMs);
             generation = t?.Generation ?? -1;
         }
-        // Another implement (a generation, or a turn of another tool profile): the model's place at once, and from there
-        // the turn asked for is eased in as any. Put at that turn at once, a turn the host loop set before the tick saw
-        // its Forget, or the first turn of the profile loaded, was a step in the painted area.
-        // the pin's way since the last tick, not across a Forget (another field's plane; another implement): the count
-        // the turn read carries, so a turn set after a Forget is never measured with the pin taken before it; a turn of
-        // another generation seen with no Forget between (the first turn, another tool profile's) is the same field's
-        bool sameField = forgotten == _pinForgotten;
         if (generation != _placedGeneration)
         {
             _placedGeneration = generation;
             _placedRad = 0;
         }
-        _pinForgotten = forgotten;
-        double moved = sameField && double.IsFinite(_lastPinE)
-            ? Math.Sqrt((pin.Easting - _lastPinE) * (pin.Easting - _lastPinE)
-                + (pin.Northing - _lastPinN) * (pin.Northing - _lastPinN))
-            : 0;
-        _lastPinE = pin.Easting;
-        _lastPinN = pin.Northing;
-        double most = RateRadPerM * Math.Min(ImplementSectionPlacement.Driven(moved, speedMps),
-            ImplementSectionPlacement.RateStepM);
-        _placedRad += Math.Clamp(target - _placedRad, -most, most);
+        _placedRad = target;
         if (Math.Abs(_placedRad) < 1e-12) _placedRad = 0;
         System.Threading.Volatile.Write(ref _placedBits, BitConverter.DoubleToInt64Bits(_placedRad));
         if (_placedRad == 0) return (toolPosition, toolHeading);
@@ -263,8 +234,7 @@ public enum ImplementSectionsWhy : byte
     /// <summary>The tractor's fix is kept for its corrections' age alone, or held off its receiver since RTK was lost
     /// (Hold the line when RTK is lost).</summary>
     TractorFixNotUsed = 4,
-    /// <summary>More than <see cref="ImplementSectionPlacement.MaxDiffDeg"/> off the model's heading.</summary>
-    PastLimit = 5,
+    // 5 was "more than 15° off the model": no limit any more (17 Dec 2026); the number is not used again.
     /// <summary>No fix of both receivers at the same instant in the last second (each with its own tractor fix): what is
     /// left when none of the others is the cause.</summary>
     NotRecent = 6,
