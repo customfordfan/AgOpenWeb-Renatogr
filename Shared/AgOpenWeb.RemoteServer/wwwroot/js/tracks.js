@@ -394,16 +394,53 @@ function refEdgePt(e, n, h) {
   const d = (qabSide === 'right' ? half : -half) + ((t && t.offset) || 0);
   return { e: e + Math.sin(h + Math.PI / 2) * d, n: n + Math.cos(h + Math.PI / 2) * d };
 }
-function poseEdgePt() { const p = tick.pose; return refEdgePt(p.e, p.n, p.heading || 0); }
+// Record from (fork only): the tractor's pivot or the implement's working centre. The choice is offered only while the
+// implement's GPS is heard; it is sent with each driven mode (the host records the points) and kept here for the markers.
+const qabPointBox = document.getElementById('qab-pointbox');
+const qabRecPoint = document.getElementById('qab-recpoint');
+let qabPoint = 'tractor';   // as chosen in the dialog
+let recImpl = false;        // the flow under way records the implement's point
+function qabSetPoint(m) {
+  qabPoint = m;
+  for (const b of qabRecPoint.children) b.classList.toggle('active', b.dataset.point === m);
+}
+for (const b of qabRecPoint.children)
+  b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); qabSetPoint(b.dataset.point); });
+function implementHeard() { const g = statusBar && statusBar.implementGps; return !!(g && g.heard); }
+// Each frame: the choice is there while the implement's GPS is heard, and goes back to the tractor when it is not.
+function renderQabPoint() {
+  const show = implementHeard();
+  const want = show ? '' : 'none';
+  if (qabPointBox.style.display !== want) qabPointBox.style.display = want;
+  if (!show && qabPoint !== 'tractor') qabSetPoint('tractor');
+}
+// The point the flow records, on the map: the pivot (tick.pose) or the implement's working centre where its GPS puts it
+// (the pose the host records from: RTK fixed and paired, the last second). null when the implement's is not known.
+function recPose() {
+  const p = tick && tick.pose;
+  if (!p || !recImpl) return p || null;
+  const ip = tick.implementPose, t = renderTool();
+  if (!ip || !t || !(ip.age < 1) || ip.ready !== 1) return null;
+  const hs = Math.sin(t.heading), hc = Math.cos(t.heading);
+  return { e: t.e + hc * ip.across + hs * ip.along, n: t.n - hs * ip.across + hc * ip.along,
+           heading: t.heading + ip.headingDiff * Math.PI / 180 };
+}
+function poseEdgePt() { const p = recPose(); return refEdgePt(p.e, p.n, p.heading || 0); }
 function abSetPoint() {                     // Set-point button — drives Drive-AB and record-curve
   const btn = document.getElementById('draw-setpoint');
+  if (((abFlow === 'driveAB' && driveStep <= 1) || (abFlow === 'recordCurve' && driveStep === 0)) && recImpl && !recPose()) {
+    // the implement's point is chosen and not known: the host would refuse, so the step is not taken
+    showToast(tr('The implement\'s position is not known just now (its GPS needs an RTK fix): wait a moment'));
+    return;
+  }
   if (abFlow === 'driveAB') {
     if (driveStep > 1) return;             // guard a double-B while B lingers
     transport.send('track.setABGps');      // SetABPoint uses live GPS in DriveAB mode
     // Drop an A/B marker where the line will lie. B fixes the heading the host shifts by
     // (A→B), so both markers are placed again on it.
-    if (tick && tick.pose) {
-      driveRaw.push({ e: tick.pose.e, n: tick.pose.n });
+    const rp = recPose();
+    if (rp) {
+      driveRaw.push({ e: rp.e, n: rp.n });
       if (driveRaw.length >= 2) {
         const a = driveRaw[0], b = driveRaw[driveRaw.length - 1];
         const h = Math.atan2(b.e - a.e, b.n - a.n);
@@ -420,14 +457,15 @@ function abSetPoint() {                     // Set-point button — drives Drive
     if (driveStep === 0) {                  // Set Point A → drop the A endpoint + begin recording
       transport.send(recPivot ? 'track.recordPivot' : 'track.recordCurve');
       driveStep = 1; btn.textContent = recPivot ? tr('Finish') : tr('Set Point B');
-      if (tick && tick.pose) {
+      const rpA = recPose();
+      if (rpA) {
         drawPts.push(poseEdgePt());                          // labeled "A" endpoint dot (orange)
-        _lastCurveMark = { e: tick.pose.e, n: tick.pose.n }; // seed green-dot spacing; no dot at A itself
+        _lastCurveMark = { e: rpA.e, n: rpA.n };             // seed green-dot spacing; no dot at A itself
       }
       setAbHint();
     } else {                                // Set Point B → drop the B endpoint + finish
       driveStep = 2;
-      if (tick && tick.pose) drawPts.push(poseEdgePt());    // labeled "B" endpoint dot (blue)
+      if (recPose()) drawPts.push(poseEdgePt());            // labeled "B" endpoint dot (blue)
       transport.send('track.finishCurve');  // host builds the curve from its recorded points
       setTimeout(() => { if (abFlow === 'recordCurve') endAbFlow(); }, 700);   // show B a beat, then clear
     }
@@ -478,8 +516,9 @@ function endAbFlow() {
 // Drop a path dot every ~1.5 m while recording a drive-curve (between Set Point A and B), so
 // the operator sees the shape being captured. Visual only — the host records the real curve.
 function sampleCurveMark() {
-  if (abFlow !== 'recordCurve' || driveStep !== 1 || !tick || !tick.pose) return;
-  const p = tick.pose;
+  if (abFlow !== 'recordCurve' || driveStep !== 1) return;
+  const p = recPose();
+  if (!p) return;
   if (_lastCurveMark && Math.hypot(p.e - _lastCurveMark.e, p.n - _lastCurveMark.n) < 1.5) return;
   _lastCurveMark = { e: p.e, n: p.n };
   curveMarks.push(poseEdgePt());
@@ -655,7 +694,7 @@ document.getElementById('maptap-cancel').addEventListener('pointerdown', e => { 
 // ---- AB flyout launchers → the three creation/management dialogs ----
 function abFlyoutClose() { bnAb.classList.remove('open'); document.getElementById('bn-abmenu').classList.remove('menuopen'); }
 document.getElementById('bn-tracks').addEventListener('pointerdown', e => { e.stopPropagation(); abFlyoutClose(); openTracksManager(); });
-document.getElementById('bn-quickab').addEventListener('pointerdown', e => { e.stopPropagation(); abFlyoutClose(); qabHeadingReset(); qabSetSide('right'); openDialog('dlg-quickab'); });
+document.getElementById('bn-quickab').addEventListener('pointerdown', e => { e.stopPropagation(); abFlyoutClose(); qabHeadingReset(); qabSetSide('right'); qabSetPoint('tractor'); openDialog('dlg-quickab'); });
 // A+ heading box (#335): empty each time the dialog opens, the vehicle's heading as its
 // placeholder (refreshed on focus); a typed value goes with track.aPlus.
 const qabHeading = document.getElementById('qab-aplus-heading');
@@ -684,6 +723,11 @@ for (const b of qabRefSide.children)
 document.getElementById('dlg-quickab').querySelectorAll('[data-qab]').forEach(b => b.addEventListener('pointerdown', e => {
   e.preventDefault(); e.stopPropagation(); closeDialog();
   const m = b.dataset.qab;
+  if (m === 'aPlus' || m === 'driveAB' || m === 'recordCurve' || m === 'recordPivot') {
+    // the point to record from: the implement's only while its GPS is heard and it is chosen, else the tractor's
+    recImpl = implementHeard() && qabPoint === 'implement';
+    transport.send('track.recordPoint|' + (recImpl ? 'implement' : 'tractor'));
+  }
   if (m === 'aPlus' || m === 'driveAB' || m === 'recordCurve') transport.send('track.refSide|' + qabSide);
   if (m === 'aPlus') {
     // A+ builds an AB line from the vehicle's position and heading. Whether there is a

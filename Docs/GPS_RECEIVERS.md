@@ -588,6 +588,28 @@ implement nearer its pass than tractor-only, mean and 95th percentile, in every 
 solve budget is 8800 model steps (p99 8080, from 7360). Tests: `BodyHeadingTests` (Models), `ImplementSteerFullRigTests`
 (`Round_a_boundary_curves_bends_...`, `At_twelve_mph_...`).
 
+## Recording a line from the tractor or from the implement (fork only)
+
+Quick AB › *Record from* (`track.recordPoint|tractor|implement`, `MainViewModel.RecordingPoint`, `RecordingPointPicker` in
+`Services/Implement`, `ImplementRecordingPlace` in `Models/Track`). The choice is on the dialog only while the implement's
+GPS is heard (`statusBar.implementGps.heard`, `renderQabPoint` in `js/tracks.js`) and goes back to *Tractor* when it is
+not, and each time the dialog opens. Not saved. *Tractor* is the pivot, as AgOpenGPS records. *Implement* is the
+implement's working centre where its own GPS puts it: the model's working centre moved by the pose's across and along
+(the way the map draws the magenta line), with the implement's real heading. A+, Drive AB, a recorded curve and a
+water pivot's drive-round take the chosen point; the first-pass side still moves the line half a pass from it.
+
+The implement's point is used only from a pose that can be trusted: the implement's receiver RTK fixed and paired with
+the tractor's fix of the same instant (`ImplementGpsView.PoseReady` 1), made within the last second. Otherwise the app says
+why and takes no point: Drive AB's A or B is not set, a curve does not start, A+ makes no line, and a curve being
+recorded leaves no point at that fix (told once, and again after a new gap), never the tractor's point in its place:
+a line of mixed points would be neither. A curve's last point at Finish is left out when the implement's is not known
+then. The page does not take the Set Point step while the implement's point is not known, so it and the host stay at the
+same step.
+
+Departures from AgOpenGPS: none in what the tractor choice does; AutoSteer is never switched off by this. Tests:
+`ImplementRecordingPlaceTests` (Models), `RecordingPointPickerTests` (Services), `RecordingPointTests` (ViewModels:
+Drive AB, A+, a curve through the real implement GPS service, the implement's GPS lost mid-recording).
+
 ## Setting up a receiver
 
 ### Bynav T1-FD / Unicore UM982, dual antenna

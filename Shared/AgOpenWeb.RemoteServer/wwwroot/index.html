@@ -2447,6 +2447,11 @@
           <div class="ln-seg ln-seg-v" id="qab-refside"><button class="ln-segbtn" data-side="left">Left</button><button class="ln-segbtn active" data-side="right">Right</button></div>
         </div>
       </div>
+      <!-- Record from (fork only): the tractor's pivot, or the implement's working centre where its own GPS puts it.
+           Shown only while the implement's GPS is heard (renderQabPoint in js/tracks.js); the driven modes use it. -->
+      <div class="qab-point" id="qab-pointbox" style="display:none">Record from
+        <div class="ln-seg" id="qab-recpoint"><button class="ln-segbtn active" data-point="tractor">Tractor</button><button class="ln-segbtn" data-point="implement">Implement</button></div>
+      </div>
       <!-- A+ heading (#335, AgOpenGPS Quick AB nudHeading): empty = the vehicle's heading,
            shown as the placeholder; a typed value makes A+ use it instead. -->
       <label class="qab-heading">A+ heading

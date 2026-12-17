@@ -170,6 +170,7 @@ function skFrame(ts) {
   const rp = updateCamera(); // follow mode + rotation + perspM, once per frame
   maybeSaveView();           // persist tilt/zoom changes (debounced) — issue #35
   sampleCurveMark();         // drop record-curve path dots as the vehicle drives
+  renderQabPoint();          // Quick AB's 'Record from' choice, while the implement's GPS is heard (fork only)
   noteCameraMs(performance.now() - _now);
   rollFrame++;               // every frame, the map drawn or not: an implement's wheels roll from the frame before only (fork)
   // Under a full card drawer the map isn't seen, so it isn't drawn (a tablet's battery); the

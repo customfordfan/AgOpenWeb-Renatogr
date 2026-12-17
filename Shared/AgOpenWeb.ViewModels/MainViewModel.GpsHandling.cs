@@ -192,7 +192,11 @@ public partial class MainViewModel
         // Add curve point if curve recording is active
         if (CurrentABCreationMode == ABCreationMode.Curve)
         {
-            AddCurvePoint(pivotE, pivotN, pivotHeading);
+            // the chosen point: the pivot, or the implement's working centre where its GPS puts it. A fix with no
+            // implement point leaves no point (one told once), never the pivot's in its place.
+            bool got = _recordingPoint.TryGet(pivotE, pivotN, pivotHeading, out var recE, out var recN, out var recHeading, out var recWhy);
+            if (got) AddCurvePoint(recE, recN, recHeading);
+            if (_recordingPoint.ShouldTellGap(got)) ReportFailure($"{recWhy} - no points are recorded until it is");
         }
 
         // Add contour point if contour recording is active
