@@ -245,4 +245,22 @@ public class GpsOutServiceTests
         Assert.That(why, Is.Null);
         Assert.That(found, Is.EqualTo(exe));
     }
+
+    [Test]
+    public void With_no_path_the_copy_the_windows_download_brings_is_found()
+    {
+        const string bundled = @"C:\AgOpenWeb\GPS_Out\GPS_Out.exe";
+        var (found, why) = GpsOutService.Resolve("", @"C:\AgOpenWeb", f => f == bundled, _ => false);
+        Assert.That(why, Is.Null);
+        Assert.That(found, Is.EqualTo(bundled));
+    }
+
+    [Test]
+    public void With_no_path_one_beside_the_app_comes_before_the_bundled_copy()
+    {
+        const string beside = @"C:\AgOpenWeb\GPS_Out.exe";
+        var (found, _) = GpsOutService.Resolve("", @"C:\AgOpenWeb",
+            f => f == beside || f == @"C:\AgOpenWeb\GPS_Out\GPS_Out.exe", _ => false);
+        Assert.That(found, Is.EqualTo(beside));
+    }
 }

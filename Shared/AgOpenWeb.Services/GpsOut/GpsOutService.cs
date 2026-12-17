@@ -85,6 +85,12 @@ public sealed class GpsOutService
 {
     public const string ExeName = "GPS_Out.exe";
 
+    /// <summary>
+    /// The folder beside the app the Windows download puts its own GPS_Out in (<c>deploy/windows/package.sh</c>): a
+    /// folder of its own, as GPS_Out is a .NET Framework program whose libraries are not the app's.
+    /// </summary>
+    public const string BundledFolder = "GPS_Out";
+
     private readonly ISettingsService _settings;
     private readonly IConfigurationService _config;
     private readonly ConfigurationStore _store;
@@ -264,7 +270,8 @@ public sealed class GpsOutService
     }
 
     /// <summary>
-    /// The GPS_Out.exe to start for a path typed, or why none: empty is the one beside the app; a folder is its
+    /// The GPS_Out.exe to start for a path typed, or why none: empty is the one beside the app, else the copy the
+    /// Windows download brings in its <c>GPS_Out</c> folder (<see cref="BundledFolder"/>); a folder is its
     /// GPS_Out.exe; a file must be named GPS_Out.exe (any letter case) and be there.
     /// </summary>
     public static (string? Exe, string? Why) Resolve(string typed, string appFolder,
@@ -274,8 +281,10 @@ public sealed class GpsOutService
         if (path.Length == 0)
         {
             string beside = Join(appFolder, ExeName);
-            return fileExists(beside)
-                ? (beside, null)
+            if (fileExists(beside)) return (beside, null);
+            string bundled = Join(Join(appFolder, BundledFolder), ExeName);
+            return fileExists(bundled)
+                ? (bundled, null)
                 : (null, "type where GPS_Out.exe is (the folder AgOpenGPS is in, or the file).");
         }
         if (folderExists(path)) path = Join(path, ExeName);
