@@ -341,6 +341,15 @@ jobs:
       - name: Compile Android
         run: dotnet build Platforms/AgOpenWeb.Android/AgOpenWeb.Android.csproj -c Release
 
+      # renatorgr fork: the fork's app has an ID of its own, so it installs beside the official app and keeps its own
+      # folder (see the Android csproj). The ID is in the APK's binary manifest, in UTF-8 or UTF-16.
+      - name: The APK is the fork's own app
+        if: github.repository == 'renatorgr/AgOpenWeb'
+        run: |
+          APK=$(find Platforms/AgOpenWeb.Android/bin/Release -name "*.apk" | head -1)
+          python3 -c "import sys,zipfile; m=zipfile.ZipFile(sys.argv[1]).read('AndroidManifest.xml'); i='com.agopenweb.android.fork'; sys.exit(0 if i.encode() in m or i.encode('utf-16-le') in m else 1)" "$APK" \
+            || { echo "::error::$APK is not the fork's own app (com.agopenweb.android.fork)."; exit 1; }
+
       # The VT's native library comes with SharpIsoTerm's Android build; with its desktop build
       # instead (the VT project not targeting net10.0-android) the app would build but have none.
       - name: The terminal's native library is in the APK

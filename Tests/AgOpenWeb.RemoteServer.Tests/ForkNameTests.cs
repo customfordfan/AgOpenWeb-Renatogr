@@ -4,6 +4,7 @@
 
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using NUnit.Framework;
 
 namespace AgOpenWeb.RemoteServer.Tests;
@@ -14,6 +15,8 @@ namespace AgOpenWeb.RemoteServer.Tests;
 /// About names the fork with a link to it, and the page's title, the desktop window's, the desktop supervisor page's,
 /// the Android and iOS apps' names, the Android host's notification and the installed page's name say "(fork)". These
 /// hold them through a sync with official develop, where a conflict on those lines could take the official's back.
+/// The Android app is also an app of its own (17 Dec 2026): with the official app's ID and another signing key, Android
+/// would not install the fork's APK over the official app, and a tester was told to uninstall it, fields and all.
 /// </summary>
 public class ForkNameTests
 {
@@ -73,6 +76,28 @@ public class ForkNameTests
 
         var ios = File.ReadAllText(Path.Combine(RepoRoot(), "Platforms", "AgOpenWeb.iOS", "AgOpenWeb.iOS.csproj"));
         Assert.That(ios, Does.Contain("<ApplicationTitle>" + Name + "</ApplicationTitle>"), "the iOS app's name");
+    }
+
+    [Test]
+    public void The_Android_app_is_an_app_of_its_own_beside_the_official()
+    {
+        // MSBuild takes the last value a property is given, so the fork's group after the official lines decides. A
+        // value commented out is not read (comments are not elements), and a value under a condition might not be.
+        var project = XDocument.Load(Path.Combine(RepoRoot(), "Platforms", "AgOpenWeb.Android", "AgOpenWeb.Android.csproj"));
+        var groups = project.Root!.Elements("PropertyGroup").ToList();
+        string Last(string name)
+        {
+            var element = groups.SelectMany(g => g.Elements(name)).Last();
+            Assert.That(element.Attribute("Condition"), Is.Null, name + " has no condition");
+            Assert.That(element.Parent!.Attribute("Condition"), Is.Null, name + "'s group has no condition");
+            return element.Value.Trim();
+        }
+
+        Assert.That(Last("ApplicationId"), Is.EqualTo("com.agopenweb.android.fork"),
+            "the Android app's ID: the fork's own, so it installs beside the official app and keeps its own folder");
+        Assert.That(Last("ApplicationTitle"), Is.EqualTo(Name), "the Android app's name in the app list and the installer");
+        // The official values stay where they are, so a release's version bump beside them merges at a sync.
+        Assert.That(groups.SelectMany(g => g.Elements("ApplicationId")).First().Value, Is.EqualTo("com.agopenweb.android"));
     }
 
     private static string WwwRoot() => Path.Combine(RepoRoot(), "Shared", "AgOpenWeb.RemoteServer", "wwwroot");

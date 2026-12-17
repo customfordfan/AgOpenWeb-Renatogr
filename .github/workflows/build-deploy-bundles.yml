@@ -248,6 +248,13 @@ jobs:
             echo "path=$RUNNER_TEMP/agopenweb-release.keystore" >> "$GITHUB_OUTPUT"
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
+            # renatorgr fork: the fork's APK is signed with the fork's own key, so each beta installs over the one
+            # before and keeps the fields. Signed with a throwaway debug key it would not, and the only way would be
+            # to uninstall, which deletes the app's folder with the fields. So here a missing secret stops the build.
+            if [ "${{ github.repository }}" = "renatorgr/AgOpenWeb" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 secret not set. The fork's APK must be signed with the fork's own key (Settings > Secrets and variables > Actions: ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD, alias agopenweb)."
+              exit 1
+            fi
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — APK signed with the runner's ephemeral debug key (won't update over differently-signed installs)."
           fi
@@ -296,6 +303,12 @@ jobs:
           APK=$(find publish/android -type f -name "*-Signed.apk" | head -1)
           [ -n "$APK" ] || { echo "No signed APK found!"; exit 1; }
           cp "$APK" dist/agopenweb-android.apk
+          # renatorgr fork: the fork's app has an ID of its own, so it installs beside the official app (see the
+          # Android csproj). Its name is in the binary manifest, in UTF-8 or UTF-16.
+          if [ "${{ github.repository }}" = "renatorgr/AgOpenWeb" ]; then
+            python3 -c "import sys,zipfile; m=zipfile.ZipFile(sys.argv[1]).read('AndroidManifest.xml'); i='com.agopenweb.android.fork'; sys.exit(0 if i.encode() in m or i.encode('utf-16-le') in m else 1)" dist/agopenweb-android.apk \
+              || { echo "::error::The APK is not the fork's own app (com.agopenweb.android.fork)."; exit 1; }
+          fi
 
       - name: Upload bundle artifact
         uses: actions/upload-artifact@v7
