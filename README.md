@@ -400,40 +400,14 @@ The beta is not rebuilt on a schedule. To build a new one from `implements-extra
 
 | Branch | What it holds |
 |---|---|
-| `implements-extras` (default) | The official `develop` plus the changes above. All work on this fork goes here. |
-| `develop` | An exact copy of the official `develop`. Don't commit to it. |
-| `sync-implements-extras` | The daily update on its way into `implements-extras`. Don't commit to it. |
+| `Main` (default) | This fork: Renato's fork plus the changes described at the top. All work on this fork goes here. |
 
-Until 30 November 2026 `implements-extras` was called `pulverizador` (and `sync-implements-extras` was `sync-pulverizador`). GitHub sends old links to the new names. A clone made before then moves to the new name with:
-
-```
-git branch -m pulverizador implements-extras
-git fetch origin --prune
-git branch -u origin/implements-extras implements-extras
-git remote set-head origin -a
-```
-
-The official changes come in once a day, with nothing to press:
-
-1. The newest official `develop` commit is merged into `sync-implements-extras`, and any conflict with this fork's changes is resolved there.
-2. A pull request, "Sync implements-extras with official develop …", runs CI on it.
-3. It is merged into `implements-extras` only when every check has passed on that same commit. With a red check it stays open until it is fixed.
-
-This is done by a scheduled Claude Code session, not by a GitHub Action:
-
-- an Action can't resolve a conflict;
-- it may not change workflow files;
-- and a pull request it opens starts no CI.
-
-Don't use "Sync fork" or "Discard commits" on `implements-extras`.
-
-A GitHub Action ([`sync-develop.yml`](.github/workflows/sync-develop.yml)) only keeps `develop` a copy of the official one. Its run fails when `implements-extras` has fallen more than three days behind, which means the daily update has stopped.
+Renato's changes are brought in by hand, by T, when wanted. There is no daily automatic update in this repository.
 
 Tags:
 
 - The `beta` tag belongs to the beta release: leave it alone.
-- The `v…` tags are copies of the official ones.
-- Don't push tags to this fork from a computer: a `v…` tag pushed here starts a release build.
+- Don't push `v…` tags to this fork from a computer: a `v…` tag pushed here starts a release build.
 
 ---
 
