@@ -498,6 +498,7 @@ const transport = RemoteTransport.create({
   onWebCards(list, scan) { WebCards.setBookmarks(list, scan); },
   onHandTests(s) { HandTests.set(s); }, // fork only: js/hand-tests.js
   onGpsOut(s) { renderGpsOut(s); }, // fork only: js/network.js
+  onAllLines(l) { allLinesArrived(l); }, // fork only: js/all-lines.js
   onSound(id) { Sounds.play(id); },
   onPrompt(p) { hostPrompt = p; renderHostPrompt(); },
   onToast(msg) { showToast(operatorText(msg)); }, // sentences with values: js/operator-text.js

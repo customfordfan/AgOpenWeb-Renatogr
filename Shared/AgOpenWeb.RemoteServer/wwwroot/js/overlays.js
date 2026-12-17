@@ -1058,7 +1058,7 @@ const RN = {
   autoI: document.getElementById('rn-auto-i'), youturnI: document.getElementById('rn-youturn-i'),
   isobus: document.getElementById('rn-isobus'), isobusI: document.getElementById('rn-isobus-i'),
   cycle: document.getElementById('rn-cycle'), cycleBack: document.getElementById('rn-cycleback'),
-  autoTrack: document.getElementById('rn-autotrack'), autoTrackI: document.getElementById('rn-autotrack-i'),
+  allLines: document.getElementById('rn-alllines'), autoTrack: document.getElementById('rn-autotrack'), autoTrackI: document.getElementById('rn-autotrack-i'),
   steerI: document.getElementById('rn-steer-i'), readonly: document.getElementById('rn-readonly'),
 };
 // Swap an icon only when it actually changes (no per-frame churn).
@@ -1084,8 +1084,11 @@ function renderRightNav() {
   const tl = scene.trackList || [];
   const visible = tl.filter(t => t.visible);
   const activeName = tick.activeTrackName || '';
-  const showPick = (visible.length > 1 || (visible.length === 1 && !activeName)) && !op.contour;
+  // Fork (T, 17 Dec 2026): shown whenever a field is open, even with no lines yet, from the first frame.
+  const showPick = !op.contour;
   for (const b of [RN.cycle, RN.cycleBack, RN.autoTrack]) b.style.display = showPick ? '' : 'none';
+  RN.allLines.style.display = showPick ? '' : 'none'; // show all lines (fork): js/all-lines.js
+  allLinesWatch(op);
   rnIcon(RN.autoTrackI, tick.tools && tick.tools.autoTrack ? 'AutoTrack.png' : 'AutoTrackOff.png');
   // Name and "n/total" after a cycle tap, like AgOpenGPS's guidance-line label.
   if (activeName !== rnLastTrack) {

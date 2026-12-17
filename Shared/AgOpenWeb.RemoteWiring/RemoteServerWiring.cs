@@ -548,6 +548,26 @@ public static partial class RemoteServerWiring
                                     if (int.TryParse(arg, out var tsi)) vm.SelectTrackAt(tsi);
                                     return;
                                 }
+                                case "lines.request": // "show all lines" (fork): every saved line goes to the screens.
+                                    if (vm.IsAutoSteerEngaged) server.ShowToast("Turn AutoSteer off to pick a line");
+                                    else server.SendAllLines();
+                                    return;
+                                case "track.pickAny": // arg = "index,unhide": pick a line from the all-lines view.
+                                {                     // Only with AutoSteer off; a hidden line is shown first when asked.
+                                    if (vm.IsAutoSteerEngaged) { server.ShowToast("Turn AutoSteer off to pick a line"); return; }
+                                    var pp = arg.Split(',');
+                                    if (pp.Length >= 1 && int.TryParse(pp[0], out var pi)
+                                        && pi >= 0 && pi < vm.SavedTracks.Count && vm.SavedTracks[pi].IsGuidanceTrack)
+                                    {
+                                        if (!vm.SavedTracks[pi].IsVisible && pp.Length == 2 && pp[1] == "1")
+                                        {
+                                            vm.SavedTracks[pi].IsVisible = true;
+                                            vm.OnTrackVisibilityChanged();
+                                        }
+                                        vm.SelectTrackAt(pi);
+                                    }
+                                    return;
+                                }
                                 case "track.delete": // Tracks manager / Field Builder. arg = highlighted index (#109).
                                     vm.DeleteTrackAt(int.TryParse(arg, out var tdel) ? tdel : -1);
                                     return;

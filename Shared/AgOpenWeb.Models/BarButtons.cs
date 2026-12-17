@@ -31,6 +31,7 @@ public enum BarButton : uint
     Contour = 2048,
     NextTrack = 4096,
     AutoTrack = 8192,
+    AllLines = 8388608,
     // The left bar.
     ScreenAndAlerts = 16384,
     Tools = 32768,
@@ -68,6 +69,7 @@ public static class BarButtons
         new BarButtonInfo(BarButton.Contour, "contour", Right, "Contour"),
         new BarButtonInfo(BarButton.NextTrack, "nextTrack", Right, "Next and previous track"),
         new BarButtonInfo(BarButton.AutoTrack, "autoTrack", Right, "Auto track"),
+        new BarButtonInfo(BarButton.AllLines, "allLines", Right, "Show all lines"),
         new BarButtonInfo(BarButton.ScreenAndAlerts, "screenAlerts", Left, "Screen & Alerts"),
         new BarButtonInfo(BarButton.Tools, "tools", Left, "Tools"),
         new BarButtonInfo(BarButton.VehicleConfig, "vehicle", Left, "Vehicle & Tool Configuration"),

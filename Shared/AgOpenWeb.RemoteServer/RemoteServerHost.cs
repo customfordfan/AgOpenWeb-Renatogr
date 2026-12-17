@@ -78,6 +78,13 @@ public sealed class RemoteServerHost
         _ = _ws?.BroadcastAsync(WireCodec.EncodeToast(message));
     }
 
+    /// <summary>Send every saved line to the screens (fork only, <c>lines.request</c>): the "show all lines" view.</summary>
+    public void SendAllLines()
+    {
+        if (_broadcaster is null) return;
+        _ = _ws?.BroadcastAsync(WireCodec.EncodeAllLines(_broadcaster.Projector.BuildAllLines()));
+    }
+
     /// <summary>The toast for a screen whose command was dropped as it holds no control, written to the log as it is
     /// sent: a screen was told it, and the log had no line (Sourcery on fork #282).</summary>
     internal string RefusalFor(bool controlHeldElsewhere)

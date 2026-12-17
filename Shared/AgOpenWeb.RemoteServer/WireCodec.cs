@@ -26,7 +26,8 @@ public static class WireCodec
         Sound = 18, Pong = 19, CoverageEdge = 20, ViewPrefs = 21, Prompt = 22, Toast = 23, DrivePick = 24, HardwareMessage = 25,
         Vt = 26, VtImage = 27, NtripMountpoints = 28, WebCards = 29,
         HandTests = 100, // fork only: kept clear of the numbers the official frames take next
-        GpsOut = 101; // fork only: GPS_Out started with the app (GpsOutService)
+        GpsOut = 101, // fork only: GPS_Out started with the app (GpsOutService)
+        AllLines = 102; // fork only: every saved line, for the "show all lines" view
 
     /// <summary>One-shot alert: tells the client to play sound effect
     /// <paramref name="effectId"/> (the <c>SoundEffect</c> enum value). Pushed
@@ -293,6 +294,26 @@ public static class WireCodec
         using var w = new BinaryWriter(ms);
         w.Write(GpsOut);
         WriteStr(w, json);
+        return ms.ToArray();
+    }
+
+    /// <summary>Every saved line (fork only): [i32 n][ per line: i32 index, str name, i32 type, u8 visible, u8 active, points ].
+    /// Sent once to every screen when one asks (<c>lines.request</c>).</summary>
+    public static byte[] EncodeAllLines(IReadOnlyList<AllLineDto> lines)
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(AllLines);
+        w.Write(lines.Count);
+        foreach (var l in lines)
+        {
+            w.Write(l.Index);
+            WriteStr(w, l.Name);
+            w.Write(l.Type);
+            w.Write((byte)(l.Visible ? 1 : 0));
+            w.Write((byte)(l.Active ? 1 : 0));
+            WritePts(w, l.Points);
+        }
         return ms.ToArray();
     }
 

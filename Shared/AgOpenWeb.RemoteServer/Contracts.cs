@@ -19,6 +19,11 @@ public record TrackDto(string Id, string Name, int Type, IReadOnlyList<Vec2Dto> 
 /// lists/selects); the render geometry rides SceneDto.Tracks.</summary>
 public record TrackInfoDto(int Index, string Name, string Type, bool Active, bool Visible);
 
+/// <summary>One saved line for the "show all lines" view (fork only): its index in the field's track list (the
+/// one <c>track.select</c> takes), name, type, whether it is shown and in use, and its own points as recorded
+/// (no offset pass).</summary>
+public record AllLineDto(int Index, string Name, int Type, bool Visible, bool Active, IReadOnlyList<Vec2Dto> Points);
+
 /// <summary>One row in the Field Builder Headland tab: index into the VM's HeadlandSegments
 /// list, name, a type label (Line/Curve/Boundary/AlongPasses), the inward offset (m), and Effective
 /// (false = the segment doesn't reach the boundary on both ends so it has no effect on the

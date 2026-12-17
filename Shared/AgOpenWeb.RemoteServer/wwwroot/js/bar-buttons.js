@@ -25,6 +25,7 @@ const BAR_BUTTONS = [
   { key: 'contour', bit: 2048, bar: 'right', name: tr('Contour'), icon: 'ContourOff.png' },
   { key: 'nextTrack', bit: 4096, bar: 'right', name: tr('Next and previous track') },
   { key: 'autoTrack', bit: 8192, bar: 'right', name: tr('Auto track'), icon: 'AutoTrackOff.png' },
+  { key: 'allLines', bit: 8388608, bar: 'right', name: tr('Show all lines') },
   { key: 'screenAlerts', bit: 16384, bar: 'left', name: tr('Screen & Alerts') },
   { key: 'tools', bit: 32768, bar: 'left', name: tr('Tools') },
   { key: 'vehicle', bit: 65536, bar: 'left', name: tr('Vehicle & Tool Configuration') },

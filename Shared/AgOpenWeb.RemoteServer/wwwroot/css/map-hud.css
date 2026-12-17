@@ -498,3 +498,16 @@ body.maptap #ck { cursor: crosshair; }
 #ht-win .ht-test .ht-t { flex: 1; font: 600 13px system-ui, sans-serif; }
 #ht-win .ht-test .ht-m { display: block; font: 500 12px system-ui, sans-serif; color: var(--text-muted); margin-top: 2px; }
 #ht-win .ht-test .ht-r { font: 700 12px system-ui, sans-serif; white-space: nowrap; }
+/* Show all lines (fork only): the box that names the picked line, under the map-tap hint. */
+#alllines-pop { position: fixed; top: calc(var(--bar-bottom) + 108px); left: calc(50% + var(--map-dx)); transform: translateX(-50%);
+  display: none; z-index: 41; min-width: 240px; padding: 12px 18px; border-radius: 12px; text-align: center;
+  border: 1px solid rgba(255,226,60,0.8); background: rgba(24,30,40,0.96); color: #fff;
+  font: 600 16px system-ui, sans-serif; box-shadow: 0 2px 12px rgba(0,0,0,0.5); }
+#alllines-pop.show { display: block; }
+#al-name { font-size: 20px; font-weight: 700; margin-bottom: 4px; word-break: break-word; }
+#al-hidden { font-size: 13px; color: #b9b9b9; margin-bottom: 4px; }
+#alllines-pop .al-btns { display: flex; gap: 10px; justify-content: center; margin-top: 8px; }
+#alllines-pop button { min-height: 44px; padding: 8px 18px; border-radius: 10px; cursor: pointer; font: 700 15px system-ui, sans-serif;
+  color: #fff; border: 1px solid #7a8794; background: #3a4552; }
+#al-use { background: #2e8b3e !important; border-color: #6ee678 !important; }
+#rn-alllines.on { box-shadow: 0 0 0 3px rgb(255,226,60); }
