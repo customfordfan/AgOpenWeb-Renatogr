@@ -10,10 +10,11 @@ namespace AgOpenWeb.Models.ImplementSteer;
 
 /// <summary>One tractor fix as the steering takes it: the antenna (not the pivot) on the field's plane, the time on the
 /// steering's clock (seconds), speed, heading, the roll correction's roll and pitch (NaN: none), the yaw rate and the
-/// wheel angle sensor (NaN: none), and whether the fix is fit to learn from (RTK fixed).</summary>
+/// wheel angle sensor (NaN: none), whether the fix is fit to learn from (RTK fixed), and whether the implement is in
+/// its working position (<see cref="ImplementSteerCore.LearnsFrom"/>: nothing is learned while it is lifted).</summary>
 public readonly record struct SteerTractorFix(
     double T, double AntennaE, double AntennaN, double AntennaUp, double SpeedMs, double HeadingDeg,
-    double RollDeg, double PitchDeg, double YawRateDegS, double WheelDeg, bool FixGood = true);
+    double RollDeg, double PitchDeg, double YawRateDegS, double WheelDeg, bool FixGood = true, bool InWork = true);
 
 /// <summary>One implement fix: its antenna on the field's plane, its time (the same clock), its roll (NaN: no roll
 /// sensor, borrowed from the tractor's track) and its heading (NaN: none).</summary>
@@ -153,10 +154,37 @@ public sealed class ImplementSteerCore
         return (ge - fe * _antennaAhead - re * _antennaRight, gn - fn * _antennaAhead - rn * _antennaRight, h);
     }
 
+    /// <summary>After the implement is put into its working position, this long (seconds) before anything is learned:
+    /// lowered, it settles into the ground (the wheels coming off it, the coulters biting) and slides as it does
+    /// neither lifted nor at work.</summary>
+    public const double WorkSettleSeconds = 3;
+
+    /// <summary>Learning (the ground's slip memory, the gain on it, the stronger learning's replays and trials, the
+    /// aim's trim) takes only what happened from this time on (seconds, the fixes' clock): the implement in its working
+    /// position since <see cref="WorkSettleSeconds"/> before it. +∞ while it is lifted (fork only, 12 Dec 2026: T, "the
+    /// implement steering never learns when the implement is lifted, only in working position"). Lifted, a trailed
+    /// implement runs on its wheels and slides nothing like it does working, and what it taught then was carried into
+    /// the work.</summary>
+    public double LearnsFrom { get; private set; } = double.PositiveInfinity;
+
+    /// <summary>The time a fix last said the implement was out of work (−∞: never).</summary>
+    private double _workSince = double.NaN;
+
+    /// <summary>Whatever happened at <paramref name="t"/> may be learned from (<see cref="LearnsFrom"/>).</summary>
+    public bool MayLearnAt(double t) => t >= LearnsFrom;
+
+    private void TakeWork(in SteerTractorFix f)
+    {
+        if (!f.InWork) { _workSince = double.NaN; LearnsFrom = double.PositiveInfinity; return; }
+        if (double.IsNaN(_workSince)) _workSince = f.T;
+        LearnsFrom = _workSince + WorkSettleSeconds;
+    }
+
     /// <summary>One tractor fix into the estimator, the track, the ground's learning and the map's trust.</summary>
     public void AddTractor(in SteerTractorFix f)
     {
         _haveTractor = true;
+        TakeWork(f);
         Estimator.AddTractor(new TractorReading(f.T, f.AntennaE, f.AntennaN, f.SpeedMs, f.HeadingDeg,
             f.RollDeg, f.PitchDeg, f.YawRateDegS, f.WheelDeg));
         var (pe, pn, h) = Pivot(f);
@@ -165,7 +193,8 @@ public sealed class ImplementSteerCore
         {
             BeforeGround?.Invoke(f.T, pe, pn, h);
             Ground.Update(Estimator, Planner, f.T, pe, pn, h, f.RollDeg, f.PitchDeg, f.SpeedMs, f.WheelDeg, f.FixGood,
-                wheelsFree: !double.IsFinite(f.WheelDeg) || Math.Abs(f.WheelDeg) < 0.9 * _maxSteer, _memory.LastOffPath);
+                wheelsFree: !double.IsFinite(f.WheelDeg) || Math.Abs(f.WheelDeg) < 0.9 * _maxSteer, _memory.LastOffPath,
+                LearnsFrom);
         }
         if (Map is not null)
         {
@@ -224,7 +253,7 @@ public sealed class ImplementSteerCore
         {
             double pivotStation = line.Project(e, n, ref _memoryHint, out _);
             Ground.Fill(line, pivotStation, fix.T);
-            Ground.FillLearned(line, Estimator, pivotStation, fix.T);
+            Ground.FillLearned(line, Estimator, pivotStation, fix.T, MayLearnAt(fix.T));
         }
         if (Map is not null) line.TakeGroundFrom(Map);
         else if (TrueGround is not null)
@@ -266,7 +295,7 @@ public sealed class ImplementSteerCore
                 double k = line.CurvatureAt(ws), steady = AimTrim.SteadyMetres;
                 bool settled = Math.Abs(line.CurvatureAt(ws - steady) - k) <= AimTrim.SteadyShare * Math.Abs(k)
                     && Math.Abs(line.CurvatureAt(ws + steady) - k) <= AimTrim.SteadyShare * Math.Abs(k);
-                line.Trim = settled ? Trim.Update(lateral - line.TargetAt(ws), k, since, fix.SpeedMs) : Trim.Gain;
+                line.Trim = settled && MayLearnAt(fix.T) ? Trim.Update(lateral - line.TargetAt(ws), k, since, fix.SpeedMs) : Trim.Gain;
                 line.TrimMaxM = Trim.MaxM;
             }
         }
@@ -326,6 +355,7 @@ public sealed class ImplementSteerCore
         _track.Clear();
         MapTrust.Reset();
         _haveTractor = false;
+        _workSince = double.NaN; LearnsFrom = double.PositiveInfinity;
     }
 
     /// <summary>A tractor fix has come since the last <see cref="Restart"/>.</summary>

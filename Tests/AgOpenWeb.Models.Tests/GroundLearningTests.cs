@@ -127,4 +127,43 @@ public class GroundLearningTests
         Assert.That(ChainModel.MemorySlip(3, -0.05), Is.EqualTo(-ChainModel.MaxMemorySlip));
         Assert.That(ChainModel.MemorySlip(1, 0.01), Is.EqualTo(0.01));
     }
+
+    /// <summary>The tractor's slip read while the implement is lifted goes nowhere: the ground's memory is not written to
+    /// until <c>learnsFrom</c> (the implement in its working position, settled).</summary>
+    [Test]
+    public void Nothing_is_read_into_the_memory_while_the_implement_is_lifted()
+    {
+        double crab = 1.5 * Deg;
+        int Run(double learnsFrom)
+        {
+            var gl = new GroundLearning();
+            for (int i = 0; i < 100; i++)
+            {
+                double t = i * 0.1, along = 4 * t;
+                gl.AddTractor(t, Math.Sin(crab) * along, Math.Cos(crab) * along, 0, 0, 0, 4, 0, true, true,
+                    ChainSlips.Default.Tractor, learnsFrom);
+            }
+            return gl.Taken;
+        }
+        Assert.That(Run(double.NegativeInfinity), Is.GreaterThan(30), "in work all along: learns");
+        Assert.That(Run(double.PositiveInfinity), Is.EqualTo(0), "lifted all along: learns nothing");
+        int half = Run(5.0);
+        Assert.That(half, Is.GreaterThan(10).And.LessThan(Run(double.NegativeInfinity)), "only what is read from the moment it works");
+    }
+
+    [Test]
+    public void The_gain_learner_takes_no_replay_from_a_lifted_stretch()
+    {
+        var g = new ChainGeometry { Kind = ChainKind.Trailed, PinBehind = 1.3, ToolToAxle = 5, ToolToWork = 4 };
+        var learner = new MemoryGainLearner(g, ChainSlips.Default);
+        var memory = new SlipMemory { NoiseFloor = 0 };
+        for (int x = -50; x < 50; x++) for (int y = 0; y < 400; y++) memory.Add(x + 0.5, y + 0.5, 0, 2 * Deg, 0);
+        var s = new ChainState { Heading = 0, Psi1 = 0, Speed = 4, WheelDeg = 0, Eta = 1 };
+        for (int i = 0; i < 600; i++)
+        {
+            s.N = 0.4 * i;
+            learner.Add(s, i * 0.1, gatesOpen: false, offPlanM: 0, memory);
+        }
+        Assert.That(learner.Replays, Is.EqualTo(0));
+    }
 }

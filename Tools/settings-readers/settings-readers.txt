@@ -738,6 +738,7 @@ conn.implementGpsRollZero
 
 conn.implementGpsWorkSwitch
   writes   ConnectionConfig.ImplementGpsWorkSwitch
+  app      GpsPipelineService.RunCycle
   app      ImplementGpsService.OwnsWorkSwitch
   app      ImplementGpsService.PublishView
   save     ConfigurationService
@@ -989,6 +990,7 @@ gps.dualHeadingOffset
   writes   ConnectionConfig.DualHeadingOffset
   app      GpsHeadingFusionService (initializer)
   app      GpsHeadingFusionService.FuseHeading
+  app      GpsPipelineService.RunCycle
   app      MainViewModel.SteeringGeometry
   page     SceneProjector.BuildConfig -> DualHeadingOffset
   page     SceneProjector.ConfigFingerprint
@@ -1039,6 +1041,7 @@ gps.headingFusionWeight
 gps.isDualGps
   writes   ConnectionConfig.IsDualGps
   app      GpsHeadingFusionService.FuseHeading
+  app      GpsPipelineService.RunCycle
   app      MainViewModel.ApplyGpsCycleResult
   app      MainViewModel.SteeringGeometry
   page     SceneProjector.BuildConfig -> IsDualGps
@@ -1511,6 +1514,7 @@ tool.isSteerSwitchManualSections
 
 tool.isWorkSwitchActiveLow
   writes   ToolConfig.IsWorkSwitchActiveLow
+  app      GpsPipelineService.RunCycle
   app      ImplementGpsService.PublishView
   app      ImplementGpsService.WorkSwitchHigh
   app      ModuleCommunicationService.IsWorkSwitchActiveLow

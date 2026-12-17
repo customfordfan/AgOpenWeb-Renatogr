@@ -1364,7 +1364,10 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 ? _poseStep.SentenceHeading + con.DualHeadingOffset : double.NaN;
             implementSteer.OnFix(data, pos, antennaE, antennaN, driftE + hold.OffsetE, driftN + hold.OffsetN,
                 _poseStep.Roll, headingPlane ?? committedLocalPlane, autoSteerEngaged, _poseStep.IsReverse,
-                wheel, hold.IsHolding, dual);
+                wheel, hold.IsHolding, dual, _sectionControlService.IsAnySectionOn,
+                // the board's own reading (W1, closed, its WORK LED on: in work) unless the operator made its input the
+                // work switch, when Tool > Switches says which level is work
+                con.ImplementGpsWorkSwitch ? _configStore.Tool.IsWorkSwitchActiveLow : true);
         }
 
         // ── Step 11: the guidance (GuidanceStep): the line shown, the steering, free drive ──

@@ -325,4 +325,20 @@ public class ImplementSteerStepTests
         Assert.That(rig.Link.Learned, Is.Not.Null);
         Assert.That(rig.Link.Learned!.Value.Pair, Is.EqualTo("rig"));
     }
+
+    /// <summary>Nothing is learned while the implement is lifted: its board's WORK input says so when it has sent it,
+    /// else a section on is the implement at work.</summary>
+    [Test]
+    public void The_implement_is_in_its_working_position_by_its_own_WORK_input_else_by_the_sections()
+    {
+        const double t = 100;
+        // the board's input known: it decides, whatever the sections do (Tool > Switches: active low = closed is work)
+        Assert.That(ImplementSteerStep.InWorkingPosition(t, ImplementWorkInput.Closed, t - 0.1, false, true), Is.True);
+        Assert.That(ImplementSteerStep.InWorkingPosition(t, ImplementWorkInput.Open, t - 0.1, true, true), Is.False, "lifted with the sections on");
+        Assert.That(ImplementSteerStep.InWorkingPosition(t, ImplementWorkInput.Open, t - 0.1, false, false), Is.True, "active high: open is work");
+        // not sent, or silent for 2 s: the sections
+        Assert.That(ImplementSteerStep.InWorkingPosition(t, ImplementWorkInput.Unknown, double.NegativeInfinity, true, false), Is.True);
+        Assert.That(ImplementSteerStep.InWorkingPosition(t, ImplementWorkInput.Unknown, double.NegativeInfinity, false, false), Is.False);
+        Assert.That(ImplementSteerStep.InWorkingPosition(t, ImplementWorkInput.Closed, t - 5, false, true), Is.False, "board silent: not known");
+    }
 }
