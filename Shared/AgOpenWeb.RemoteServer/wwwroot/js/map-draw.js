@@ -2789,7 +2789,7 @@ function planterTrailedPictureSk(canvas, tl, veh) {
 // tool's width, each with a coulter ahead of it and a pair of sealing discs behind, the transport wheels at Trailing
 // hitch held within the ranks and a gauge wheel at the end of each wing of a wide bar.  The manifold sits on the middle of the bar. Returns how far back its rear hitch is.
 function iNh3Bar(c, tl, W, cx, yc) {
-  const n = Math.max(4, Math.min(64, Math.round(W / 0.76))), s = W / n, yF = yc - 2.0, yR = yc - 0.55;
+  const n = Math.max(4, Math.min(64, Math.round(W / 0.76))), s = W / n, yF = yc - 1.0, yR = yc + 1.0;
   for (const sx of [-1, 1]) iBar(c, 0, 0, cx + sx * 1.0, yF, IC.red, 0.14);                          // the A-frame
   iBar(c, 0, 0, cx, yF, IC.red, 0.16);
   iBar(c, cx - W / 2, yF, cx + W / 2, yF, IC.red, 0.16);                                              // the front beam
@@ -2805,13 +2805,13 @@ function iNh3Bar(c, tl, W, cx, yc) {
     const x = cx - W / 2 + (k + 0.5) * s, front = k % 2 === 0, y0 = front ? yF : yR;
     shanks.push([x, y0, x, yc]);
     tips.push([x, yc - 0.05, x, yc + 0.04]);
-    coulters.push([x, yc - 0.55]);
+    coulters.push([x, yF - 0.3]);
     seals.push(x);
   }
   hdrStroke(c, shanks, ip(0x2A2C2F, 1, 0.075));
   for (const q of coulters) iDisc(c, q[0], q[1], 0.2, 0);                                              // a coulter ahead of each knife
   hdrStroke(c, tips, ip(IC.disc, 1, 0.09));
-  for (const x of seals) { iDisc(c, x - 0.13, yc + 0.38, 0.17, 14, ip(0x2A2C2F)); iDisc(c, x + 0.13, yc + 0.38, 0.17, -14, ip(0x2A2C2F)); }
+  for (const x of seals) { iDisc(c, x - 0.13, yc + 0.3, 0.17, 14, ip(0x2A2C2F)); iDisc(c, x + 0.13, yc + 0.3, 0.17, -14, ip(0x2A2C2F)); }
   const wy = Math.max(yF + 0.3, Math.min(yR - 0.1, tl.trailingHitchLength));
   for (const sx of [-1, 1]) { iTyre(c, cx + sx * 1.0, wy, 0.38, 0.95, IC.rim); }                     // the transport wheels
   if (W > 6) for (const sx of [-1, 1]) {
@@ -2832,6 +2832,9 @@ function iNh3Cart(c, y0, y1) {
   for (const sx of [-1, 1]) iBar(c, 0, y0, sx * 0.6, t0 + 0.1, 0x2E3033, 0.1);                       // the tongue
   iBar(c, 0, y0, 0, t0 + 0.1, 0x2E3033, 0.12);
   for (const sx of [-1, 1]) for (const dy of [-0.25, 0.25]) iTyre(c, sx * 1.15, y1 + dy, 0.48, 1.05, IC.rim);
+  const fy = t0 + 0.35;                                                                                 // the smaller front wheels, on their own axle
+  iBar(c, -1.2, fy, 1.2, fy, 0x2E3033, 0.08);
+  for (const sx of [-1, 1]) iTyre(c, sx * 1.2, fy, 0.3, 0.72, IC.rim);
   for (const sx of [-1, 1]) iBar(c, sx * 0.55, t0, sx * 0.55, t1, 0x2E3033, 0.1);                    // the rails
   iBar(c, -1.1, y1, 1.1, y1, 0x2E3033, 0.1);                                                          // the axle
   for (const sx of [-1, 1]) {
