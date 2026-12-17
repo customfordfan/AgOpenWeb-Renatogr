@@ -136,6 +136,14 @@ public sealed class ImplementSteerService
             SaveLearned(force: true);
             _pair = pair;
         }
+        // Implement GPS off: nothing to steer for. The box is unticked here, so no stop is planned and none is told.
+        // With AutoSteer on it waits: the cycle takes AutoSteer off with its alarm (steering is never changed under the
+        // tractor), and the box is unticked at the look after.
+        if (c.ImplementSteerEnabled && !c.ImplementGpsEnabled && _pipeline?.IsAutoSteerEngaged != true)
+        {
+            c.ImplementSteerEnabled = false;
+            _log?.LogInformation("[Implement steer] Switched off: Implement GPS was switched off");
+        }
         bool on = c.ImplementSteerEnabled;
         string? why = ProfileChain.WhyNot(v, t, c, g);
         int stamp = why is null ? ProfileChain.Stamp(v, t, c, g, _store.AutoSteer, _store.Calibrations) : 0;

@@ -126,6 +126,37 @@ public class ImplementSteerServiceTests
     }
 
     [Test]
+    public void Switching_Implement_GPS_off_unticks_the_steering_and_tells_nothing()
+    {
+        GoodFix();
+        Assert.That(_service.Set(true), Is.Null);
+        _told.Clear();
+        _store.Connections.ImplementGpsEnabled = false;
+        _service.Tick();
+        Assert.That(_store.Connections.ImplementSteerEnabled, Is.False);
+        Assert.That(_service.Link.Settings.On, Is.False, "the cycle is not asked to steer for the implement");
+        Assert.That(_told, Is.Empty, "no warning");
+        // on again: the steering stays off until the operator ticks it
+        _store.Connections.ImplementGpsEnabled = true;
+        _service.Tick();
+        Assert.That(_store.Connections.ImplementSteerEnabled, Is.False);
+    }
+
+    [Test]
+    public void Switching_Implement_GPS_off_with_AutoSteer_on_waits_for_AutoSteer_to_go_off()
+    {
+        GoodFix();
+        Assert.That(_service.Set(true), Is.Null);
+        _pipeline.IsAutoSteerEngaged.Returns(true);
+        _store.Connections.ImplementGpsEnabled = false;
+        _service.Tick();
+        Assert.That(_store.Connections.ImplementSteerEnabled, Is.True, "never changed under the tractor");
+        _pipeline.IsAutoSteerEngaged.Returns(false);
+        _service.Tick();
+        Assert.That(_store.Connections.ImplementSteerEnabled, Is.False);
+    }
+
+    [Test]
     public void A_setting_missing_is_said_to_the_cycle()
     {
         _store.Connections.ImplementGpsEnabled = false;
