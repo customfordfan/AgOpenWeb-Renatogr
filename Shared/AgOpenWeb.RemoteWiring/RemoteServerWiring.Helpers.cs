@@ -559,6 +559,7 @@ public static partial class RemoteServerWiring
             "HardwareInstalledStepViewModel" => "hardware",
             "VehicleDimensionsStepViewModel" => "dimensions",
             "AntennaSetupStepViewModel" => "antenna",
+            "ImplementGpsStepViewModel" => "implgps",
             "HardwareConfigStepViewModel" => "hwconfig",
             "RollCalibrationStepViewModel" => "roll",
             "WasCalibrationStepViewModel" => "was",
