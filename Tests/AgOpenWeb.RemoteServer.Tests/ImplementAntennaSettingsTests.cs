@@ -9,7 +9,7 @@ using NUnit.Framework;
 namespace AgOpenWeb.RemoteServer.Tests;
 
 /// <summary>
-/// The implement GPS antenna's measures (fork only): they sit with the implement's other settings, Tool › Hitch, not in
+/// The implement GPS antenna's measures (fork only): they sit in Tool › Implement GPS, with the roll zero and the work input, not in
 /// Network IO; they show and are typed in the units the app is set to (stored in metres); and switching Implement GPS on
 /// in Network IO reminds the operator to set them. <c>js/core.js</c>'s units and the antenna code of <c>js/network.js</c>
 /// are run in node.
@@ -32,6 +32,10 @@ public class ImplementAntennaSettingsTests
             Assert.That(html, Does.Contain("id=\"" + id + "-ft\""), id + " has a feet box");
             Assert.That(html, Does.Contain("id=\"" + id + "-in\""), id + " has an inches box");
         }
+        int tab = html.IndexOf("id=\"tcs-implgps\"", StringComparison.Ordinal);
+        Assert.That(tab, Is.GreaterThan(tool));
+        foreach (var id in new[] { "nio-impl-inv", "nio-impl-zero", "nio-impl-turn", "nio-impl-work" })
+            Assert.That(html.IndexOf("id=\"" + id + "\"", StringComparison.Ordinal), Is.GreaterThan(tab), id + " is in the Tool tab");
         foreach (var gone in new[] { "nio-impl-h", "nio-impl-r", "nio-impl-b\"" })
             Assert.That(html, Does.Not.Contain("id=\"" + gone), gone + " is no longer in Network IO");
     }
@@ -58,7 +62,7 @@ public class ImplementAntennaSettingsTests
             eval(core + `
               let statusBar = { isMetric: true, implementGps: { antennaHeight: 3.2, antennaRight: -0.5, antennaBehindHitch: 2, trailed: true } };
               let iHoldControl = true, shownTitle = '';
-              function showConfirm(t) { shownTitle = t; } function lnOpen() {} function populateToolCfg() {}
+              function showConfirm(t) { shownTitle = t; } function lnOpen() {} function populateToolCfg() {} function renderImplementSettings() {}
               ` + part + `
               renderToolImplAntenna();
               const sh = k => ia[k].m.parentElement.hidden + '/' + ia[k].ft.parentElement.hidden;

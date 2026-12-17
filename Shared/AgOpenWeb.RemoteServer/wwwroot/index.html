@@ -565,6 +565,7 @@
       <div class="cfg-tabs cfg-subtabs">
         <button class="cfg-tab active" data-strip="tc-sub" data-tab="tcs-type">Type</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-hitch">Hitch</button>
+        <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-implgps" id="tc-implgps-tab" hidden>Implement GPS</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-timing">Timing</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-offset">Offset</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-pivot">Pivot</button>
@@ -626,6 +627,8 @@
             <label>Implement length (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="tool.length" type="number" step="0.01">
           </div>
         </div>
+      </div>
+      <div id="tcs-implgps" class="cfg-body" data-strip="tc-sub" hidden>
         <!-- The implement GPS's antenna (fork only): kept with the other implement measures, in the units chosen for the app. Shown
              only with Implement GPS on in Network IO. Its values come on the Status frame (implementGps), not the Config frame. -->
         <div id="tc-ia" hidden>
@@ -643,6 +646,26 @@
             </div>
           </div>
         </div>
+        <div id="tc-ig-roll">
+      <label class="nio-bcrow" title="When the roll shown is to the wrong side on a slope">
+        <input type="checkbox" class="nio-chk" id="nio-impl-inv" data-key="conn.implementGpsRollInvert">
+        <span class="nio-mod">Invert roll</span>
+      </label>
+      <div class="nio-btnrow">
+        <button id="nio-impl-zero" class="cfg-act rn-gated">Zero roll (on level ground)</button>
+      </div>
+      <div class="nio-btnrow">
+        <button id="nio-impl-turn" class="cfg-act">Zero by turning round…</button>
+      </div>
+      <div class="sa-hint" id="nio-impl-turnhint">No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.</div>
+      <label class="nio-bcrow" title="A sensor on the implement (in work or lifted), wired to the WORK input of the implement's own board, takes the place of the tractor module's work switch.">
+        <input type="checkbox" class="nio-chk" id="nio-impl-work" data-key="conn.implementGpsWorkSwitch">
+        <span class="nio-mod">Its WORK input is the work switch</span>
+      </label>
+      <div class="sa-hint">The sections go on and off with the implement's own sensor, as Tool › Switches › Work switch is set. The tractor module's work switch is then not used. With the board silent it reads as not in work.</div>
+      <div class="nio-warn" id="nio-impl-workwarn" hidden></div>
+        </div>
+        <div class="cfg-note" id="tc-ig-off">Implement GPS is off. Switch it on in Network IO to set it up here.</div>
       </div>
       <div id="tcs-timing" class="cfg-body" data-strip="tc-sub" hidden>
         <div class="cfg-diaggrid">
@@ -1127,24 +1150,6 @@
       <div class="nio-ntstatus" id="nio-impl-status"></div>
       <div class="nio-warn" id="nio-impl-why" hidden></div>
       <div class="sa-hint" id="nio-impl-lines" style="white-space:pre-line;overflow-wrap:anywhere;margin:4px 0 8px"></div>
-      <div class="sa-hint">The antenna's height, its place right of the implement's centre line and (trailed or tow-between) behind the hitch are set in Tool › Hitch › Implement GPS antenna.</div>
-      <label class="nio-bcrow" title="When the roll shown is to the wrong side on a slope">
-        <input type="checkbox" class="nio-chk" id="nio-impl-inv" data-key="conn.implementGpsRollInvert">
-        <span class="nio-mod">Invert roll</span>
-      </label>
-      <div class="nio-btnrow">
-        <button id="nio-impl-zero" class="cfg-act rn-gated">Zero roll (on level ground)</button>
-      </div>
-      <div class="nio-btnrow">
-        <button id="nio-impl-turn" class="cfg-act">Zero by turning round…</button>
-      </div>
-      <div class="sa-hint" id="nio-impl-turnhint">No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.</div>
-      <label class="nio-bcrow" title="A sensor on the implement (in work or lifted), wired to the WORK input of the implement's own board, takes the place of the tractor module's work switch.">
-        <input type="checkbox" class="nio-chk" id="nio-impl-work" data-key="conn.implementGpsWorkSwitch">
-        <span class="nio-mod">Its WORK input is the work switch</span>
-      </label>
-      <div class="sa-hint">The sections go on and off with the implement's own sensor, as Tool › Switches › Work switch is set. The tractor module's work switch is then not used. With the board silent it reads as not in work.</div>
-      <div class="nio-warn" id="nio-impl-workwarn" hidden></div>
       <!-- Steering the tractor for the implement (phase 8 of the passive implement steering plan; fork only). -->
       <hr class="nio-rule">
       <label class="nio-bcrow" title="AutoSteer steers the tractor so the implement, measured by its own GPS, stays on the line (AB lines and curves). Needs RTK on both and the tractor's roll.">
