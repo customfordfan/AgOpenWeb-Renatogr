@@ -20,7 +20,7 @@ namespace AgOpenWeb.ViewModels.Tests;
 /// Fork only: no report goes to the official maintainers' service. It takes reports only from builds of the official
 /// repository's own commits (403 UNKNOWN_BUILD for any other), and Chris asked for reports from the official version
 /// only (17 Dec 2026); until then only a report holding some of the day's logs was kept from it (Sourcery on fork #645
-/// and #646). Only the screen in control makes or sends a report. What a screen's Send Report does is
+/// and #646). What a screen's Send Report does, and that only the screen in control makes or sends a report, is
 /// <c>BugReportToRenatoCommandTests</c>.
 /// </summary>
 [TestFixture]
@@ -109,9 +109,41 @@ public class OfficialReportRefusalTests
     }
 
     [Test]
-    public void Only_the_screen_in_control_makes_or_sends_a_report()
-    {
-        foreach (var id in new[] { "app.bugReport", "app.bugReport.send", "app.bugReport.sendFork" })
-            Assert.That(RemoteServerWiring.ObserverIds, Does.Not.Contain(id), id);
+    public async Task A_report_sent_again_to_Renato_as_its_entry_for_the_official_service_is_refused_is_kept_and_sent()
+    {   // An earlier build's entry for the official service, and the same zip sent again from the panel (to Renato's
+        // service) between the pass reading that entry and taking it out (Sourcery on fork #693): the outbox's own
+        // question comes in that gap, so the test sends it again there.
+        using var service = new CountingService();
+        var zip = Zip("again.zip", "system_info.txt", "logs.txt");
+        new BugReportOutbox(_dir, service).Enqueue(zip, new BugReportMeta("t", "d", "", "en"));
+        BugReportOutbox outbox = null!;
+        int asked = 0;
+        outbox = new BugReportOutbox(_dir, service, whyNotToOwnService: path =>
+        {
+            if (Interlocked.Increment(ref asked) == 1)
+                outbox.Enqueue(zip, new BugReportMeta("", "", "renatorgr", "en"), BugReportRemote.DefaultForkEndpoint);
+            return BugReportRemote.WhyNotOfficialAt(path);
+        });
+
+        var first = await outbox.SendDueAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(asked, Is.EqualTo(1), "the earlier build's entry was asked about");
+            Assert.That(service.Posts, Is.Zero, "nothing sent to the official service");
+            Assert.That(first, Is.Empty, "nothing told of the entry refused: the one sent again stands");
+            Assert.That(outbox.Pending, Is.EqualTo(1), "the report sent again is still queued");
+            Assert.That(File.ReadAllText(Path.Combine(_dir, "outbox", zip + ".json")),
+                Does.Contain(BugReportRemote.DefaultForkEndpoint.AbsoluteUri), "for Renato's service");
+        });
+
+        var second = await outbox.SendDueAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(service.Posts, Is.EqualTo(1));
+            Assert.That(service.LastUrl, Is.EqualTo(BugReportRemote.DefaultForkEndpoint.AbsoluteUri));
+            Assert.That(second, Has.Count.EqualTo(1));
+            Assert.That(second[0].Result.Outcome, Is.EqualTo(BugReportOutcome.Sent));
+            Assert.That(outbox.Pending, Is.Zero);
+        });
     }
 }

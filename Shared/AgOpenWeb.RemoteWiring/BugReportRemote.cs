@@ -92,8 +92,11 @@ internal static class BugReportRemote
         var a = arg.Split('\t');
         var zip = a.Length > 0 ? a[0] : "";
         if (endpoint == null)
-        {   // fork only: this version's reports go to Renato's version's own service, never the official maintainers'
-            _state.BugReportSendStatus = "rejected|" + NotForOfficial;
+        {   // fork only: this version's reports go to Renato's version's own service, never the official maintainers'.
+            // A send of the report the panel shows already on its way or done is left as it is told: a tab of an
+            // older page refused after another screen sent it showed the sent report as rejected (Sourcery on fork #693).
+            if (!SendUnderWayOrDone(_state.BugReportSendStatus))
+                _state.BugReportSendStatus = "rejected|" + NotForOfficial;
             return;
         }
         try
@@ -114,6 +117,10 @@ internal static class BugReportRemote
         _state.BugReportSendStatus = "sending";
         Kick();
     }
+
+    /// <summary>The panel's report is on its way or was taken (the codes the panel words, above).</summary>
+    internal static bool SendUnderWayOrDone(string? status) =>
+        status is "sending" or "queued" or "accepted" || status?.StartsWith("sent|", StringComparison.Ordinal) == true;
 
     /// <summary>What the outbox asks before each try at the official service, given the report's path (fork only):
     /// always <see cref="NotForOfficial"/>, whatever the report holds.</summary>

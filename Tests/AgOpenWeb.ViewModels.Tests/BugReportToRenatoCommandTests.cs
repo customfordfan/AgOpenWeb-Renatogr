@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.IO.Compression;
+using System.Net.WebSockets;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Models.State;
@@ -23,6 +24,8 @@ namespace AgOpenWeb.ViewModels.Tests;
 /// offered them) is refused and nothing is queued. The commands go in by the handler the wiring registers on the web
 /// server (<c>RemoteServerWiring.Wire</c>), on the backend the heads build, as a screen's do. Renato's service is
 /// pointed at a port where nothing listens (<c>AGOPENWEB_FORK_BUGREPORT_URL</c>): a test never sends a report to it.
+/// A screen without control makes and sends none: its commands go through the web server's hub with the rule the
+/// wiring gives the server.
 /// The page is <c>BugReportPanelPageTests</c> (RemoteServer), the outbox's refusal <c>OfficialReportRefusalTests</c>.
 /// </summary>
 [TestFixture, NonParallelizable] // the backend's state lease sets the statics (ConfigurationStore.Instance), BugReportRemote
@@ -34,6 +37,7 @@ public class BugReportToRenatoCommandTests
     private ServiceProvider _sp = null!;
     private IUiDispatcher _host = null!;
     private Action<string, string> _handler = null!;
+    private RemoteServerHost _server = null!;
 
     [SetUp]
     public void SetUp()
@@ -59,7 +63,7 @@ public class BugReportToRenatoCommandTests
         WebBackend.WireCrossServices(_sp);
         _host = _sp.GetRequiredService<IUiDispatcher>();
 
-        var server = new RemoteServerHost();
+        var server = _server = new RemoteServerHost();
         OnHost(() => RemoteServerWiring.Wire(server, _sp.GetRequiredService<MainViewModel>(), _sp,
             _sp.GetRequiredService<IConfigurationService>(), Substitute.For<IBoundaryImageryCapture>()));
         // What the hub is given at the server's start (RemoteServerHost.StartAsync), read here as the server is not
@@ -148,5 +152,112 @@ public class BugReportToRenatoCommandTests
             Assert.That(Status(), Is.EqualTo("rejected|" + BugReportRemote.NotForOfficial));
             Assert.That(Queued(), Is.Empty, "sent nowhere");
         });
+    }
+
+    [Test]
+    public void A_tab_of_an_older_page_refused_after_the_report_was_sent_leaves_it_as_sent()
+    {   // One screen's Send Report took the report; a tab of a page from before (which offered the official
+        // maintainers) then asks to send it there: the panel keeps saying it is on its way (Sourcery on fork #693).
+        var zip = Report();
+        Send("app.bugReport.sendFork", zip + "\trenatorgr\t\t\t");
+        Assert.That(Status(), Is.AnyOf("sending", "queued"));
+
+        Send("app.bugReport.send", zip + "\trenatorgr\t\tA title long enough for it\tA description long enough for the official service.");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Status(), Is.AnyOf("sending", "queued"), "not told as rejected");
+            Assert.That(Queued(), Has.Length.EqualTo(1), "still queued for Renato's service, once");
+        });
+    }
+
+    [Test]
+    public async Task A_screen_without_control_makes_and_sends_no_report()
+    {   // The rule the wiring gives the web server (what its hub is given at the start), on a hub with one screen in
+        // control and one that only looks (Sourcery on fork #693: a list of the ids alone held nothing of the server).
+        var restricted = (Func<string, bool>?)typeof(RemoteServerHost)
+            .GetField("_isRestricted", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(_server);
+        Assert.That(restricted, Is.Not.Null, "the wiring gives the server its rule");
+        var zip = Report();
+        var commands = new[]
+        {
+            "app.bugReport|Hand test 218\tA description\t1\t1",
+            "app.bugReport.sendFork|" + zip + "\trenatorgr\t\t\t",
+            "app.bugReport.send|" + zip + "\trenatorgr\t\tA title long enough for it\tA description long enough.",
+        };
+        var ran = new List<string>();
+        var refused = new List<string>();
+        var hub = new WebSocketHub(new ControlAuthority())
+        {
+            IsRestrictedCommand = restricted,
+            CommandHandler = (id, arg) => { lock (ran) ran.Add(id); _handler(id, arg); },
+            CommandRefused = (_, id, _) => { lock (refused) refused.Add(id); },
+        };
+
+        var tablet = new HeldSocket(); // the screen in control: the first one, never gives it up
+        var tabletTask = hub.HandleAsync(tablet, CancellationToken.None);
+        for (int i = 0; i < 100 && hub.ClientCount == 0; i++) await Task.Delay(20);
+        Assert.That(hub.ClientCount, Is.EqualTo(1));
+        await hub.HandleAsync(new ScriptedSocket(commands), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        OnHost(() => { });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ran, Is.Empty, "nothing ran for the screen that only looks");
+            Assert.That(refused, Is.EqualTo(new[] { "app.bugReport", "app.bugReport.sendFork", "app.bugReport.send" }));
+            Assert.That(Queued(), Is.Empty, "nothing queued");
+            Assert.That(Status(), Is.Empty, "the panel's send state untouched");
+            Assert.That(Directory.GetFiles(BugReportRemote.ReportsDirectory, "*.zip"), Is.EqualTo(new[]
+                { Path.Combine(BugReportRemote.ReportsDirectory, zip) }), "no report made");
+        });
+        tablet.Leave();
+        await tabletTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    // A screen that stays connected until it leaves, and says nothing.
+    private sealed class HeldSocket : WebSocket
+    {
+        private readonly TaskCompletionSource _left = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private WebSocketState _state = WebSocketState.Open;
+        public void Leave() => _left.TrySetResult();
+        public override WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => null;
+        public override WebSocketState State => _state;
+        public override string? SubProtocol => null;
+        public override void Abort() { _state = WebSocketState.Aborted; _left.TrySetResult(); }
+        public override Task CloseAsync(WebSocketCloseStatus s, string? d, CancellationToken ct) { _state = WebSocketState.Closed; return Task.CompletedTask; }
+        public override Task CloseOutputAsync(WebSocketCloseStatus s, string? d, CancellationToken ct) => Task.CompletedTask;
+        public override void Dispose() { }
+        public override Task SendAsync(ArraySegment<byte> b, WebSocketMessageType t, bool e, CancellationToken ct) => Task.CompletedTask;
+        public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken ct)
+        {
+            await _left.Task.WaitAsync(ct);
+            return new WebSocketReceiveResult(0, WebSocketMessageType.Close, true);
+        }
+    }
+
+    // A screen that sends its commands, each a text message of its own, then closes.
+    private sealed class ScriptedSocket(string[] commands) : WebSocket
+    {
+        private int _next;
+        private WebSocketState _state = WebSocketState.Open;
+        public override WebSocketCloseStatus? CloseStatus => null;
+        public override string? CloseStatusDescription => null;
+        public override WebSocketState State => _state;
+        public override string? SubProtocol => null;
+        public override void Abort() => _state = WebSocketState.Aborted;
+        public override Task CloseAsync(WebSocketCloseStatus s, string? d, CancellationToken ct) { _state = WebSocketState.Closed; return Task.CompletedTask; }
+        public override Task CloseOutputAsync(WebSocketCloseStatus s, string? d, CancellationToken ct) => Task.CompletedTask;
+        public override void Dispose() { }
+        public override Task SendAsync(ArraySegment<byte> b, WebSocketMessageType t, bool e, CancellationToken ct) => Task.CompletedTask;
+        public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken ct)
+        {
+            if (_next >= commands.Length) return Task.FromResult(new WebSocketReceiveResult(0, WebSocketMessageType.Close, true));
+            var bytes = System.Text.Encoding.UTF8.GetBytes(commands[_next++]);
+            Assert.That(bytes.Length, Is.LessThanOrEqualTo(buffer.Count), "one read holds the command");
+            Array.Copy(bytes, 0, buffer.Array!, buffer.Offset, bytes.Length);
+            return Task.FromResult(new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true));
+        }
     }
 }
