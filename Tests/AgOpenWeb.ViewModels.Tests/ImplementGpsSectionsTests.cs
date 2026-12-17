@@ -22,7 +22,7 @@ namespace AgOpenWeb.ViewModels.Tests;
 /// <summary>
 /// A trailed implement's sections and painted area placed where its own GPS puts it (fork only; Network IO › Implement
 /// GPS › <i>Sections and painting where it really is</i>): the heading <see cref="ImplementGpsService"/> hands the control
-/// tick (<see cref="ImplementSectionHeading"/>), from the fixes it trusts, eased as the tractor drives. Where the control
+/// tick (<see cref="ImplementSectionHeading"/>), from the fixes it trusts, followed at once (17 Dec 2026: no limit against the model, no easing). Where the control
 /// tick puts the sections with it: <c>ImplementSectionsControlTickTests</c> (Services); the rule itself:
 /// <c>ImplementSectionPlacementTests</c> (Models).
 /// </summary>
@@ -63,7 +63,6 @@ public class ImplementGpsSectionsTests
         _config.Tool.TrailingHitchLength = Behind;
         _config.Tool.TrailingToolToPivotLength = 0;
         _config.Connections.ImplementGpsAntennaHeight = 0;   // no roll term: the antenna is where the implement works
-        _config.Connections.ImplementGpsSections = true;
         _config.Connections.ImplementGpsEnabled = true;
         _service.StatusTick();
         Assert.That(_service.View.Listening, Is.True, _service.View.Error);
@@ -129,8 +128,7 @@ public class ImplementGpsSectionsTests
     {
         Drive(0, slipM: -0.08);
         Drive(1, slipM: -0.08);
-        Assert.That(TurnDeg, Is.GreaterThan(0).And.LessThanOrEqualTo(ImplementSectionPlacement.RateDegPerM * 0.2 + 1e-9),
-            "eased in: no step in the painted area");
+        Assert.That(TurnDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01), "followed at once, not eased in");
 
         for (int t = 2; t < 50; t++) Drive(t, slipM: -0.08);   // 10 m
 
@@ -147,16 +145,15 @@ public class ImplementGpsSectionsTests
     }
 
     [Test]
-    public void With_the_option_off_the_sections_stay_the_models()
+    public void With_Implement_GPS_off_the_sections_stay_the_models()
     {
-        _config.Connections.ImplementGpsSections = false;
+        _config.Connections.ImplementGpsEnabled = false;
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
         Assert.Multiple(() =>
         {
             Assert.That(TurnDeg, Is.EqualTo(0));
             Assert.That(_service.SectionsView.On, Is.False);
             Assert.That(_service.SectionsView.Following, Is.False);
-            Assert.That(_service.View.HasPose, Is.True, "the implement is still heard and drawn");
         });
     }
 
@@ -168,15 +165,13 @@ public class ImplementGpsSectionsTests
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
         Assert.That(TurnDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01));
 
-        // a second with no fix trusted: still followed, then eased back as the tractor drives (no jump)
+        // a second with no fix trusted: still followed, then the model's at once
         for (int t = 50; t < 59; t++) Drive(t, slipM: -0.08, boardQuality, tractorQuality);
         Assert.That(_service.SectionsView.Following, Is.True, "0.9 s");
         for (int t = 59; t < 62; t++) Drive(t, slipM: -0.08, boardQuality, tractorQuality);
         Assert.That(_service.SectionsView.Following, Is.False, "1.1 s with nothing trusted");
         Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.NotRtkFixed), "Network IO says why");
-        Assert.That(TurnDeg, Is.GreaterThan(0), "eased back, not dropped");
-        for (int t = 62; t < 70; t++) Drive(t, slipM: -0.08, boardQuality, tractorQuality);
-        Assert.That(TurnDeg, Is.EqualTo(0), "back on the model");
+        Assert.That(TurnDeg, Is.EqualTo(0), "back on the model at once");
     }
 
     // Couto da Ribeira, 8 Dec 2026: the NTRIP link down after a restart, the board on plain GPS (quality 1) for six
@@ -308,54 +303,27 @@ public class ImplementGpsSectionsTests
     }
 
     [Test]
-    public void A_measure_past_fifteen_degrees_is_not_a_slope_and_the_model_is_used()
+    public void A_measure_far_from_the_model_is_followed_all_the_same_there_is_no_limit()
     {
         for (int t = 0; t < 50; t++) Drive(t, slipM: -1.0);   // 18 degrees off the model
         Assert.Multiple(() =>
         {
             Assert.That(_service.View.HasPose, Is.True);
-            Assert.That(_service.SectionsView.Following, Is.False);
-            Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.PastLimit));
-            Assert.That(TurnDeg, Is.EqualTo(0));
+            Assert.That(_service.SectionsView.Following, Is.True);
+            Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.None));
+            Assert.That(TurnDeg, Is.EqualTo(Math.Atan2(1.0, Behind) * 180 / Math.PI).Within(0.01));
         });
     }
 
     [Test]
-    public void Standing_still_the_sections_do_not_move()
+    public void Standing_still_the_sections_follow_the_implement_all_the_same()
     {
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08, moving: false);
         Assert.Multiple(() =>
         {
             Assert.That(_service.SectionsView.Following, Is.True, "measured");
-            Assert.That(TurnDeg, Is.EqualTo(0), "but not moved: the tractor stands");
+            Assert.That(TurnDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01), "its GPS is where it is, standing or not");
         });
-    }
-
-    // Sourcery on fork #654: the way between two fixes was counted standing too, and the noise moved the sections.
-    [Test]
-    public void Standing_still_the_receivers_noise_does_not_move_the_sections()
-    {
-        for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08, moving: false, noiseM: 0.02);
-        Assert.Multiple(() =>
-        {
-            Assert.That(_service.SectionsView.Following, Is.True, "measured");
-            Assert.That(TurnDeg, Is.EqualTo(0), "4 cm from one fix to the next, 50 times: not a way driven");
-        });
-    }
-
-    // Sourcery on fork #654: the fix moved by hand, or fixes lost, counted as a metre driven.
-    [Test]
-    public void A_jump_of_the_fix_is_no_way_driven()
-    {
-        for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
-        Assert.That(TurnDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01));
-        _config.Connections.ImplementGpsSections = false;   // its own turn eases back to the model as the tractor drives
-
-        TractorFix(50, 109.8, 2);   // 100 m on in a tenth of a second
-        Assert.That(FollowerDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01), "a jump");
-        TractorFix(51, 110.0, 2);
-        Assert.That(FollowerDeg, Is.EqualTo(LeftEightCmDeg - ImplementSectionPlacement.RateDegPerM * 0.2).Within(0.01),
-            "then 20 cm driven");
     }
 
     // Sourcery on fork #654: another field kept the last field's measure, fresh for up to a second, and its turn: made
@@ -406,22 +374,6 @@ public class ImplementGpsSectionsTests
         TractorFix(51, 10.2, 2, plane: _plane);   // the plane in use
         _service.StatusTick();
         Assert.That(_service.View.HasPose, Is.True, "a fix of the plane in use is taken");
-    }
-
-    // Sourcery on fork #654: a fix the fix checks turned down still measured the way driven, and eased the sections.
-    [Test]
-    public void A_fix_the_checks_turn_down_drives_nothing()
-    {
-        for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);   // the last fix at 9.8 m
-        _config.Connections.ImplementGpsSections = false;   // its own turn eases back to the model as the tractor drives
-        double before = FollowerDeg;
-        Assert.That(before, Is.EqualTo(LeftEightCmDeg).Within(0.01));
-
-        TractorFix(50, 10.0, 2, valid: false);
-        Assert.That(FollowerDeg, Is.EqualTo(before).Within(1e-9), "not a way driven");
-        TractorFix(51, 10.2, 2);
-        Assert.That(FollowerDeg, Is.EqualTo(before - ImplementSectionPlacement.RateDegPerM * 0.4).Within(1e-9),
-            "the way from the last fix taken");
     }
 
     // Sourcery on fork #654: switched off and on again within the second, a measure of the last session was still fresh
@@ -536,19 +488,16 @@ public class ImplementGpsSectionsTests
 
     // Sourcery on fork #654: Network IO's box showed the option in use, so ticked with a fixed tool it read unticked.
     [Test]
-    public void The_option_ticked_is_told_with_a_tool_that_is_not_trailed_too()
+    public void The_sections_are_not_in_use_with_a_tool_that_is_not_trailed()
     {
         _config.Tool.IsToolTrailing = false;
         _config.Tool.IsToolRearFixed = true;
         _service.StatusTick();
         Assert.Multiple(() =>
         {
-            Assert.That(_service.View.SectionsSet, Is.True, "ticked: its box shows it");
+            Assert.That(_service.View.SectionsSet, Is.True, "no setting to untick: always told as set");
             Assert.That(_service.SectionsView.On, Is.False, "and it is not in use");
         });
-        _config.Connections.ImplementGpsSections = false;
-        _service.StatusTick();
-        Assert.That(_service.View.SectionsSet, Is.False);
     }
 
     // Sourcery on fork #654: a fix of the board heard before another field's plane was pushed, still waiting for its
@@ -670,48 +619,43 @@ public class ImplementGpsSectionsTests
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
         Assert.That(_service.SectionsView is { On: true, Following: true });
 
-        _config.Connections.ImplementGpsSections = false;
+        _config.Connections.ImplementGpsEnabled = false;
         var held = _service.SectionsViewAt(Environment.TickCount64 + ImplementSectionHeading.StaleMs + 100);
         Assert.That(held is { On: false, Following: false }, Is.True, "the host loop held up: the settings as they are");
 
         _service.StatusTick();   // the 5 Hz look, no tractor fix
         Assert.That(_service.SectionsView is { On: false, Following: false }, Is.True);
-        Assert.That(TurnDeg, Is.EqualTo(0), "the tick is handed the model's place, and eases back to it itself");
+        Assert.That(TurnDeg, Is.EqualTo(0), "the tick is handed the model's place");
     }
 
     // Sourcery on fork #654 (its eighth review): switched off with no tractor fix coming, the 5 Hz look published the view
     // only, and the control tick went on placing the sections by the last turn until it went stale, 2 s later.
     [Test]
-    public void Switched_off_with_no_tractor_fix_the_tick_eases_back_to_the_model_from_the_next_look()
+    public void Switched_off_with_no_tractor_fix_the_tick_is_on_the_model_from_the_next_look()
     {
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
         double turn = TurnDeg;
         Assert.That(turn, Is.EqualTo(LeftEightCmDeg).Within(0.01));
         // the control tick at the pin: 2 m behind the pivot's last fix, 9.8 m north
         double pin = 9.8 - 2;
-        double rate = ImplementSectionPlacement.RateDegPerM;
-        for (int i = 1; i <= 5; i++) Tick(pin + 0.2 * i);
-        Assert.That(PlacedDeg, Is.EqualTo(turn).Within(1e-9), "following: 1 m driven brings it all the way");
+        Tick(pin);
+        Assert.That(PlacedDeg, Is.EqualTo(turn).Within(1e-9), "following: at once");
 
-        _config.Connections.ImplementGpsSections = false;
-        Tick(pin + 1.2);
+        _config.Connections.ImplementGpsEnabled = false;
+        Tick(pin + 0.2);
         Assert.That(PlacedDeg, Is.EqualTo(turn).Within(1e-9), "before the host loop has looked");
         _service.StatusTick();   // the 5 Hz look, no tractor fix
-        Tick(pin + 1.2);
-        Assert.That(PlacedDeg, Is.EqualTo(turn).Within(1e-9), "standing: not moved, never a step");
-        Tick(pin + 1.4);
-        Assert.That(PlacedDeg, Is.EqualTo(turn - rate * 0.2).Within(1e-9), "20 cm on: eased back by that");
+        Tick(pin + 0.2);
+        Assert.That(PlacedDeg, Is.EqualTo(0), "the model's place, at once");
         Assert.That(_service.SectionsViewAt(Environment.TickCount64).DiffDeg, Is.EqualTo(PlacedDeg).Within(1e-9),
             "Network IO says where the tick places them");
-        for (int i = 8; i <= 12; i++) Tick(pin + 0.2 * i);
-        Assert.That(PlacedDeg, Is.EqualTo(0), "back on the model's place");
 
-        _config.Connections.ImplementGpsSections = true;   // on again: eased in from there by the next fixes
+        _config.Connections.ImplementGpsEnabled = true;   // on again
         Assert.That(FollowerDeg, Is.EqualTo(turn).Within(1e-9), "its own turn kept: no fix came");
     }
 
     // Sourcery on fork #654 (its ninth review): in use and followed, Network IO told the host loop's turn, which the
-    // control tick eases towards at 3 degrees a metre, not the place the tick switches the sections and paints by.
+    // control tick places the sections by, which is the same since the easing went (17 Dec 2026).
     [Test]
     public void Followed_Network_IO_tells_the_place_the_tick_gives_the_sections()
     {
@@ -720,8 +664,8 @@ public class ImplementGpsSectionsTests
         Assert.That(turn, Is.EqualTo(LeftEightCmDeg).Within(0.01));
         double pin = 9.8 - 2;
         Tick(pin);
-        Tick(pin + 0.2);   // 20 cm into the turn
-        Assert.That(PlacedDeg, Is.EqualTo(ImplementSectionPlacement.RateDegPerM * 0.2).Within(1e-9));
+        Tick(pin + 0.2);
+        Assert.That(PlacedDeg, Is.EqualTo(turn).Within(1e-9), "at once");
 
         var v = _service.SectionsViewAt(Environment.TickCount64);
         Assert.Multiple(() =>
@@ -731,7 +675,7 @@ public class ImplementGpsSectionsTests
             Assert.That(v.DiffDeg, Is.EqualTo(PlacedDeg).Within(1e-9), "the tick's turn, not the host loop's");
             Assert.That(v.AcrossM, Is.EqualTo(-Behind * Math.Sin(PlacedDeg * Math.PI / 180)).Within(1e-9),
                 "how far across the tick puts the working centre");
-            Assert.That(FollowerDeg, Is.EqualTo(turn).Within(1e-9), "the host loop's own view: the turn eased towards");
+            Assert.That(FollowerDeg, Is.EqualTo(turn).Within(1e-9), "the host loop's own view");
         });
 
         for (int i = 2; i <= 5; i++) Tick(pin + 0.2 * i);
@@ -749,11 +693,11 @@ public class ImplementGpsSectionsTests
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
         Assert.That(_service.SectionsView is { On: true, Following: true });
 
-        _config.Connections.ImplementGpsSections = false;
+        _config.Connections.ImplementGpsEnabled = false;
         Assert.That(_service.SectionsViewAt(Environment.TickCount64) is { On: false, Following: false }, Is.True,
             "the option switched off");
 
-        _config.Connections.ImplementGpsSections = true;
+        _config.Connections.ImplementGpsEnabled = true;
         Assert.That(_service.SectionsViewAt(Environment.TickCount64) is { On: true, Following: true }, Is.True,
             "on again, as the host loop last said");
 
@@ -794,7 +738,7 @@ public class ImplementGpsSectionsTests
     public void A_copy_come_late_does_not_give_the_reason_for_the_newest_position()
     {
         for (int t = 0; t < 60; t++) Drive(t, slipM: -1.0);   // 18 degrees off the model
-        Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.PastLimit));
+        Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.None), "followed, whatever the size");
 
         // the board's fixes of 6.0 and 6.1 s not heard on time; at 6.2 s its newest, then the one of 6.1 s late, its
         // receiver not RTK fixed
@@ -805,13 +749,13 @@ public class ImplementGpsSectionsTests
         HearTheBoard(61, 12.2 - 2 - Behind, -1.0, 5, _arrivedBase + 6250);
         _service.StatusTick();
         TractorFix(63, 12.6, 2);
-        Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.PastLimit), "drained after the newest");
+        Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.None), "drained after the newest");
 
         // in a later drain too: the one of 6.0 s, its receiver not RTK fixed
         HearTheBoard(60, 12.0 - 2 - Behind, -1.0, 5, _arrivedBase + 6350);
         _service.StatusTick();
         TractorFix(64, 12.8, 2);
-        Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.PastLimit), "drained after a step");
+        Assert.That(_service.SectionsView.Why, Is.EqualTo(ImplementSectionsWhy.None), "drained after a step");
 
         Drive(65, slipM: -1.0, boardQuality: 5);   // the newest not RTK fixed: that one says why
         TractorFix(66, 13.2, 2);
@@ -846,23 +790,20 @@ public class ImplementGpsSectionsTests
     }
 
     [Test]
-    public void Switched_off_while_followed_the_sections_ease_back_as_the_tractor_drives()
+    public void Switched_off_while_followed_the_sections_are_the_models_at_once()
     {
         for (int t = 0; t < 50; t++) Drive(t, slipM: -0.08);
         Assert.That(TurnDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01));
 
-        _config.Connections.ImplementGpsSections = false;
+        _config.Connections.ImplementGpsEnabled = false;
         _service.StatusTick();
-        Assert.That(FollowerDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01), "not moved by switching off");
-        Assert.That(TurnDeg, Is.EqualTo(0), "the tick is handed the model's place and eases back to it as the pin goes on");
+        Assert.That(TurnDeg, Is.EqualTo(0), "the tick is handed the model's place");
         Drive(50, slipM: -0.08);
-        Assert.That(FollowerDeg, Is.EqualTo(LeftEightCmDeg - ImplementSectionPlacement.RateDegPerM * 0.2).Within(0.01));
-        for (int t = 51; t < 60; t++) Drive(t, slipM: -0.08);
-        Assert.That(FollowerDeg, Is.EqualTo(0));
+        Assert.That(FollowerDeg, Is.EqualTo(0), "no gentle move: the host loop's own turn too");
         Assert.That(TurnDeg, Is.EqualTo(0));
 
-        // the implement's GPS switched off altogether: the listener stops, a turn still eases back with the tractor's fixes
-        _config.Connections.ImplementGpsSections = true;
+        // the implement's GPS switched off altogether: the listener stops
+        _config.Connections.ImplementGpsEnabled = true;
         for (int t = 60; t < 110; t++) Drive(t, slipM: -0.08);
         Assert.That(TurnDeg, Is.EqualTo(LeftEightCmDeg).Within(0.01));
         _config.Connections.ImplementGpsEnabled = false;

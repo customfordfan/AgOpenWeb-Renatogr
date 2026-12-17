@@ -11,7 +11,7 @@ namespace AgOpenWeb.Services.Implement;
 /// The heading a trailed implement's sections and painted area are given, against the model's, as the implement's own GPS
 /// is followed (fork only; Network IO › Implement GPS › <i>Sections and painting where it really is</i>, off by
 /// default). The rule's numbers and its geometry are <see cref="ImplementSectionPlacement"/> (Models, pure); this keeps
-/// the measures taken between two tractor fixes, how fresh the last one is and the heading eased towards it
+/// the measures taken between two tractor fixes, how fresh the last one is and the heading used
 /// (Sourcery on fork #654: the state is the service's, not the model's).
 ///
 /// <para><b>Thread.</b> Owned by <see cref="ImplementGpsService"/> on the host loop: it takes the measures each drain
@@ -21,17 +21,14 @@ namespace AgOpenWeb.Services.Implement;
 /// <see cref="ImplementSectionHeading"/>, one object replaced whole.</para>
 ///
 /// <para><b>When its GPS is followed.</b> Only a measure the caller trusts is taken (both receivers RTK fixed, the same
-/// instant), and only within <see cref="ImplementSectionPlacement.MaxDiffDeg"/> of the model. With no measure taken for
+/// instant), whatever its size (no limit against the model since 17 Dec 2026). With no measure taken for
 /// <see cref="ImplementSectionPlacement.FreshMs"/> of the tractor receiver's time (its receiver not RTK fixed, not
 /// heard) the model is used again. The times are the tractor receiver's own, the time of day on its fixes (the
 /// implement's fixes are paired with them by it): the age of a measure is how far the tractor's fixes went on since,
 /// whenever the host loop got to them, and the day's end is taken across.</para>
 ///
-/// <para><b>No step in the painted area.</b> The heading used moves to the one measured, or back to the model's, by at
-/// most <see cref="ImplementSectionPlacement.RateDegPerM"/> for each metre driven (and no more than
-/// <see cref="ImplementSectionPlacement.RateStepM"/> metres' worth in one fix), so starting, ending and every change
-/// between fixes leave no step in the coverage, and nothing changes while the tractor stands. Plain numbers: no clock,
-/// no allocation after it is made.</para>
+/// <para><b>No easing.</b> The heading used is the one measured, or the model's, at once (T, 17 Dec 2026: the gentle
+/// move is gone). Plain numbers: no clock, no allocation after it is made.</para>
 ///
 /// <para><b>Each instant once.</b> A trusted measure is of the implement's fix and the tractor's of the same instant, so its
 /// time is that fix's own: a second measure at a time already taken is the same fix again (a copy by a second network
@@ -70,7 +67,7 @@ public sealed class ImplementSectionFollower
 
     /// <summary>A trusted measure of the implement's heading against the model's (degrees, + clockwise), paired with the
     /// tractor's fix of <paramref name="timeMs"/> (the receiver's time of day, ms). Not a number, larger than
-    /// <see cref="ImplementSectionPlacement.MaxDiffDeg"/> either way, or with no time, is not taken.</summary>
+    /// no time or no number is not taken.</summary>
     /// <returns>It is in the measure: taken now, or the same instant was taken before (a copy of that fix, not counted
     /// again: see the class's <i>Each instant once</i>).</returns>
     /// <remarks>The measure's time is the newest taken: a fix that came late (heard by a second link, its tractor fix
@@ -81,7 +78,7 @@ public sealed class ImplementSectionFollower
     /// 1.7 s late). A receiver's clock set back is told by the tractor's own fix (<see cref="Step"/>).</remarks>
     public bool Take(double diffDeg, long timeMs)
     {
-        if (!double.IsFinite(diffDeg) || Math.Abs(diffDeg) > ImplementSectionPlacement.MaxDiffDeg || timeMs < 0)
+        if (!double.IsFinite(diffDeg) || timeMs < 0)
             return false;
         if (TakenBefore(timeMs)) return true;
         long since = ImplementSectionPlacement.DayClockSince(timeMs, _measuredMs);
@@ -109,8 +106,8 @@ public sealed class ImplementSectionFollower
     /// <summary>Once per tractor fix: the measures taken since the last step become the one followed, and the heading used
     /// moves towards it (the option on and the measure fresh) or towards the model's (otherwise), by what the way driven
     /// since the last fix allows.</summary>
-    /// <param name="stepM">How far the tractor drove since the last fix (metres, <see cref="ImplementSectionPlacement.Driven"/>);
-    /// not a number or negative is nothing.</param>
+    /// <param name="stepM">How far the tractor drove since the last fix (metres). Not used since the heading is no longer
+    /// eased (17 Dec 2026); kept so the callers need not change.</param>
     /// <param name="enabled">The option is on (and the implement's GPS).</param>
     /// <param name="timeMs">This tractor fix's time (the receiver's time of day, ms); negative: none, and no measure is
     /// fresh.</param>
@@ -138,9 +135,7 @@ public sealed class ImplementSectionFollower
         Following = enabled && _hasMeasure && _hasTime && timeMs >= 0 && age >= 0
             && age <= ImplementSectionPlacement.FreshMs;
         double target = Following ? _measuredDeg : 0;
-        double driven = double.IsFinite(stepM) && stepM > 0 ? Math.Min(stepM, ImplementSectionPlacement.RateStepM) : 0;
-        double most = ImplementSectionPlacement.RateDegPerM * driven;
-        DiffDeg += Math.Clamp(target - DiffDeg, -most, most);
+        DiffDeg = target;
         if (Math.Abs(DiffDeg) < 1e-9) DiffDeg = 0;
     }
 

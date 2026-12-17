@@ -1160,11 +1160,7 @@
       <div class="sa-hint">On AB lines and curves AutoSteer keeps the implement on the line, not the tractor. U-turns, the way onto a pass, contour and recorded paths are steered as before. Any fault takes AutoSteer off with the alarm. Pure Pursuit only. Switched only with AutoSteer off.</div>
       <div class="nio-warn" id="nio-impl-steer-why" hidden></div>
       <div class="sa-hint" id="nio-impl-steer-lines" style="white-space:pre-line;margin:4px 0 8px" hidden></div>
-      <label class="nio-bcrow" title="On a slope a trailed implement slides downhill of the model. The sections are switched and the area painted where its own GPS puts it.">
-        <input type="checkbox" class="nio-chk" id="nio-impl-sections" data-key="conn.implementGpsSections">
-        <span class="nio-mod">Sections and painting where it really is</span>
-      </label>
-      <div class="sa-hint">Placed by its own GPS, turned about the pin from the model, while both receivers are RTK fixed at the same instant. Without that for 1 s, or more than 15° off the model, the model's place is used again, eased as the tractor drives. Check the antenna's measures and the roll zero first.</div>
+      <div class="sa-hint">With a trailed implement and its GPS RTK fixed beside the tractor's, the sections are switched and the area painted where the implement really is, turned about the pin from the model. The safety stops near fences and obstacles look at the implement there too. Without a trusted fix for 1 s the model's place is used. Check the antenna's measures and the roll zero first.</div>
       <div class="sa-hint" id="nio-impl-sections-line"></div>
     </div>
   </div>

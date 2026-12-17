@@ -558,12 +558,16 @@ taken out (*Antenna height*, *Antenna right of centre*, *Invert roll*, *Zero rol
 distance behind the pin (`RigGeometry.ToolBehindPivot`) along that heading, and the result is that centre against the
 model's: across (+ right), along, heading difference. A trailing tool only (not TBT, not fixed): otherwise the fixes are
 heard and written with no pose. **It changes nothing the model does**: turns still use the model, and so do sections
-and coverage unless its own option says otherwise (*Sections and painting where it really is*, below); steering the
+and coverage unless the implement's GPS is trusted, and then they follow it with no setting to switch on (*Sections and painting where it really is*, below); steering the
 tractor for the implement is a setting of its own (*Steering the tractor for the implement*, above). Upstream's *Move the
 line so the implement stays on it* is not in this fork: the passive implement steering plan's phase 1 took it out, as it
-works against the implement steering. It is drawn beside the model (the Tick ends with `ImplementPose`, relative to the model's implement
-so it moves with it: `implementGpsSk` in `js/map-layers.js`, a dashed magenta line where it really works, its centre
-line to the pin and the antenna; paler when not paired or on RTK float, `ImplementGpsView.PoseReady`, gone when 2 s old), shown in Network IO (the Status frame's
+works against the implement steering. It is drawn where it really is (the Tick ends with `ImplementPose`, relative to the model's implement
+so it moves with it): the implement's picture and its hitch line are drawn at its real working centre and heading
+(`renderToolShown` in `js/overlays.js`, eased in and out over 0.4 s; the model's place with no fix that is RTK fixed,
+paired and under 2 s old, `ImplementGpsView.PoseReady`), and its receiver is an antenna drawn as the tractor's are
+(`implementGpsSk` in `js/map-layers.js`, `gpsAntennaAt`; fainter when not paired or on RTK float; no line over the
+implement; a plain dot with Map drawings off); the section strip is drawn there too only while the sections follow its GPS;
+tests `ImplementShownOnMapTests` (17 Dec 2026, T asked), shown in Network IO (the Status frame's
 `ImplementGps`, after `DataQuality` and before the frame's tail; `renderImplementGps` in `js/network.js`) and written, one row per fix, to
 `<data folder>/ImplementGps/ImplementGps_yyyy-MM-dd.csv` (`ImplementGpsLog`: on a worker of its own, numbers with a
 point; the columns in `ImplementGpsLog.Header`, raw and solved, so it can be solved again with other measures; a row
@@ -810,25 +814,30 @@ profile in use (`ConfigurationStore.ActiveToolProfileName`) forgets the tractor 
 the last profile's. Tests: `ImplementGpsServiceTests` (`Another_tool_profile_forgets_the_tractor_fixes_kept_for_pairing`).
 
 **Sections and painting where it really is** (8 Dec 2026, phase 2 of the drill GPS; Network IO › Implement GPS ›
-*Sections and painting where it really is*, `Connections.ImplementGpsSections`, `conn.implementGpsSections`, in
-AppSettings, **off by default**; fork only). The model follows the pin and never slides, so on a slope the drill sowed
-4 to 6 cm off the strip the map painted, 1 to 2 cm more a degree of roll (a tester's drill, 3 and 5 Dec 2026). With the
-option on, the control tick switches the sections and paints the coverage where the implement's own GPS puts it: both
+always on with Implement GPS on (17 Dec 2026, T: "we don't need the option"; it was `Connections.ImplementGpsSections`,
+`conn.implementGpsSections`, off by default: the setting, its tick box and its saved key are gone, a settings file still
+holding it is read as before and the key ignored; the Status frame keeps its bit 5, now always set; fork only). The model follows the pin and never slides, so on a slope the drill sowed
+4 to 6 cm off the strip the map painted, 1 to 2 cm more a degree of roll (a tester's drill, 3 and 5 Dec 2026). With
+Implement GPS on, the control tick switches the sections and paints the coverage where the implement's own GPS puts it: both
 turn about the same pin, so its working centre and heading are the model's turned about the pin
 (`IToolPositionService.HitchPosition`) by the difference of their headings (`ImplementGpsPose.HeadingDiffDeg`,
 `ImplementSectionPlacement.TurnAboutPin`, Models/GPS, pure), and `ControlTick` gives `SectionControlService.Update` that
 place and heading in place of the model's. Nothing else moves: the tool's position (the guidance, the guards, the U-turns,
-the line shift's own measure against the model, the map's implement and section bars) stays the model's; the magenta line
+the line shift's own measure against the model, the section bars while the option is off) stays the model's; the picture
 shows where the drill is. **When its GPS is followed** (`ImplementGpsService.SectionsTrusted`): a pose of the two fixes of
 the same instant, both receivers RTK fixed, the tractor's fix taken by the fix checks (not kept for its corrections' age
-alone) and not held off its receiver (`RtkHoldM`); moving or not, in work or not; within 15° of the model
-(`ImplementSectionPlacement.MaxDiffDeg`: further is a wrong measure or a tight turn, not a slope). The mean of the fixes
+alone) and not held off its receiver (`RtkHoldM`); moving or not, in work or not, whatever its angle to the model (T, 17 Dec 2026: the 15° limit,
+`MaxDiffDeg`, is gone). The mean of the fixes
 drained between two tractor fixes is followed while one was taken in the last second of the tractor receiver's time
 (`FreshMs`, the time of day on the fixes the implement's are paired with, so a host loop late with them changes nothing;
-the day's end taken across); else the model. **No step in the painted area**: the heading used moves to the one measured,
-or back to the model's, by at most 3° a metre driven (`RateDegPerM`: 13 cm a metre at a working centre 2.5 m behind the
-pin), at most a metre's worth in one fix (`RateStepM`), nothing while standing; switching the option or Implement GPS
-off eases back as the tractor drives, as the line shift does. A tool that is not trailed, or another tool profile in use
+the day's end taken across); else the model. **No easing** (T, 17 Dec 2026: the gentle move, `RateDegPerM`, is gone): the heading used is the
+one measured, or the model's, at once, in the follower (`Step`) and on the control tick (`ImplementSectionHeading.Place`).
+The 1 s a measure stays fresh is kept: with nothing trusted to follow the model is all there is, and a step shows in the
+painted area where a receiver gains or loses RTK. **The safety stops look where the receiver puts the implement too**:
+`GpsPipelineService.ImplementHeading` (set by `WebBackend`) is the holder the tick places by, and the hard fence guard's
+look-ahead (`HeadingOut`) and the hard obstacle guard (`In`, `HeadingIn`) take the model's place turned about the pin by
+`PlacedRad` (`guardPos`, `guardHeading`, after step 8); with no trusted fix that turn is 0 and they look at the model's
+place, as before. The same place is used by the fence-in-turn watch (its start is measured by the same source; a change of source starts it afresh), the outside-the-fence stop, the line-in-the-headland look and the implement-in-headland test (lift, tram lights); the cycle result's tool place (`ToolEasting`, which the line shift measures the receiver against), the U-turn planning and the guidance stay the model's (17 Dec 2026, T: use the trusted receiver everywhere possible). A tool that is not trailed, or another tool profile in use
 (`ForgetMeasuresOfAnotherTool`), goes back to the model at once with every measure forgotten. The rule is
 `ImplementSectionPlacement` (pure); following it fix by fix is `ImplementSectionFollower` (`Services/Implement`, the
 service's own: state is a service's, CONTRIBUTING.md). **Threads**: the host loop
@@ -836,8 +845,8 @@ steps it once per tractor fix (`StepSections`, after `StepLineShift` in `OnCycle
 fixes each drain trusted (`TakeSectionHeadings`, after the drain's loop) and hands the turn to `ImplementSectionHeading`
 (`Services/Implement`, registered in `BackendServices`, taken by the service and by `ControlTick` as an optional last
 parameter: one object replaced whole, volatile, no allocation on the tick); a turn not set again for 2 s (`StaleMs`: the
-host loop held up) is none, and the tick eases back to the model as the pin goes on. A scenario rig that registers no
-holder runs the model as before. After Sourcery's review of fork #654 (8 Dec 2026): the tick follows the host loop's turn at
+host loop held up) is none, and the tick uses the model (no easing since 17 Dec 2026). A scenario rig that registers no
+holder runs the model as before. After Sourcery's review of fork #654 (8 Dec 2026; the easing parts below are gone since 17 Dec 2026): the tick follows the host loop's turn at
 the same 3° a metre the pin moves, and only another implement (`Forget`, a generation) puts it in place at once
 (`ImplementSectionHeading.Place`: a turn gone stale dropped the sections back to the model in one tick, a step in the
 painted area); standing is the tractor under 0.2 m/s (`ImplementSectionPlacement.Driven`, `MovingMps`: a receiver's
@@ -878,7 +887,7 @@ starts and stops following (`[ImplementGps] Sections and painting by the impleme
 before (its `across_cm` is the slip it follows). Tests: `ImplementSectionPlacementTests` (Models: the rule),
 `ImplementSectionFollowerTests` (Services: followed fix by fix, a copy come late, a clock set back), `ImplementSectionsControlTickTests` (Services: the place
 given to the sections, a stale turn against a fresh one over the same metre, another tool profile, a turn back at 0 then another profile, a tool made fixed in place, a stale view, the strip painted on the real services),
-`ImplementGpsSectionsTests` (ViewModels: followed and eased, the option off, a receiver not RTK fixed, not heard, past
+`ImplementGpsSectionsTests` (ViewModels: followed and eased, Implement GPS off, a receiver not RTK fixed, not heard, past
 15°, standing, a receiver's noise standing, a jump, another field, switched off, not trailed and another implement, a
 measure taken as it comes into use, a board fix queued before it, the offset in what is told, a tractor fix of the last plane, a fix turned down, switched off and on again, the side the implement works, a fix in no plane,
 switched off with no fix coming, built without the tick's holder, a board fix heard before another field), `ImplementSectionsFrameTests`

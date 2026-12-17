@@ -43,7 +43,7 @@ namespace AgOpenWeb.Services.Implement;
 /// NaN before the first way is measured.</param>
 /// <param name="TurnApartAcrossM">Its centre line from the first way's now, across (+ right); NaN before.</param>
 /// <param name="TurnApartAlongM">And along (+ ahead); NaN before.</param>
-/// <param name="SectionsSet"><i>Sections and painting where it really is</i> is ticked, as saved, whether in use or not
+/// <param name="SectionsSet">Always true now: the sections and painting follow the implement's GPS with no setting to tick (kept for the frame's layout)
 /// (in use only with a trailed tool: <see cref="ImplementSectionsView.On"/>); the box shows this (Sourcery on fork #654:
 /// it showed the option in use, so with a fixed tool a ticked option read unticked).</param>
 /// <param name="TowBetween">The tool is a tow-between one: solved by the cart's length and <paramref name="AntennaBehindHitch"/>.</param>
@@ -305,7 +305,7 @@ public sealed class ImplementGpsService : IDisposable
     private bool SectionsOn()
     {
         var c = _configStore.Connections;
-        return _sectionHeading != null && c.ImplementGpsEnabled && c.ImplementGpsSections
+        return _sectionHeading != null && c.ImplementGpsEnabled
             && RigGeometry.Mount(_configStore.Tool) == ToolMount.Trailing;
     }
 
@@ -779,7 +779,7 @@ public sealed class ImplementGpsService : IDisposable
     /// fixes of the same instant, both receivers RTK fixed, the tractor's fix taken by the fix checks (not one kept for its
     /// corrections' age alone) and not held off its receiver (Hold the line when RTK is lost: the pin would be where the
     /// tractor is held, the implement's antenna where its receiver is). Moving or not, in work or not, in a turn or not:
-    /// what is not a slope's slip is left out by <see cref="ImplementSectionPlacement.MaxDiffDeg"/>.</summary>
+    /// there is no limit against the model since 17 Dec 2026.</summary>
     internal static bool SectionsTrusted(in ImplementGpsSample s) => SectionsRefusal(s) == ImplementSectionsWhy.None;
 
     /// <summary>Why <see cref="SectionsTrusted"/> refuses a fix (<see cref="ImplementSectionsWhy.None"/>: it does not), the
@@ -817,8 +817,7 @@ public sealed class ImplementGpsService : IDisposable
             {
                 double diff = s.Pose!.Value.HeadingDiffDeg;
                 if (!_sections.Take(diff, s.Tractor.TimeCentiseconds * 10L))
-                    why = Math.Abs(diff) > ImplementSectionPlacement.MaxDiffDeg ? ImplementSectionsWhy.PastLimit
-                        : ImplementSectionsWhy.NotRecent;   // no receiver time, or a copy come too late
+                    why = ImplementSectionsWhy.NotRecent;   // no receiver time, or a copy come too late
             }
             if (DecidesWhy(cs, now)) _sectionsWhy = why;   // the newest decides
         }
@@ -916,7 +915,7 @@ public sealed class ImplementGpsService : IDisposable
     {
         double diffDeg = _sections.DiffDeg;
         var c = _configStore.Connections;
-        bool option = c.ImplementGpsEnabled && c.ImplementGpsSections;
+        bool option = c.ImplementGpsEnabled;
         bool on = SectionsOn();
         double across = SectionsAcrossM(_configStore.Tool, diffDeg, WorkSideShift);
         bool following = on && _sections.Following;
@@ -964,7 +963,6 @@ public sealed class ImplementGpsService : IDisposable
         ImplementSectionsWhy.NoPose => "no pose of the implement",
         ImplementSectionsWhy.NotRtkFixed => "a receiver is not RTK fixed",
         ImplementSectionsWhy.TractorFixNotUsed => "the tractor's fix is on old corrections or held since RTK was lost",
-        ImplementSectionsWhy.PastLimit => "more than 15 deg off the model",
         _ => "no fix of both receivers at the same instant in the last second",
     };
 
@@ -1385,7 +1383,7 @@ public sealed class ImplementGpsService : IDisposable
             workInput, ImplementWorkSwitch.Use(c.ImplementGpsWorkSwitch, tool.IsWorkSwitchEnabled, workInput, tool.IsWorkSwitchActiveLow),
             _turnZero.Step, _turnZero.First?.RollDeg ?? double.NaN, _turnZero.SecondsLeft,
             checks, live?.OffRoundDeg ?? double.NaN, live?.AcrossM ?? double.NaN, live?.AlongM ?? double.NaN,
-            c.ImplementGpsSections,
+            true,
             fitting.TowBetween, fitting.AntennaBehindHitch,
             fresh && pose is { } hp ? hp.HitchAcrossM : double.NaN, fresh && pose is { } ha ? ha.HitchAlongM : double.NaN);
     }

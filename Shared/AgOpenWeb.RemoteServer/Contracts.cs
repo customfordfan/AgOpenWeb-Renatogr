@@ -466,7 +466,7 @@ public sealed record SteerTrimDto(bool Splits, bool HasValidTrim, int WorkSample
 /// model's. Sent in the frame's tail.</param>
 /// <param name="SectionsWhy">With <paramref name="SectionsOn"/> and not <paramref name="SectionsByGps"/>, why
 /// (<c>ImplementSectionsWhy</c>: 1 not heard, 2 no pose, 3 a receiver not RTK fixed, 4 the tractor's fix on old
-/// corrections or held, 5 more than 15° off the model, 6 no fix of both at the same instant in the last second); 0
+/// corrections or held, 5 not used (was more than 15° off the model), 6 no fix of both at the same instant in the last second); 0
 /// otherwise. Sent in the frame's tail, in the sections' byte.</param>
 /// <param name="SectionsSet">The option is ticked, as saved, in use or not: what its box shows (bit 5 of the sections'
 /// byte).</param>

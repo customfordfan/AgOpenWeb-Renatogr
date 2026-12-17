@@ -609,7 +609,7 @@ function drawGridSk(canvas) {
 // Implement hitch line: yellow line from the vehicle hitch pivot to the tool, drawn
 // under the perspective path so it clips/tilts like the other vectors.
 function drawHitchSk(canvas) {
-  const tool = renderTool(), p = renderPose();
+  const tool = renderToolShown(), p = renderPose();
   if (!tool || !p || (!tool.e && !tool.n)) return;
   const veh = config && config.vehicle, tl = config && config.tool;
   if (!veh || !tl) return;
@@ -1240,23 +1240,28 @@ function gpsAntennaPlaces(veh, gps) {
 function gpsAntennasSk(canvas, veh) {
   const at = gpsAntennaPlaces(veh, config && config.gps);
   if (!at.length) return;
-  // The paints are made first and kept together once all are made: one kept while a later one failed would never be
-  // made (Sourcery on fork #539). Each its own key in SKP, so Screen & Alerts › Smoothing reaches it (applyLineSmoothing).
-  if (!SKP.gpsPlate) {
-    const fill = (rgb, a) => { const q = new CK.Paint(); q.setAntiAlias(true); q.setColor(ckColor(rgb)); if (a < 1) q.setAlphaf(a); return q; };
-    const edge = (rgb, w) => { const q = fill(rgb, 1); q.setStyle(CK.PaintStyle.Stroke); q.setStrokeWidth(w); return q; };
-    const made = { gpsPlate: fill('#b4bac0', 1), gpsPlateEdge: edge('#4d5258', 0.008), gpsAntenna: fill('#17181a', 1),
-      gpsAntennaEdge: edge('#000000', 0.005), gpsShine: fill('#5a5f66', 0.8) };
-    Object.assign(SKP, made);
-  }
+  gpsAntennaPaints();
+  for (const [x, y] of at) gpsAntennaAt(canvas, x, y);
+}
+// The paints are made first and kept together once all are made: one kept while a later one failed would never be
+// made (Sourcery on fork #539). Each its own key in SKP, so Screen & Alerts › Smoothing reaches it (applyLineSmoothing).
+function gpsAntennaPaints() {
+  if (SKP.gpsPlate) return;
+  const fill = (rgb, a) => { const q = new CK.Paint(); q.setAntiAlias(true); q.setColor(ckColor(rgb)); if (a < 1) q.setAlphaf(a); return q; };
+  const edge = (rgb, w) => { const q = fill(rgb, 1); q.setStyle(CK.PaintStyle.Stroke); q.setStrokeWidth(w); return q; };
+  const made = { gpsPlate: fill('#b4bac0', 1), gpsPlateEdge: edge('#4d5258', 0.008), gpsAntenna: fill('#17181a', 1),
+    gpsAntennaEdge: edge('#000000', 0.005), gpsShine: fill('#5a5f66', 0.8) };
+  Object.assign(SKP, made);
+}
+// One antenna (the plate, the antenna on it and its shine) centred at x across, y ahead, in the frame set up before.
+// The implement's own GPS antenna is drawn with it too (implementGpsSk), so both receivers look alike.
+function gpsAntennaAt(canvas, x, y) {
   const A = GPS_ANTENNA, rr = (l, b, r, t, k) => CK.RRectXY(CK.LTRBRect(l, b, r, t), k, k);
-  for (const [x, y] of at) {
-    const plate = rr(x - A.plate / 2, y - A.plate / 2, x + A.plate / 2, y + A.plate / 2, A.plateR);
-    canvas.drawRRect(plate, SKP.gpsPlate); canvas.drawRRect(plate, SKP.gpsPlateEdge);
-    const ant = rr(x - A.w / 2, y - A.l / 2, x + A.w / 2, y + A.l / 2, A.r);
-    canvas.drawRRect(ant, SKP.gpsAntenna); canvas.drawRRect(ant, SKP.gpsAntennaEdge);
-    canvas.drawRRect(rr(x - 0.018, y + 0.006, x + 0.002, y + 0.03, 0.008), SKP.gpsShine); // its front left catches the light
-  }
+  const plate = rr(x - A.plate / 2, y - A.plate / 2, x + A.plate / 2, y + A.plate / 2, A.plateR);
+  canvas.drawRRect(plate, SKP.gpsPlate); canvas.drawRRect(plate, SKP.gpsPlateEdge);
+  const ant = rr(x - A.w / 2, y - A.l / 2, x + A.w / 2, y + A.l / 2, A.r);
+  canvas.drawRRect(ant, SKP.gpsAntenna); canvas.drawRRect(ant, SKP.gpsAntennaEdge);
+  canvas.drawRRect(rr(x - 0.018, y + 0.006, x + 0.002, y + 0.03, 0.008), SKP.gpsShine); // its front left catches the light
 }
 function beginVehicleFrame(canvas, p) {
   canvas.save();
@@ -1619,7 +1624,7 @@ function implSectionOn() {
   return false;
 }
 function seedDrillPictureSk(canvas, tl, veh) {
-  const t = renderTool(), p = renderPose();
+  const t = renderToolShown(), p = renderPose();
   if (!t || !p || (!t.e && !t.n)) return null;
   const body = implSprite('/icons/DrillBody.png'), head = implSprite('/icons/DrillHeadstock.png');
   if (!body || !head) return null;
@@ -1901,7 +1906,7 @@ function implTractorFrame(canvas, p) {
 }
 // The tool's position, or null before there is one (a trailing picture asks first, so it draws neither half).
 function implToolPose() {
-  const t = renderTool();
+  const t = renderToolShown();
   return t && (t.e || t.n) ? t : null;
 }
 // A trailing tool's frame at its pin (the drawbar pin, the swivel or the pivot), y backwards along the tool's

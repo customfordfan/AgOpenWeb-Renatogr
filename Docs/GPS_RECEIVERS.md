@@ -114,9 +114,9 @@ fixes more than 1 s apart are followed, not held; the simulator is never held.
 The app **models** a trailed implement: it follows the tractor's drawbar pin and never slides sideways. On a slope a
 trailed drill slides downhill, and the model cannot know. A second GPS on the implement shows where it really is.
 
-**What it does, and does not.** With Network IO › *Implement GPS* on, the app listens on **UDP 9990**, draws the real
-implement beside the model's (a dashed magenta line where it works, its centre line to the pin, a dot for the antenna)
-and writes every fix to a file. It changes nothing else: sections, coverage and turns still use the model. Three things
+**What it does, and does not.** With Network IO › *Implement GPS* on, the app listens on **UDP 9990**, draws the implement
+where it really is (the picture follows its own GPS while the fix is RTK fixed and paired, and the receiver is drawn as an
+antenna like the tractor's) and writes every fix to a file. It changes nothing else: sections, coverage and turns still use the model. Three things
 more only when asked: the board's WORK input as the work switch, the tractor's line moved so the implement works on the
 pass, and the sections and the painted area placed where the implement really is (all below).
 
@@ -210,14 +210,14 @@ module's switch, it is taken from the network as it comes: with the option on, w
 about 0 across; a constant reading there is a measure to put right (*Antenna right of centre*, *Zero roll*, Tool ›
 Offset), not a slope.
 
-**Sections and painting where it really is.** *Sections and painting where it really is* (Network IO › Implement GPS,
-off by default) switches the sections and paints the area where the implement's own GPS puts it, not where the model
+**Sections and painting where it really is.** With Implement GPS on (no setting of its own since 17 Dec 2026) the app switches the sections and paints the area where the implement's own GPS puts it, not where the model
 puts it: the model's working line turned about the drawbar pin by the angle between the real implement and the model.
-It follows the implement's GPS only while both receivers are RTK fixed at the same instant and the implement is within
-15° of the model; without that for 1 s it goes back to the model's place. It moves at most 3° for each metre driven, so
-starting, stopping and every change leave no step in the painted area, and nothing moves while the tractor stands
-(under 0.2 m/s, so a receiver's noise moves nothing).
-The steering, the U-turns, the map's implement and the line are not moved. Network IO says whether the sections follow
+It follows the implement's GPS only while both receivers are RTK fixed at the same instant, whatever the angle to the
+model; without that for 1 s it goes back to the model's place. Both changes are at once: no limit against the model and
+no gentle move (17 Dec 2026), so a step shows in the painted area where a receiver gains or loses RTK.
+The safety stops that switch AutoSteer off near a hard fence or a hard obstacle (the look-ahead of the fence guard and the
+obstacle guard) look at the implement where its GPS puts it while it is followed, and at the model's place otherwise.
+The steering, the U-turns, the fence watch during a turn, the end-of-pass stop and the line are not moved. Network IO says whether the sections follow
 the implement's GPS and how far right or left of the model that puts them (the tool's side offset counted). Check the measures first, as for the line
 above: a wrong *Antenna right of centre* or roll zero moves the painted area by as much.
 
