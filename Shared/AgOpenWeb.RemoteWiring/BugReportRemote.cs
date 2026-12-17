@@ -103,7 +103,8 @@ internal static class BugReportRemote
             return;
         }
         try
-        {   // false: a send of it is on its way (its result tells the panel), nothing queued again
+        {   // false: a send of it is on its way and nothing is queued again; the panel still shows it as sending, and
+            // that send's result, posted to this loop after this command, tells it how it went (Kick)
             _outbox.Enqueue(zip, new BugReportMeta(
                 Title: a.Length > 3 ? a[3] : "",
                 Description: a.Length > 4 ? string.Join("\t", a, 4, a.Length - 4) : "",
@@ -154,7 +155,9 @@ internal static class BugReportRemote
                         try { sent(Path.Combine(ReportsDirectory, zip)); }
                         catch (Exception) { /* the day's logs send it again with the next report */ }
                     }
-                    if (zip != _current) continue;
+                    // Which report the panel shows is asked on the host loop, where Send and NewReport change it: asked
+                    // here, a send already on its way when the panel sent the same report again was looked at before
+                    // Send made it the one shown, and the panel stayed on "Sending…" (Sourcery on fork #693).
                     var status = r.Outcome switch
                     {
                         BugReportOutcome.Sent when r.Issue is int n => $"sent|{n}|{r.Url}",

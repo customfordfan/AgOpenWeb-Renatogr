@@ -191,23 +191,29 @@ public sealed class BugReportOutbox
                     Sending.Add(sending);
                 }
                 BugReportSendResult r;
-                try { r = await PostAsync(zip, e, ct).ConfigureAwait(false); }
-                finally { lock (Files) Sending.Remove(sending); }
-                if (r.Outcome == BugReportOutcome.Retry)
+                // Kept as sending until its sidecar is removed or holds its next try: let go after the post, the same
+                // zip sent again in between wrote a sidecar of its own, which the removal left, and a later pass sent
+                // the report a second time (Sourcery on fork #693).
+                try
                 {
-                    e.Attempts++;
-                    if (now - e.CreatedUtc >= GiveUpAfter)
+                    r = await PostAsync(zip, e, ct).ConfigureAwait(false);
+                    if (r.Outcome == BugReportOutcome.Retry)
                     {
-                        RemoveIfStill(path, read);
-                        r = new BugReportSendResult(BugReportOutcome.Rejected, Message: "Gave up after 14 days: " + r.Message);
+                        e.Attempts++;
+                        if (now - e.CreatedUtc >= GiveUpAfter)
+                        {
+                            RemoveIfStill(path, read);
+                            r = new BugReportSendResult(BugReportOutcome.Rejected, Message: "Gave up after 14 days: " + r.Message);
+                        }
+                        else
+                        {
+                            e.NextAttemptUtc = now + Backoff[Math.Min(e.Attempts, Backoff.Length) - 1];
+                            SaveIfStill(path, read!, e);
+                        }
                     }
-                    else
-                    {
-                        e.NextAttemptUtc = now + Backoff[Math.Min(e.Attempts, Backoff.Length) - 1];
-                        SaveIfStill(path, read!, e);
-                    }
+                    else RemoveIfStill(path, read);
                 }
-                else RemoveIfStill(path, read);
+                finally { lock (Files) Sending.Remove(sending); }
                 results.Add((e.Zip, r));
             }
         }
