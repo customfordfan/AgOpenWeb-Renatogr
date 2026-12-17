@@ -2784,6 +2784,90 @@ function planterTrailedPictureSk(canvas, tl, veh) {
   return { half: 0.05, ahead: 0 };
 }
 
+// An NH3 (anhydrous ammonia) toolbar from its pin (y = 0), the knives' tips on the working line yc: an A-frame to
+// the front beam, the diagonal braces out to the wings, two ranks of knives about 76 cm apart staggered across the
+// tool's width, each with a coulter ahead of it and a pair of sealing discs behind, the transport wheels at Trailing
+// hitch held within the ranks and a gauge wheel at the end of each wing of a wide bar.  The manifold sits on the middle of the bar. Returns how far back its rear hitch is.
+function iNh3Bar(c, tl, W, cx, yc) {
+  const n = Math.max(4, Math.min(64, Math.round(W / 0.76))), s = W / n, yF = yc - 2.0, yR = yc - 0.55;
+  for (const sx of [-1, 1]) iBar(c, 0, 0, cx + sx * 1.0, yF, IC.red, 0.14);                          // the A-frame
+  iBar(c, 0, 0, cx, yF, IC.red, 0.16);
+  iBar(c, cx - W / 2, yF, cx + W / 2, yF, IC.red, 0.16);                                              // the front beam
+  iBar(c, cx - W / 2, yR, cx + W / 2, yR, IC.red, 0.15);                                              // the rear beam
+  for (const sx of [-1, 1]) {
+    iBar(c, cx + sx * 1.0, yF, cx + sx * W / 2, yR, IC.red, 0.09);                                    // the braces to the wings
+    iBar(c, cx + sx * W / 2, yF, cx + sx * W / 2, yR, IC.red, 0.11);                                  // the wing ends
+  }
+  for (const x of [cx - 1.0, cx + 1.0]) iBar(c, x, yF, x, yR, IC.red, 0.11);                          // the centre section
+  if (W > 9) for (const sx of [-1, 1]) iBar(c, cx + sx * W / 4, yF, cx + sx * W / 4, yR, IC.red, 0.09);
+  const shanks = [], tips = [], coulters = [], seals = [];
+  for (let k = 0; k < n; k++) {
+    const x = cx - W / 2 + (k + 0.5) * s, front = k % 2 === 0, y0 = front ? yF : yR;
+    shanks.push([x, y0, x, yc]);
+    tips.push([x, yc - 0.05, x, yc + 0.04]);
+    coulters.push([x, yc - 0.55]);
+    seals.push(x);
+  }
+  hdrStroke(c, shanks, ip(0x2A2C2F, 1, 0.075));
+  for (const q of coulters) iDisc(c, q[0], q[1], 0.2, 0);                                              // a coulter ahead of each knife
+  hdrStroke(c, tips, ip(IC.disc, 1, 0.09));
+  for (const x of seals) { iDisc(c, x - 0.13, yc + 0.38, 0.17, 14, ip(0x2A2C2F)); iDisc(c, x + 0.13, yc + 0.38, 0.17, -14, ip(0x2A2C2F)); }
+  const wy = Math.max(yF + 0.3, Math.min(yR - 0.1, tl.trailingHitchLength));
+  for (const sx of [-1, 1]) { iTyre(c, cx + sx * 1.0, wy, 0.38, 0.95, IC.rim); }                     // the transport wheels
+  if (W > 6) for (const sx of [-1, 1]) {
+    const x = cx + sx * (W / 2 - 0.35);
+    iBar(c, x, yR, x, yR + 0.3, IC.redD, 0.06);
+    iTyre(c, x, yR + 0.45, 0.2, 0.5, IC.rim);                                                         // a gauge wheel at each wing
+  }
+  const mx = cx, my = (yF + yR) / 2;
+  iRRect(c, mx - 0.45, my - 0.22, mx + 0.45, my + 0.22, 0.1, ip(0x5A5E63), ip(0x2E3033, 1, 0.025));  // the manifold
+  for (const x of [mx - 0.25, mx, mx + 0.25]) iCircle(c, x, my, 0.07, ip(IC.disc), null);
+  return yR + 0.9;
+}
+// An NH3 cart from its tongue's tip (y0, at the hitch it is pulled by) to its axle (y1, behind): the tongue, black
+// chassis rails, two white pressure tanks side by side with a red valve cap and a green stripe each, held by
+// two bands, and a pair of big tyres on each side of the axle.
+function iNh3Cart(c, y0, y1) {
+  const t0 = Math.min(y1 - 1.6, Math.max(y0 + 1.2, y1 - 3.6)), t1 = y1 + 0.55;
+  for (const sx of [-1, 1]) iBar(c, 0, y0, sx * 0.6, t0 + 0.1, 0x2E3033, 0.1);                       // the tongue
+  iBar(c, 0, y0, 0, t0 + 0.1, 0x2E3033, 0.12);
+  for (const sx of [-1, 1]) for (const dy of [-0.25, 0.25]) iTyre(c, sx * 1.15, y1 + dy, 0.48, 1.05, IC.rim);
+  for (const sx of [-1, 1]) iBar(c, sx * 0.55, t0, sx * 0.55, t1, 0x2E3033, 0.1);                    // the rails
+  iBar(c, -1.1, y1, 1.1, y1, 0x2E3033, 0.1);                                                          // the axle
+  for (const sx of [-1, 1]) {
+    const a = sx * 0.04, b = sx * 1.04;
+    const l = Math.min(a, b), r = Math.max(a, b);
+    iRRect(c, l, t0 + 0.1, r, t1 - 0.1, 0.45, ip(0xF1F3F2), ip(0x7E8489, 1, 0.03));                 // a tank
+    iRect(c, l + 0.08, (t0 + t1) / 2 - 0.12, r - 0.08, (t0 + t1) / 2 + 0.12, ip(IC.green), null);   // its stripe
+    iCircle(c, sx * 0.54, t0 + 0.42, 0.14, ip(0xD0362E), ip(0x5A1010, 1, 0.02));                   // the valve cap
+    iCircle(c, sx * 0.54, t1 - 0.42, 0.09, ip(0x5A5E63));
+  }
+  for (const k of [0.3, 0.7]) { const y = t0 + (t1 - t0) * k; iBar(c, -1.08, y, 1.08, y, 0x2E3033, 0.06, false); } // the bands
+}
+// An NH3 toolbar (a trailing tool): the bar on the drawbar pin (Vehicle hitch), its transport wheels at Trailing hitch,
+// the knives on the working line, the tank cart pulled behind it as a trailer is (the page's own, as the air seeder's).
+function nh3ToolbarPictureSk(canvas, tl, veh) {
+  const p = renderPose(), t = implToolPose();
+  if (!p || !t) return null;
+  const W = Math.max(3, tl.totalWidth || 12), cx = implSectionsMiddle(tl);
+  const back = tl.trailingHitchLength + tl.trailingToolToPivotLength;
+  iTractorDrawbar(canvas, veh);
+  if (!implTrailFrame(canvas, tl)) return null;
+  const rear = iNh3Bar(canvas, tl, W, cx, back);
+  iBar(canvas, cx, back + 0.4, cx, rear, IC.red, 0.12);                                               // the rear hitch
+  canvas.restore();
+  const Lc = 4.2, behind = rear - back;
+  const re = t.e - Math.sin(t.heading) * behind, rn = t.n - Math.cos(t.heading) * behind;
+  let dx = implCart.e - re, dy = implCart.n - rn, d = Math.hypot(dx, dy);
+  const now = performance.now();
+  if (now - implCart.t > 500 || Math.abs(d - Lc) > 3) { dx = -Math.sin(t.heading); dy = -Math.cos(t.heading); d = 1; }
+  implCart.e = re + dx / d * Lc; implCart.n = rn + dy / d * Lc; implCart.t = now;
+  implFrameAt(canvas, re, rn, Math.atan2(re - implCart.e, rn - implCart.n));
+  iNh3Cart(canvas, 0, Lc);
+  canvas.restore();
+  return { half: 0.05, ahead: 0 };
+}
+
 // The implement pictures, one row each (ToolPicture in ToolConfig.cs): the tool type it is made for (0 front,
 // 1 rear, 2 TBT, 3 trailing), the vehicle types it goes on (0 tractor, 1 harvester, 2 articulated), how it is
 // drawn, and its name and note in Tool > Type > Picture on the map, whose list shows the pictures of the tool
@@ -2867,4 +2951,7 @@ const IMPLEMENT_PICTURES = [
   { id: 24, type: 3, vehicles: [0, 2], work: 'planted', draw: planterTrailedPictureSk,
     name: () => tr('Precision planter, trailed'),
     hint: () => tr('On the drawbar pin (Vehicle hitch): the tanks on the centre frame, a row unit on each section (or every 75 cm), the seed on the working line.') },
+  { id: 25, type: 3, vehicles: [0, 2], work: 'fertiliser', draw: nh3ToolbarPictureSk,
+    name: () => tr('NH3 toolbar + tank cart'),
+    hint: () => tr('On the drawbar pin (Vehicle hitch): the toolbar with a knife every 76 cm or so, its transport wheels at Trailing hitch, the knives on the working line; the two-tank cart follows behind the bar.') },
 ];

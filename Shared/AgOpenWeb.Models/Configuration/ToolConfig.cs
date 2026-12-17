@@ -707,4 +707,7 @@ public enum ToolPicture
     /// <summary>A wide trailed precision planter (trailing tool), its tanks on the centre frame; on a tractor or an
     /// articulated tractor.</summary>
     PlanterTrailed = 24,
+    /// <summary>An NH3 (anhydrous ammonia) toolbar (trailing tool): a frame with a knife every 76 cm or so, the
+    /// two-tank cart pulled behind it; on a tractor or an articulated tractor.</summary>
+    Nh3Toolbar = 25,
 }

@@ -1391,7 +1391,7 @@ twin-disc fertiliser spreader, a semi-mounted reversible plough, a reversible di
 two one behind the other, four rotors, and finger wheels in a V; `iRakeRotor`), two air seeders (a tine bar with the cart
 between it and the tractor, a TBT tool, the cart from the tractor's hitch to the tank's axle; or the cart behind the bar,
 following it as a trailer in the page, `implCart`) and two precision planters (mounted with a hopper on the front linkage, and
-a wide trailed one; a row unit on each section when the sections are a row each, `iPlanterRows`) (`ToolPicture` 5 to 24), drawn in `js/map-draw.js` from rectangles, bars and paths like the
+a wide trailed one; a row unit on each section when the sections are a row each, `iPlanterRows`) and an NH3 toolbar whose two-tank cart follows behind it as a trailer (`iNh3Bar`, `iNh3Cart`; the cart followed as the air seeder's, `implCart`) (`ToolPicture` 5 to 25), drawn in `js/map-draw.js` from rectangles, bars and paths like the
 headers, sized from the tool's width and hitch lengths, in metres with y backwards (`implTractorFrame`: what rides on the
 tractor, from the rear axle; `implTrailFrame`: a trailing tool from its pin). The part that works (bodies, discs, cutter
 bar, beaters, openers, seed tubes) is always on the line the map paints, frames, arms and wheels fitting round it: clamped to look right, the
