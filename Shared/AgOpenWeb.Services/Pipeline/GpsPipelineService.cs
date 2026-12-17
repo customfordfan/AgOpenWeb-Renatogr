@@ -2044,6 +2044,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // the guards look at the model's place, as before (17 Dec 2026, T). Guidance, turns and saved points stay the model's.
         var guardPos = toolPos;
         double guardHeading = toolHeading;
+        bool guardByReceiver = false;
         if (ImplementHeading is { } implHeading && toolPose.HasPosition)
         {
             double placed = implHeading.PlacedRad;
@@ -2053,6 +2054,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                     toolPos.Easting, toolPos.Northing, toolHeading, placed);
                 guardPos = new Vec3(ge, gn, gh);
                 guardHeading = gh;
+                guardByReceiver = true;
             }
         }
 
@@ -2227,7 +2229,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // (Couto da Ribeira, 20 Nov 2026). The fence guard keeps watching the implement.
                 if (atLook && !youTurnEnabled && turnLine is { Count: >= 3 })
                     atLook = !_headlandEntryTurnLineIndex.Contains(turnLine, driftedEasting, driftedNorthing)
-                        || (toolPose.HasPosition && !_headlandEntryTurnLineIndex.Contains(turnLine, toolPos.Easting, toolPos.Northing));
+                        || (toolPose.HasPosition && !_headlandEntryTurnLineIndex.Contains(turnLine, guardPos.Easting, guardPos.Northing));
                 if (atLook && !turnHere
                     && (!_headlandEntryTurnSeen || _headlandEntryNoTurnCycles > HeadlandEntryTurnWait))
                 {
@@ -2552,15 +2554,17 @@ public sealed class GpsPipelineService : IGpsPipelineService
                 // changed between the two gives a start measured afresh now and once more at the next update, never a
                 // point placed by two offsets (Sourcery on fork #686).
                 double offset = config.Tool.Offset;
-                double turnHeading = turnTool.Heading;
-                var toolCentre = new Vec3(turnTool.Position.Easting + Math.Cos(turnHeading) * offset,
-                    turnTool.Position.Northing - Math.Sin(turnHeading) * offset, turnTool.Position.Heading);
+                // Where the implement's own GPS is trusted the watch follows it (guardPos, guardHeading); the start is
+                // then measured by the same source, and a change of source starts it afresh (the key holds it).
+                double turnHeading = guardHeading;
+                var toolCentre = new Vec3(guardPos.Easting + Math.Cos(turnHeading) * offset,
+                    guardPos.Northing - Math.Sin(turnHeading) * offset, guardPos.Heading);
                 // The settings the centre was worked out with key the start too: the stamp the control loop
                 // published with the place, and the offset added here (an offset or a hitch changed in a turn moves
                 // every point at once, and the place takes the change only at the loop's next update; Sourcery on
                 // fork #686).
                 var verdict = _fenceInTurn.Look(turnFence, toolCentre, turnHeading, toolWidth / 2, engagement,
-                    HashCode.Combine(turnTool.Rig, offset));
+                    HashCode.Combine(turnTool.Rig, offset, guardByReceiver));
                 // A point further over is measured against the start kept for the time AutoSteer was on when the
                 // cycle began (engagement). Switched off and on again since, by a screen while the cycle ran, it is
                 // another time on, and the operator's new engagement is not undone: the next cycle measures it from
@@ -2685,8 +2689,8 @@ public sealed class GpsPipelineService : IGpsPipelineService
             && toolPose.HasPosition
             && HardFenceGuard.OutsideBy(fenceAround, driftedEasting, driftedNorthing) > OutsideFenceMargin
             && HardFenceGuard.OutsideBy(fenceAround,
-                toolPos.Easting + Math.Cos(toolHeading) * config.Tool.Offset,
-                toolPos.Northing - Math.Sin(toolHeading) * config.Tool.Offset) > OutsideFenceMargin
+                guardPos.Easting + Math.Cos(guardHeading) * config.Tool.Offset,
+                guardPos.Northing - Math.Sin(guardHeading) * config.Tool.Offset) > OutsideFenceMargin
             && !_youTurnStateMachine.LineComesIntoFieldAhead(in tickCtx, _guidance.Working, YouTurnPathingService.OutsideFenceReach,
                 boundary, _guidance.SteeredLineNow(track, config)))
         {
@@ -2805,7 +2809,7 @@ public sealed class GpsPipelineService : IGpsPipelineService
         // build in (9) reads them. Between cycles the control loop keeps the
         // section bits current itself (SetSectionBits, #311).
         // The tool in the headland raises the lift and, as in AgOpenGPS, turns the tram lights off.
-        bool toolInHeadland = _headlandStep.IsToolInHeadland(toolPos, toolHeading, pos.Speed, headlandLine, headlandOn);
+        bool toolInHeadland = _headlandStep.IsToolInHeadland(guardPos, guardHeading, pos.Speed, headlandLine, headlandOn);
         byte hydLiftState = _headlandStep.HydLiftFor(toolInHeadland, pos.Speed, headlandLine, boundary, headlandOn, _poseStep.IsReverse);
         _autoSteerService.SetMachineState(
             _sectionControlService.GetSectionBits64(),

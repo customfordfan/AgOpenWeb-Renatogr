@@ -837,7 +837,7 @@ painted area where a receiver gains or loses RTK. **The safety stops look where 
 `GpsPipelineService.ImplementHeading` (set by `WebBackend`) is the holder the tick places by, and the hard fence guard's
 look-ahead (`HeadingOut`) and the hard obstacle guard (`In`, `HeadingIn`) take the model's place turned about the pin by
 `PlacedRad` (`guardPos`, `guardHeading`, after step 8); with no trusted fix that turn is 0 and they look at the model's
-place, as before. The fence-in-turn watch, the end-of-pass stop, the U-turn checks and the guidance stay the model's. A tool that is not trailed, or another tool profile in use
+place, as before. The same place is used by the fence-in-turn watch (its start is measured by the same source; a change of source starts it afresh), the outside-the-fence stop, the line-in-the-headland look and the implement-in-headland test (lift, tram lights); the cycle result's tool place (`ToolEasting`, which the line shift measures the receiver against), the U-turn planning and the guidance stay the model's (17 Dec 2026, T: use the trusted receiver everywhere possible). A tool that is not trailed, or another tool profile in use
 (`ForgetMeasuresOfAnotherTool`), goes back to the model at once with every measure forgotten. The rule is
 `ImplementSectionPlacement` (pure); following it fix by fix is `ImplementSectionFollower` (`Services/Implement`, the
 service's own: state is a service's, CONTRIBUTING.md). **Threads**: the host loop
