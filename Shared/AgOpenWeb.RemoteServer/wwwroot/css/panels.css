@@ -416,6 +416,8 @@ input.as-valbox { width: 80px; box-sizing: content-box; }
 /* Fork only: a report is sent to Renato, or saved with Save the Report (the title and description written into the
    zip, then the download), so the official Download, which renderBugReport shows after Create, is not shown. */
 #br-download { display: none !important; }
+/* Fork only (customfordfan/claudesteer): reports are saved as a zip, not sent; the old send controls stay in the page, hidden. */
+.br-nosend { display: none !important; }
 .fm-wide { width: 560px; }
 /* View All Settings fills the tablet viewport so every setting shows for a screenshot. */
 .fm-full { width: calc(100 * var(--vw) - 110px); height: calc(100 * var(--vh) - 84px); box-sizing: border-box; }

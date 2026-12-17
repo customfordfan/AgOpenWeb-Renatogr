@@ -19,6 +19,27 @@ namespace AgOpenWeb.RemoteServer.Tests;
 [TestFixture]
 public class BugReportPanelPageTests
 {
+    // Fork only (customfordfan/claudesteer): reports are saved as a zip, not sent; the send controls are hidden.
+    [Test]
+    public void The_send_controls_are_hidden_and_Save_the_Report_is_shown()
+    {
+        var root = TestContext.CurrentContext.TestDirectory;
+        string? wwwroot = null;
+        for (var d = new DirectoryInfo(root); d != null && wwwroot == null; d = d.Parent)
+        {
+            var c = Path.Combine(d.FullName, "Shared", "AgOpenWeb.RemoteServer", "wwwroot");
+            if (Directory.Exists(c)) wwwroot = c;
+        }
+        Assert.That(wwwroot, Is.Not.Null);
+        var html = File.ReadAllText(Path.Combine(wwwroot!, "index.html"));
+        var css = File.ReadAllText(Path.Combine(wwwroot!, "css", "panels.css"));
+        Assert.That(css, Does.Contain(".br-nosend { display: none !important; }"));
+        var wrapper = Regex.Match(html, "<div class=\"br-nosend\">(?:(?!</div>).)*id=\"br-send\"", RegexOptions.Singleline);
+        Assert.That(wrapper.Success, Is.True, "Send Report must sit in the hidden wrapper");
+        Assert.That(html, Does.Contain("id=\"br-forksave\""));
+        Assert.That(html, Does.Not.Contain("Send Report sends this report to Renato"));
+    }
+
     [Test]
     public void Send_waits_while_something_is_being_added_to_the_report()
     {
