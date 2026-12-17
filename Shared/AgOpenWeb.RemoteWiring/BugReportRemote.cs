@@ -93,9 +93,10 @@ internal static class BugReportRemote
         var zip = a.Length > 0 ? a[0] : "";
         if (endpoint == null)
         {   // fork only: this version's reports go to Renato's version's own service, never the official maintainers'.
-            // A send of the report the panel shows already on its way or done is left as it is told: a tab of an
-            // older page refused after another screen sent it showed the sent report as rejected (Sourcery on fork #693).
-            if (!SendUnderWayOrDone(_state.BugReportSendStatus))
+            // Told only of the report the panel shows (or with none shown), and only while no send of it is on its way
+            // or done: a tab of an older page refused after another screen sent it, or naming a report the panel no
+            // longer shows, showed the panel's report as rejected (Sourcery on fork #693).
+            if ((_current == null || zip == _current) && !SendUnderWayOrDone(_state.BugReportSendStatus))
                 _state.BugReportSendStatus = "rejected|" + NotForOfficial;
             return;
         }

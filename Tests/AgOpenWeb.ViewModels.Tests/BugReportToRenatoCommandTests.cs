@@ -172,6 +172,24 @@ public class BugReportToRenatoCommandTests
     }
 
     [Test]
+    public void A_tab_of_an_older_page_naming_a_report_the_panel_no_longer_shows_leaves_the_panels_alone()
+    {   // The panel shows another report (made since); a tab of a page from before asks to send the last one to the
+        // official maintainers: refused, and the report shown is not told as rejected (Sourcery on fork #693).
+        var older = Report();
+        var shown = Path.Combine(BugReportRemote.ReportsDirectory, "bugreport_test_20261217_120500.zip");
+        File.Copy(Path.Combine(BugReportRemote.ReportsDirectory, older), shown);
+        OnHost(() => BugReportRemote.NewReport(shown));
+
+        Send("app.bugReport.send", older + "\trenatorgr\t\tA title long enough for it\tA description long enough for the official service.");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Status(), Is.Empty, "the report shown has no send to tell of");
+            Assert.That(Queued(), Is.Empty, "sent nowhere");
+        });
+    }
+
+    [Test]
     public async Task A_screen_without_control_makes_and_sends_no_report()
     {   // The rule the wiring gives the web server (what its hub is given at the start), on a hub with one screen in
         // control and one that only looks (Sourcery on fork #693: a list of the ids alone held nothing of the server).
@@ -188,7 +206,10 @@ public class BugReportToRenatoCommandTests
         };
         var ran = new List<string>();
         var refused = new List<string>();
-        var hub = new WebSocketHub(new ControlAuthority())
+        var authority = new ControlAuthority();
+        var inControl = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        authority.Changed += s => { if (s.Held) inControl.TrySetResult(); };
+        var hub = new WebSocketHub(authority)
         {
             IsRestrictedCommand = restricted,
             CommandHandler = (id, arg) => { lock (ran) ran.Add(id); _handler(id, arg); },
@@ -197,7 +218,9 @@ public class BugReportToRenatoCommandTests
 
         var tablet = new HeldSocket(); // the screen in control: the first one, never gives it up
         var tabletTask = hub.HandleAsync(tablet, CancellationToken.None);
-        for (int i = 0; i < 100 && hub.ClientCount == 0; i++) await Task.Delay(20);
+        // Waited for by the control it is given, not a count polled for a while (Sourcery on fork #693: a slow runner
+        // could run past the poll).
+        await inControl.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.That(hub.ClientCount, Is.EqualTo(1));
         await hub.HandleAsync(new ScriptedSocket(commands), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
         OnHost(() => { });
