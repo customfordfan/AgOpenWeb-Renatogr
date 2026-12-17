@@ -95,9 +95,9 @@ const FORK_EXTRAS = [
   { key: 'simButton', bit: FX.SIM_BUTTON, group: 'simulator', name: tr('SIM button on the map only while the simulator is on'),
     on: tr('With the simulator off there is no SIM button on the map: open the simulator from File / Application Menu, Simulator. With it on and its bar closed, SIM shows, to bring the bar back.'),
     off: tr('SIM shows on the map whenever the simulator bar is closed.') },
-  { key: 'bugReport', bit: FX.BUG_REPORT, group: 'reports', name: tr('Bug report: screenshot, field image, send to Renato'),
-    on: tr('Take Screenshot, the field\'s background image left out unless ticked, and the choice to send the report to Renato: an issue on his GitHub, the zip kept where only he can open it.'),
-    off: tr('No screenshot button, the background image always in, and Send Report to the official maintainers.') },
+  { key: 'bugReport', bit: FX.BUG_REPORT, group: 'reports', name: tr('Bug report: screenshot and field image'),
+    on: tr('Take Screenshot, and the field\'s background image left out unless ticked.'),
+    off: tr('No screenshot button, and the background image always in. Send Report still sends the report to Renato: the official maintainers take reports only from the official AgOpenWeb.') },
   { key: 'dayLogs', bit: FX.DAY_LOGS, group: 'reports', name: tr('Whole day\'s logs kept, and sent with a report to Renato'),
     on: tr('Every GPS position and every line of the app\'s log are kept on this computer, a file a day in the DayLogs folder (2 GB at most, the oldest days deleted first). A report sent to Renato takes everything written since the last one sent, the implement\'s GPS too: send one at the end of each job and it has the whole job.'),
     off: tr('Nothing is kept: a report has the last 5 minutes of GPS positions and the last lines of the log.') },
@@ -224,7 +224,6 @@ const ForkExtras = (() => {
       if (!(off & FX.WEB_CARDS)) WebCards.enable(); else WebCards.disable();
       // The field tools switched off while an area is being drawn: the drawing ends (the host clears the area).
       if ((off & FX.FIELD_TOOLS) && areaDraw) endAreaDraw();
-      brShowTo(); // the bug report's recipient: the official maintainers with its extra off
       // km/h or kph: the unit label, and every text on the page that says it (i18n.js).
       UNIT_DEFS.kmh.metric = off & FX.KMH ? 'kph' : 'km/h';
       applyUnits();
@@ -242,5 +241,3 @@ const ForkExtras = (() => {
 
   return { onConfig, render };
 })();
-// The bug report panel's recipient (app-menu.js, loaded before this file), now that extraOn is defined.
-brShowTo();

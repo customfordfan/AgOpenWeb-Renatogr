@@ -35,14 +35,26 @@ internal static class BugReportRemote
     /// <summary>
     /// Fork only: Renato's version's own bug report service (Tools/bugreport-worker, src/fork-reports.js,
     /// deployed to his Cloudflare account by .github/workflows/fork-bugreport-deploy.yml). The panel's
-    /// "Renato (this version)" sends there: an issue on renatorgr/AgOpenWeb, the dump kept in a private
-    /// repository. AGOPENWEB_FORK_BUGREPORT_URL points a test run at a local `wrangler dev`.
+    /// Send Report always sends there (<c>app.bugReport.sendFork</c>): an issue on renatorgr/AgOpenWeb, the dump
+    /// kept in a private repository. AGOPENWEB_FORK_BUGREPORT_URL points a test run at a local `wrangler dev`.
     /// </summary>
     internal static Uri ForkEndpoint =>
         Uri.TryCreate(Environment.GetEnvironmentVariable("AGOPENWEB_FORK_BUGREPORT_URL"), UriKind.Absolute, out var u)
             ? u : DefaultForkEndpoint;
 
     internal static readonly Uri DefaultForkEndpoint = new("https://agopenweb-fork-reports.renatorgr.workers.dev/v1/reports");
+
+    /// <summary>
+    /// Fork only: why no report goes to the official maintainers' service (the outbox's own). It takes reports only
+    /// from builds of the official repository's own commits (official Tools/bugreport-worker, BUILD_BRANCHES
+    /// "develop,main", 403 UNKNOWN_BUILD for any other), and this build is Renato's version: Chris asked for reports
+    /// from the official version only (17 Dec 2026), and each one went up whole before it was turned away. The panel
+    /// sends to <see cref="ForkEndpoint"/> only; <c>app.bugReport.send</c> (a page from before, which offered the
+    /// official maintainers) and a report an earlier build queued for them are refused with this, sent nowhere.
+    /// Until then only a report with some of the day's logs was kept from them (Sourcery on fork #645 and #646).
+    /// </summary>
+    internal const string NotForOfficial =
+        "This is Renato's version: the official maintainers take reports only from the official AgOpenWeb. Send Report sends it to Renato.";
 
     /// <summary>The backend stopped: let go of it. The next backend in this process (Android)
     /// starts the outbox again with its own state.</summary>
@@ -61,10 +73,12 @@ internal static class BugReportRemote
         if (_outbox != null) return;
         _state = state;
         _ui = ui;
-        // AGOPENWEB_BUGREPORT_URL points a test run at a local `wrangler dev`.
+        // AGOPENWEB_BUGREPORT_URL points the outbox's own service (the official one's) at a local `wrangler dev`; this
+        // version sends nothing there (WhyNotOfficialAt), so a test run of Renato's service uses
+        // AGOPENWEB_FORK_BUGREPORT_URL (ForkEndpoint).
         var url = Environment.GetEnvironmentVariable("AGOPENWEB_BUGREPORT_URL");
-        // Fork only: asked before every try at the official service too, so a report an earlier build queued for it
-        // with some of the day's logs in it is not sent there either.
+        // Fork only: asked before every try at the official service, so a report an earlier build queued for it is
+        // taken out of the outbox, not sent (NotForOfficial).
         _outbox = new BugReportOutbox(ReportsDirectory,
             endpoint: Uri.TryCreate(url, UriKind.Absolute, out var u) ? u : null,
             whyNotToOwnService: WhyNotOfficialAt);
@@ -79,13 +93,18 @@ internal static class BugReportRemote
         if (_outbox == null || _state == null) return;
         var a = arg.Split('\t');
         var zip = a.Length > 0 ? a[0] : "";
-        if (endpoint == null && WhyNotOfficial(zip) is { } why)
-        {   // fork only: the whole day's logs are for Renato's version's own service, never the official maintainers'
-            _state.BugReportSendStatus = "rejected|" + why;
+        if (endpoint == null)
+        {   // fork only: this version's reports go to Renato's version's own service, never the official maintainers'.
+            // Told only of the report the panel shows (or with none shown), and only while no send of it is on its way
+            // or done: a tab of an older page refused after another screen sent it, or naming a report the panel no
+            // longer shows, showed the panel's report as rejected (Sourcery on fork #693).
+            if ((_current == null || zip == _current) && !SendUnderWayOrDone(_state.BugReportSendStatus))
+                _state.BugReportSendStatus = "rejected|" + NotForOfficial;
             return;
         }
         try
-        {
+        {   // false: a send of it is on its way and nothing is queued again; the panel still shows it as sending, and
+            // that send's result, posted to this loop after this command, tells it how it went (Kick)
             _outbox.Enqueue(zip, new BugReportMeta(
                 Title: a.Length > 3 ? a[3] : "",
                 Description: a.Length > 4 ? string.Join("\t", a, 4, a.Length - 4) : "",
@@ -103,34 +122,13 @@ internal static class BugReportRemote
         Kick();
     }
 
-    // Why a report may not go to the official maintainers (fork only), or null: it holds some of the day's logs
-    // (any entry under day_logs/, not only a whole copy with its ranges: a copy that failed part way leaves the files
-    // it had copied), or it can't be read to say it does not.
-    internal static string? WhyNotOfficial(string zip) => WhyNotOfficial(ReportsDirectory, zip);
+    /// <summary>The panel's report is on its way or was taken (the codes the panel words, above).</summary>
+    internal static bool SendUnderWayOrDone(string? status) =>
+        status is "sending" or "queued" or "accepted" || status?.StartsWith("sent|", StringComparison.Ordinal) == true;
 
-    /// <summary>The same, by the report's path: what the outbox asks before each try at the official service.</summary>
-    internal static string? WhyNotOfficialAt(string zipPath) =>
-        WhyNotOfficial(Path.GetDirectoryName(zipPath) ?? "", Path.GetFileName(zipPath));
-
-    internal static string? WhyNotOfficial(string directory, string zip)
-    {
-        if (zip != Path.GetFileName(zip)) return null; // the outbox refuses a name that is not a file in the folder
-        try
-        {
-            using var archive = System.IO.Compression.ZipFile.OpenRead(Path.Combine(directory, zip));
-            foreach (var entry in archive.Entries)
-                if (entry.FullName.Replace('\\', '/').StartsWith(AgOpenWeb.Services.Logging.DayLogService.ReportFolder,
-                        StringComparison.OrdinalIgnoreCase))
-                    return "This report holds the whole day's logs for Renato. Create it again to send it to the official maintainers.";
-            return null;
-        }
-        catch (FileNotFoundException) { return null; } // the outbox says the report is gone
-        catch (DirectoryNotFoundException) { return null; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        {
-            return "The report could not be read: " + ex.Message;
-        }
-    }
+    /// <summary>What the outbox asks before each try at the official service, given the report's path (fork only):
+    /// always <see cref="NotForOfficial"/>, whatever the report holds.</summary>
+    internal static string? WhyNotOfficialAt(string _) => NotForOfficial;
 
     /// <summary>A new dump replaces the one the panel shows; its send state starts empty.</summary>
     public static void NewReport(string? zipPath)
@@ -157,7 +155,9 @@ internal static class BugReportRemote
                         try { sent(Path.Combine(ReportsDirectory, zip)); }
                         catch (Exception) { /* the day's logs send it again with the next report */ }
                     }
-                    if (zip != _current) continue;
+                    // Which report the panel shows is asked on the host loop, where Send and NewReport change it: asked
+                    // here, a send already on its way when the panel sent the same report again was looked at before
+                    // Send made it the one shown, and the panel stayed on "Sending…" (Sourcery on fork #693).
                     var status = r.Outcome switch
                     {
                         BugReportOutcome.Sent when r.Issue is int n => $"sent|{n}|{r.Url}",
