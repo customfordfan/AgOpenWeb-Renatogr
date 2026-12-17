@@ -2008,7 +2008,7 @@ folder with every field; nor would one beta install over the one before. Now the
 one with its own folder (`Android/data/com.agopenweb.android.fork/files/AgOpenWeb`; fields come across by copying the
 folder from a computer), and the fork's beta is signed with the fork's own key (secrets `ANDROID_KEYSTORE_BASE64` and
 `ANDROID_KEYSTORE_PASSWORD`, alias `agopenweb`): `build-deploy-bundles.yml` stops in this repository when they are not set,
-rather than ship an APK that would not install over the last one, and CI checks the APK's ID (`build-and-release.yml`,
+rather than ship an APK that would not install over the last one, and so does a key that is not the fork's (the certificate's SHA-256 is pinned in the job, `FORK_CERT_SHA256`, and checked on the keystore before the build and on the APK after it; a key replaced on purpose is a change of that line: Sourcery on fork #694, another valid keystore in the secret would have shipped), and CI checks the APK's ID (`build-and-release.yml`,
 *The APK is the fork's own app*, and the beta's own build): the whole ID, read from the manifest's `package`
 (`Tools/apk-package-id.py`), never a piece of it (Sourcery on fork #694: `com.agopenweb.android.fork.debug` passed).
 
