@@ -274,7 +274,7 @@ public interface IAutoSteerService
     /// <summary>
     /// How fast the implement's left and right tips go, m/s, for PGN 229's bytes 13 and 14 (Lspeed, Rspeed), which a
     /// rate controller's turn compensation reads. Called by the host control loop on every tick, after section control
-    /// ran (fork only; <c>ToolTipSpeeds</c>).
+    /// ran (<c>ToolTipSpeeds</c>).
     /// </summary>
     void SetToolTipSpeeds(double leftMps, double rightMps);
 
