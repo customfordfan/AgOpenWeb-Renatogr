@@ -63,6 +63,10 @@ public sealed class BugReportOutbox
     // write and each removal is made under this, by every outbox in the process, and a pass removes or rewrites a
     // sidecar only while it is still the one it read (Sourcery on fork #693).
     private static readonly object Files = new();
+    // Fork only: the dumps a pass is sending now, by full path, in every outbox of the process (under Files). One on its
+    // way is not queued again: Enqueue rewrites its contact.txt, so the zip changed under the upload, and the service,
+    // which tells a report by its zip's end, took the next try for another report (Sourcery on fork #693).
+    private static readonly HashSet<string> Sending = new(StringComparer.Ordinal);
     private readonly Func<string, string?>? _whyNotToOwnService;
 
     /// <summary>The most a report may be: the services' own limit (Tools/bugreport-worker, <c>MAX_BYTES</c>, 50 MB,
@@ -111,18 +115,21 @@ public sealed class BugReportOutbox
 
     /// <summary>Queue a dump (a zip in the reports directory) to send now. Fork only:
     /// <paramref name="endpoint"/> sends it to another service than the outbox's (kept with it,
-    /// so a retry after a restart goes there too).</summary>
-    public void Enqueue(string zipName, BugReportMeta meta, Uri? endpoint = null)
+    /// so a retry after a restart goes there too). Returns false, and changes nothing, when a pass is sending that
+    /// dump now (fork only): its result tells how it went.</summary>
+    public bool Enqueue(string zipName, BugReportMeta meta, Uri? endpoint = null)
     {
         if (zipName != Path.GetFileName(zipName) || !File.Exists(Path.Combine(_dir, zipName)))
             throw new FileNotFoundException("No such bug report", zipName);
         string zipPath = Path.Combine(_dir, zipName);
         RefuseTooLarge(zipPath);
-        WriteContact(zipPath, meta.Email.Trim());
-        RefuseTooLarge(zipPath); // with the email in it too (Sourcery on fork #646)
-        Directory.CreateDirectory(OutboxDir);
-        var now = _utcNow();
         lock (Files)
+        {
+            if (Sending.Contains(Path.GetFullPath(zipPath))) return false;
+            WriteContact(zipPath, meta.Email.Trim());
+            RefuseTooLarge(zipPath); // with the email in it too (Sourcery on fork #646)
+            Directory.CreateDirectory(OutboxDir);
+            var now = _utcNow();
             Save(new Entry
             {
                 Zip = zipName, Title = meta.Title, Description = meta.Description,
@@ -130,6 +137,8 @@ public sealed class BugReportOutbox
                 Endpoint = endpoint?.AbsoluteUri ?? "",
                 CreatedUtc = now, NextAttemptUtc = now,
             });
+        }
+        return true;
     }
 
     /// <summary>Send every queued report that is due. Returns each one's result (zip name →
@@ -159,12 +168,8 @@ public sealed class BugReportOutbox
                     RemoveIfStill(path, read); // the reporter deleted the zip, or the sidecar is unreadable
                     continue;
                 }
-                var now = _utcNow();
-                bool due = e.NextAttemptUtc <= now
-                    || (networkChanged && now - e.LastAttemptUtc >= MinRetrySpacing);
-                if (!due) continue;
-                e.LastAttemptUtc = now;
-
+                // Asked whether due or not: an earlier build's entry for the official service waiting out its backoff
+                // is taken out at the first pass, not at its next try (Sourcery on fork #693).
                 if (e.Endpoint.Length == 0 && _whyNotToOwnService?.Invoke(zip) is { } why)
                 {
                     // Sent again meanwhile (to the service that takes it): the new entry stands, and its own pass says
@@ -173,7 +178,21 @@ public sealed class BugReportOutbox
                         results.Add((e.Zip, new BugReportSendResult(BugReportOutcome.Rejected, Message: why)));
                     continue;
                 }
-                var r = await PostAsync(zip, e, ct).ConfigureAwait(false);
+                var now = _utcNow();
+                bool due = e.NextAttemptUtc <= now
+                    || (networkChanged && now - e.LastAttemptUtc >= MinRetrySpacing);
+                if (!due) continue;
+                e.LastAttemptUtc = now;
+
+                string sending = Path.GetFullPath(zip);
+                lock (Files)
+                {
+                    if (!StillThere(path, read!)) continue; // queued again since it was read: the next pass sends that
+                    Sending.Add(sending);
+                }
+                BugReportSendResult r;
+                try { r = await PostAsync(zip, e, ct).ConfigureAwait(false); }
+                finally { lock (Files) Sending.Remove(sending); }
                 if (r.Outcome == BugReportOutcome.Retry)
                 {
                     e.Attempts++;

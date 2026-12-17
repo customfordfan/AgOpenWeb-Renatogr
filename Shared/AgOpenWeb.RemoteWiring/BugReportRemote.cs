@@ -73,7 +73,9 @@ internal static class BugReportRemote
         if (_outbox != null) return;
         _state = state;
         _ui = ui;
-        // AGOPENWEB_BUGREPORT_URL points a test run at a local `wrangler dev`.
+        // AGOPENWEB_BUGREPORT_URL points the outbox's own service (the official one's) at a local `wrangler dev`; this
+        // version sends nothing there (WhyNotOfficialAt), so a test run of Renato's service uses
+        // AGOPENWEB_FORK_BUGREPORT_URL (ForkEndpoint).
         var url = Environment.GetEnvironmentVariable("AGOPENWEB_BUGREPORT_URL");
         // Fork only: asked before every try at the official service, so a report an earlier build queued for it is
         // taken out of the outbox, not sent (NotForOfficial).
@@ -101,7 +103,7 @@ internal static class BugReportRemote
             return;
         }
         try
-        {
+        {   // false: a send of it is on its way (its result tells the panel), nothing queued again
             _outbox.Enqueue(zip, new BugReportMeta(
                 Title: a.Length > 3 ? a[3] : "",
                 Description: a.Length > 4 ? string.Join("\t", a, 4, a.Length - 4) : "",

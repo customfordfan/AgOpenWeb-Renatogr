@@ -401,6 +401,54 @@ public class BugReportOutboxTests
         Assert.That(_svc.Posts, Is.Empty);
     }
 
+    [Test]
+    public async Task AReportOnItsWay_IsNotQueuedAgain_NorItsZipRewrittenUnderTheUpload()
+    {
+        // Fork only (Sourcery on fork #693): queued again while a pass sent it, its contact.txt was written again under
+        // the upload, and the service, which tells a report by its zip's end, took the next try for another report.
+        var fork = new Uri("https://fork-reports.example/v1/reports");
+        _outbox.Enqueue(Zip, Meta, fork);
+        var path = Path.Combine(_dir, "outbox", Zip + ".json");
+        var sidecar = File.ReadAllText(path);
+        using var held = new HeldService();
+        var outbox = new BugReportOutbox(_dir, held, new Uri("https://reports.example/v1/reports"), () => _now);
+
+        var pass = outbox.SendDueAsync();
+        await held.Posting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var zip = File.ReadAllBytes(Path.Combine(_dir, Zip));
+        Assert.That(outbox.Enqueue(Zip, Meta with { Email = "someone@example.org" }, fork), Is.False, "on its way");
+        Assert.That(File.ReadAllBytes(Path.Combine(_dir, Zip)), Is.EqualTo(zip), "the zip going up is not rewritten");
+        Assert.That(File.ReadAllText(path), Is.EqualTo(sidecar), "nor its entry");
+        held.Release.TrySetResult();
+        var results = await pass.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Single().Result.Outcome, Is.EqualTo(BugReportOutcome.Sent));
+            Assert.That(Volatile.Read(ref held.Posts), Is.EqualTo(1));
+            Assert.That(outbox.Pending, Is.Zero);
+            Assert.That(outbox.Enqueue(Zip, Meta, fork), Is.True, "sent, it can be queued again");
+        });
+    }
+
+    [Test]
+    public async Task AnEarlierBuildsEntryForTheOfficialService_NotYetDue_IsTakenOutAtTheFirstPass()
+    {
+        // Fork only (Sourcery on fork #693): asked only once due, one waiting out its backoff stayed until its next try.
+        _now = _now.AddHours(1);
+        _outbox.Enqueue(Zip, Meta); // next try an hour from the pass below
+        _now = _now.AddHours(-1);
+        var outbox = new BugReportOutbox(_dir, _svc, new Uri("https://reports.example/v1/reports"), () => _now,
+            whyNotToOwnService: _ => "Not for this service.");
+        var results = await outbox.SendDueAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Single().Result.Outcome, Is.EqualTo(BugReportOutcome.Rejected));
+            Assert.That(outbox.Pending, Is.Zero);
+            Assert.That(_svc.Posts, Is.Empty);
+        });
+    }
+
     // A service that holds each post until released.
     private sealed class HeldService : HttpMessageHandler
     {
