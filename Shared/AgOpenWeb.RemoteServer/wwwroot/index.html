@@ -201,6 +201,8 @@
   <div id="maptap-hint"></div>
   <button id="maptap-cancel">✕ Cancel</button>
   <div id="maptap-ab">A</div>
+  <div id="alllines-pop"><div id="al-name"></div><div id="al-hidden">Hidden</div>
+    <div class="al-btns"><button id="al-use">Use line</button><button id="al-cancel">Cancel</button></div></div>
   <!-- Draw-track toolbar. Shown while drawing an AB/curve on the map.
        Undo/Finish appear only in curve mode; Cancel always. -->
   <div id="draw-toolbar">
@@ -2007,6 +2009,7 @@
          line to pick (renderRightNav), out of contour mode. -->
     <button id="rn-cycle" class="rn-btn" data-bb="nextTrack" style="display:none" title="Next track"><img class="rn-ic" src="/icons/ABLineCycle.png" alt="Next track"></button>
     <button id="rn-cycleback" class="rn-btn" data-bb="nextTrack" style="display:none" title="Previous track"><img class="rn-ic" src="/icons/ABLineCycleBk.png" alt="Previous track"></button>
+    <button id="rn-alllines" class="rn-btn" data-bb="allLines" style="display:none" title="Show all lines: tap one to pick it"><img class="rn-ic" src="/icons/AllLines.png" alt="Show all lines"></button>
     <button id="rn-autotrack" class="rn-btn" data-bb="autoTrack" style="display:none" title="Auto track: pick the closest track"><img id="rn-autotrack-i" class="rn-ic" alt="Auto track"></button>
     <button id="rn-manual" class="rn-btn"><img id="rn-manual-i" class="rn-ic" alt="Manual"></button>
     <button id="rn-auto" class="rn-btn"><img id="rn-auto-i" class="rn-ic" alt="Sections"></button>
@@ -2460,6 +2463,7 @@
   <script src="/js/vt.js"></script>
   <script src="/js/web-cards.js"></script>
   <script src="/js/map-draw.js"></script>
+  <script src="/js/all-lines.js"></script>
   <script src="/js/work-textures.js"></script>
   <script src="/js/map-layers.js"></script>
   <script src="/js/fps-test.js"></script>

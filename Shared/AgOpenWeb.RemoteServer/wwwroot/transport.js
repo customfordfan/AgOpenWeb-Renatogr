@@ -70,7 +70,7 @@ window.RemoteTransport = {
     window.addEventListener('offline', () => note('the device is offline'));
     window.addEventListener('online', () => note('the device is online'));
 
-    const TYPE = { SCENE: 1, TICK: 2, COVERAGE_INIT: 3, COVERAGE_CELLS: 4, STATUS: 5, CONTROL_STATE: 6, HELLO: 7, CONFIG: 8, PROFILES: 9, WIZARD: 10, NTRIP_PROFILES: 11, FIELD_OPS: 12, AGSHARE: 13, APP_INFO: 14, FIELD_TOOLS: 15, RECORDED_PATH: 16, BOUNDARY: 17, SOUND: 18, PONG: 19, COVERAGE_EDGE: 20, VIEW_PREFS: 21, PROMPT: 22, TOAST: 23, DRIVE_PICK: 24, HW_MSG: 25, VT: 26, VT_IMAGE: 27, NTRIP_MOUNTPOINTS: 28, WEB_CARDS: 29, HAND_TESTS: 100 /* fork only */, GPS_OUT: 101 /* fork only */ };
+    const TYPE = { SCENE: 1, TICK: 2, COVERAGE_INIT: 3, COVERAGE_CELLS: 4, STATUS: 5, CONTROL_STATE: 6, HELLO: 7, CONFIG: 8, PROFILES: 9, WIZARD: 10, NTRIP_PROFILES: 11, FIELD_OPS: 12, AGSHARE: 13, APP_INFO: 14, FIELD_TOOLS: 15, RECORDED_PATH: 16, BOUNDARY: 17, SOUND: 18, PONG: 19, COVERAGE_EDGE: 20, VIEW_PREFS: 21, PROMPT: 22, TOAST: 23, DRIVE_PICK: 24, HW_MSG: 25, VT: 26, VT_IMAGE: 27, NTRIP_MOUNTPOINTS: 28, WEB_CARDS: 29, HAND_TESTS: 100 /* fork only */, GPS_OUT: 101 /* fork only */, ALL_LINES: 102 /* fork only */ };
     const td = new TextDecoder();
 
     function decode(buffer) {
@@ -432,6 +432,15 @@ window.RemoteTransport = {
           let go = null;
           try { go = JSON.parse(str()); } catch (e) { console.warn('gps out frame', e); }
           if (go) handlers.onGpsOut && handlers.onGpsOut(go);
+          break;
+        }
+        case TYPE.ALL_LINES: { // fork only: every saved line, for the show-all-lines view
+          const n = i32(); const lines = new Array(n);
+          for (let k = 0; k < n; k++) {
+            const index = i32(), name = str(), type = i32(), visible = !!u8(), active = !!u8();
+            lines[k] = { index, name, type, visible, active, points: pts() };
+          }
+          handlers.onAllLines && handlers.onAllLines(lines);
           break;
         }
         case TYPE.NTRIP_MOUNTPOINTS: {

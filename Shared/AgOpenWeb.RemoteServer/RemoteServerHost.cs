@@ -74,6 +74,13 @@ public sealed class RemoteServerHost
         _ = _ws?.BroadcastAsync(WireCodec.EncodeToast(message));
     }
 
+    /// <summary>Send every saved line to the screens (fork only, <c>lines.request</c>): the "show all lines" view.</summary>
+    public void SendAllLines()
+    {
+        if (_broadcaster is null) return;
+        _ = _ws?.BroadcastAsync(WireCodec.EncodeAllLines(_broadcaster.Projector.BuildAllLines()));
+    }
+
     /// <summary>List the Import folder for the pickers, in the background (<c>import.scan</c>);
     /// a new listing goes out in the next FieldOps frame.</summary>
     public void RequestImportScan() => _broadcaster?.Projector.ImportScan.Request();

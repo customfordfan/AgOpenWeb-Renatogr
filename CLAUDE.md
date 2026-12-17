@@ -2043,6 +2043,22 @@ line is the same. `GoAroundSpeed`'s model of Pure Pursuit is cautious for a fron
 AB line no tree bends, a rear or trailed implement) is steered by Pure Pursuit as before. `FrontToolFollowerEnabled`
 (on) is there for the tests that compare the two. Tests: `FrontToolFollowerTests`, `FrontToolFollowerUnitTests`.
 
+## Show all lines
+The right bar's *Show all lines* button (`#rn-alllines`, `js/all-lines.js`, a Bar Buttons entry `allLines`; fork only; T asked
+17 Dec 2026) shows every saved AB line and curve of the field at any zoom, each as recorded (no offset pass), so a screen
+zoomed out can pick any line by a tap. Pressing it sends `lines.request`; the host answers every screen with the AllLines frame
+(type 102, `WireCodec.EncodeAllLines`, `SceneProjector.BuildAllLines`: every guidance track, hidden ones too, never a recorded
+path or contour strip, the index the field list's, as `track.select` takes) and the page then draws them
+(`drawAllLinesSk`: the shown ones in one path, hidden ones grey and dashed in another, the picked one thick yellow, so 20 long
+curves are three strokes; drawn from `drawnPts`' copy, an AB line from `extendAbLine`). A tap picks the nearest line within
+32 px on the screen (`allLinesTap`, hidden ones too), and a box names it: *Use line*, or *Unhide and use* for a hidden one, and
+*Cancel* (the highlight goes, the view stays). Use sends `track.pickAny|index[,1]`: the host shows a hidden line when asked, then
+chooses it as the Tracks list does (`SelectTrackAt`). **Only with AutoSteer off**: with it on, `lines.request` and
+`track.pickAny` are both refused with the toast "Turn AutoSteer off to pick a line" and nothing changes; the view also closes when
+AutoSteer goes on, the field changes or the screen loses control. The button shows with any line in the field, outside contour.
+Speed (a field of 20 curves of 2,000 points and 6 AB lines, headless Chromium on SwiftShader, the CPU drawing worst case):
+24 frames a second with the view off, 21 on, 18 to 21 zoomed out. Tests: `AllLinesTests`, `BarButtonsPageTests`.
+
 ## Going around obstacles
 Inner boundaries chosen as *Go around* (`ObstacleAction.GoRound`) bend the pass round them
 (`ObstacleDetour` in `Services/Track`). Each is grown by half the implement (and its offset, or half

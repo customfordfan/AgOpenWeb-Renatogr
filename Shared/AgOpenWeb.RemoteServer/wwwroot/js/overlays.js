@@ -1024,7 +1024,7 @@ const RN = {
   autoI: document.getElementById('rn-auto-i'), youturnI: document.getElementById('rn-youturn-i'),
   isobus: document.getElementById('rn-isobus'), isobusI: document.getElementById('rn-isobus-i'),
   cycle: document.getElementById('rn-cycle'), cycleBack: document.getElementById('rn-cycleback'),
-  autoTrack: document.getElementById('rn-autotrack'), autoTrackI: document.getElementById('rn-autotrack-i'),
+  allLines: document.getElementById('rn-alllines'), autoTrack: document.getElementById('rn-autotrack'), autoTrackI: document.getElementById('rn-autotrack-i'),
   steerI: document.getElementById('rn-steer-i'), readonly: document.getElementById('rn-readonly'),
 };
 // Swap an icon only when it actually changes (no per-frame churn).
@@ -1052,6 +1052,8 @@ function renderRightNav() {
   const activeName = tick.activeTrackName || '';
   const showPick = (visible.length > 1 || (visible.length === 1 && !activeName)) && !op.contour;
   for (const b of [RN.cycle, RN.cycleBack, RN.autoTrack]) b.style.display = showPick ? '' : 'none';
+  RN.allLines.style.display = tl.length > 0 && !op.contour ? '' : 'none'; // show all lines (fork): js/all-lines.js
+  allLinesWatch(op);
   rnIcon(RN.autoTrackI, tick.tools && tick.tools.autoTrack ? 'AutoTrack.png' : 'AutoTrackOff.png');
   // Name and "n/total" after a cycle tap, like AgOpenGPS's guidance-line label.
   if (activeName !== rnLastTrack) {

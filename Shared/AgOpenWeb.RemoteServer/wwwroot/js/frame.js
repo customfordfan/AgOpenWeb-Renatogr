@@ -57,6 +57,7 @@ function renderSkia(canvas, rp) {
     drawActiveAbPointsSk(canvas);
     drawFlagsSk(canvas, scene.flags);
   }
+  drawAllLinesSk(canvas); // show all lines (fork): js/all-lines.js
   drawRecordingMarkersSk(canvas); // live recorded-path dots (independent of the Scene)
   drawBoundaryRecordingSk(canvas); // live drive-around boundary line + dots
   drawSatBoundarySk(canvas); // live boundary-on-satellite polygon being drawn

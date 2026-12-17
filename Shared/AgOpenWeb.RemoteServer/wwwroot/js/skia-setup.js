@@ -223,6 +223,9 @@ function buildSkPaints() {
     // Out of bounds (#494, AgOpenGPS CFence / OpenGL.Designer): every boundary thick and red,
     // and an orange frame round the map.
     boundaryOut: mk('rgb(242,64,64)', 6), outFrame: mk('rgb(255,168,84)', 8),
+    // Show all lines (fork only): every saved line, hidden ones grey and dashed, the picked one thick yellow, fixed widths (px).
+    allLines: mk('rgb(90,200,255)', 3), allLinesShadow: mk('rgba(0,0,0,0.55)', 6),
+    allLinesHidden: mk('rgba(170,170,170,0.85)', 2, [8, 6]), allLinesPick: mk('rgb(255,226,60)', 6),
     track: mk('#ffd24a', 4), reference: mk('rgb(180,100,255)', 5, [9, 7]),
     guidance: mk('rgb(252,86,186)', 5), guidanceOutline: mk('rgb(0,0,0)', 15), uturn: mk('rgb(77,242,77)', 5), next: mk('rgb(0,200,200)', 4),
     entryOffer: mk('rgb(77,242,77)', 5, [10, 8]), // the way to the start of the pass, offered (fork only)
