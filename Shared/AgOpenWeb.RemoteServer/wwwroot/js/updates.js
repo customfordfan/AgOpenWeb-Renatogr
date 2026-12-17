@@ -1,0 +1,125 @@
+// AgOpenWeb
+// Copyright (C) 2026 AgOpenWeb Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The app menu's Check for Updates (fork only). Nothing is looked up by itself: Check asks the host, which
+// asks GitHub for the "beta" and "stable" releases and says which hold something new; Update on one downloads
+// it, checks it and swaps the program's files (UpdateService). The page only asks /update/status every
+// second while the panel is open and sends the two commands; it holds no rule of its own.
+
+const Updates = (() => {
+  let last = null, timer = null, askedError = '';
+
+  const NAMES = { beta: tr('Beta'), stable: tr('Stable') };
+
+  async function poll() {
+    try {
+      const res = await fetch('/update/status', { cache: 'no-store' });
+      if (res.ok) last = await res.json();
+    } catch (_) { /* host busy: the next poll */ }
+    render();
+  }
+
+  async function post(path) {
+    try {
+      const res = await fetch(path + (path.includes('?') ? '&' : '?') + 'client=' + encodeURIComponent(myClientId || ''), { method: 'POST' });
+      if (res.status === 403) return tr('View only: another screen has control');
+      if (!res.ok) return tr('The host did not answer.');
+      return (await res.json()).error || '';
+    } catch (_) { return tr('The host did not answer.'); }
+  }
+
+  function mb(bytes) { return (bytes / 1048576).toFixed(0) + ' MB'; }
+
+  function relationText(c) {
+    switch (c.relation) {
+      case 'NotPublished': return tr('Nothing has been published here yet.');
+      case 'Same': return tr('You have this version.');
+      case 'Older': return tr('Your version already has everything in this one.');
+      case 'Failed': return c.error || tr('Could not be checked.');
+      case 'Different': return tr('A different build from yours. Installing it replaces yours.');
+      default: return tr('A newer version is available.');
+    }
+  }
+
+  function render() {
+    const panel = document.getElementById('updates');
+    if (!panel.classList.contains('open')) return;
+    const s = last;
+    document.getElementById('up-version').textContent = s
+      ? tr('You have version {v}', { v: s.version + (s.commit ? ' (' + s.commit.slice(0, 7) + ')' : '') }) : '';
+    document.getElementById('up-unsupported').style.display = s && !s.supported ? '' : 'none';
+    const busy = !!s && s.state !== 'idle' && s.state !== 'failed';
+    const canAsk = !!s && s.supported && iHoldControl;
+    const check = document.getElementById('up-check');
+    check.disabled = !canAsk || busy;
+    let text = askedError;
+    if (s && s.message) text = s.message;
+    if (!s || !s.supported) text = text || '';
+    else if (!iHoldControl) text = tr('View only: another screen has control');
+    document.getElementById('up-status').textContent = text;
+    const bar = document.getElementById('up-bar');
+    bar.style.display = s && s.state === 'downloading' ? '' : 'none';
+    document.getElementById('up-barfill').style.width = (s ? s.percent : 0) + '%';
+
+    const list = document.getElementById('up-list');
+    list.replaceChildren();
+    if (!s) return;
+    for (const c of s.channels) {
+      const row = document.createElement('div');
+      row.style.marginTop = '12px';
+      const head = document.createElement('div');
+      head.className = 'cfg-label';
+      head.textContent = NAMES[c.channel] || c.channel;
+      row.append(head);
+      const note = document.createElement('div');
+      note.className = 'sa-hint';
+      note.textContent = relationText(c) + (c.name ? ' ' + c.name + (c.size ? ' · ' + mb(c.size) : '') : '');
+      row.append(note);
+      if (c.relation === 'Newer' || c.relation === 'Different') {
+        const b = document.createElement('button');
+        b.className = 'fo-btn';
+        b.style.marginTop = '6px';
+        b.textContent = c.relation === 'Newer' ? tr('Update to this {name} version', { name: NAMES[c.channel] || c.channel })
+                                               : tr('Install this {name} version', { name: NAMES[c.channel] || c.channel });
+        b.disabled = !canAsk || busy;
+        b.addEventListener('pointerdown', e => { e.stopPropagation(); install(c.channel); });
+        row.append(b);
+      }
+      list.append(row);
+    }
+  }
+
+  async function install(channel) {
+    showConfirm(tr('Update AgOpenWeb'),
+      tr('The program will close and open again by itself. Make sure AutoSteer is off and nothing is being worked.'),
+      async () => {
+        askedError = await post('/update/install?channel=' + channel);
+        poll();
+      });
+  }
+
+  async function check() {
+    askedError = await post('/update/check');
+    poll();
+  }
+
+  function start() {
+    last = null; askedError = '';
+    poll();
+    clearInterval(timer);
+    timer = setInterval(() => {
+      if (!document.getElementById('updates').classList.contains('open')) { clearInterval(timer); timer = null; return; }
+      poll();
+    }, 1000);
+  }
+
+  LN_NAV_PANELS.push('updates');
+  document.getElementById('updates').addEventListener('pointerdown', e => e.stopPropagation());
+  document.getElementById('up-check').addEventListener('pointerdown', e => { e.stopPropagation(); check(); });
+  document.getElementById('fm-updates').addEventListener('pointerdown', e => {
+    e.stopPropagation();
+    lnOpen('updates', 'ln-filemenu', start);
+  });
+  return { render };
+})();

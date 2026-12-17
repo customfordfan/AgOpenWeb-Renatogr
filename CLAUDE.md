@@ -2084,6 +2084,18 @@ made), `UTurnSkipKeptPerFieldTests` and `SimulatorTimeLapseTests` (switched off:
 and for the U-turn tab `TeardropTurnPlanTests`, `FrontToolTurnPlanTests`, `TrailedToolTurnPlanTests`, `HeadlandGapCrossingTests`,
 `LineEntryPipelineTests`, `NearestOpenPassEntryTests` and `HeadlandWayPipelineTests` (each `Switched_off_...`: the official app's).
 
+## Check for updates (Windows)
+File / Application Menu › *Check for Updates* (fork only; T asked 17 Dec 2026; no automatic check, no Fork Extras switch).
+`UpdateService` (`Services/Update`, registered in `BackendServices`; its class comment states the thread) asks GitHub for the
+`beta` and `stable` releases only when the button is pressed (`/update/status`, `/update/check`, `/update/install`; control
+needed to change anything), tells each as newer, same, older, different or not published (GitHub's compare of the two commits),
+downloads the Windows zip of the one picked, checks its SHA-256 against the `digest` GitHub keeps (no digest, never offered),
+unpacks it safely and starts `apply-update.ps1` (`UpdateScript`), which waits for the program to end, backs the program folder
+up, lays the new files over it, starts the new version and puts the backup back if its page does not answer in 40 s. Only the
+Windows launcher gives the service an exit (`WebViewLauncher.CloseForUpdateAsync`); refused with AutoSteer on. `publish = stable`
+in `build-deploy-bundles.yml` refreshes the rolling `stable` release. Docs/UPDATES.md. Tests: `UpdateRulesTests`, `UpdateServiceTests`.
+The helper script is untested on a real Windows PC.
+
 ## The fork's name
 The app says it is Renato's fork (renatorgr/AgOpenWeb): once open, nothing in it told the fork's build from the official
 one, where About showed only the version and the commit (Renato, 9 Dec 2026). About has *Fork: renatorgr/AgOpenWeb

@@ -61,6 +61,17 @@ public static partial class RemoteServerWiring
             operatorLog.Told += implementGpsTold.Told;
         LogDialogAlreadyUp(vm, operatorLog);
 
+        // The app menu's "Check for updates" (fork only): the page asks the server's /update routes, the service looks
+        // on GitHub and swaps the files; it waits while AutoSteer is on, as it closes the program. Only a head with a
+        // window that can close itself (the Windows launcher) gives the service its exit.
+        if (services.GetService<AgOpenWeb.Services.Update.UpdateService>() is { } updates)
+        {
+            // IsAutoSteerEngaged is a flag the host loop writes; read here from a web-server thread, a moment old at worst.
+            updates.BlockedReason = () => vm.IsAutoSteerEngaged ? AgOpenWeb.Services.Update.UpdateRules.WhyNotNow(true) : "";
+            updates.Port = () => server.Port;
+            server.Updates = updates;
+        }
+
         // Alert sounds play on the CLIENT, not the host (a headless box has no speaker).
         // The gating-aware WebClientAudioService raises an effect; forward it to clients.
         if (services.GetService<IAudioService>() is AgOpenWeb.Services.Audio.WebClientAudioService audio)

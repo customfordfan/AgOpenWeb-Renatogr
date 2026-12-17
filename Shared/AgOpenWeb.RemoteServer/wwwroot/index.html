@@ -1522,6 +1522,7 @@
     <div class="fo-grid">
       <button class="fo-btn" id="fm-language">Language</button>
       <button class="fo-btn" id="fm-reset">Reset All Settings</button>
+      <button class="fo-btn" id="fm-updates">Check for Updates</button>
     </div>
     <div class="cfg-label" style="margin-top:10px">App Configuration</div>
     <div class="fo-grid">
@@ -1956,6 +1957,18 @@
     <div id="bb-off" class="sa-hint bb-off">Fork Extras › Buttons hidden on the Bar Buttons page is off: every button shows.</div>
     <div id="bb-list"></div>
     <div class="fo-grid" style="margin-top:10px"><button class="fo-btn" id="bb-showall">Show All</button></div>
+  </div>
+  <!-- Check for Updates (fork only, js/updates.js): looks on GitHub only when the button is pressed, then offers the beta
+       and the stable release when either holds something new, and installs the one picked. Windows program window only. -->
+  <div id="updates" class="ln-panel sa-panel">
+    <div class="ln-hdr"><button class="ln-x fm-back" title="Back">←</button><span class="ln-hdr-title">Check for Updates</span><button class="ln-x ln-closex" title="Close">✕</button></div>
+    <div id="up-version" class="sa-hint"></div>
+    <div id="up-unsupported" class="sa-hint" style="display:none">Updating from here works only in the Windows program window. On other devices, download the new version by hand.</div>
+    <div class="fo-grid" style="margin-top:10px"><button class="fo-btn" id="up-check">Check for Updates</button></div>
+    <div id="up-status" class="sa-hint" style="margin-top:8px"></div>
+    <div id="up-bar" style="display:none;height:8px;border:1px solid var(--border);border-radius:4px;margin-top:6px"><div id="up-barfill" style="height:100%;width:0;background:#39FF6A"></div></div>
+    <div id="up-list"></div>
+    <div class="sa-hint" style="margin-top:10px">Your fields, vehicles, tools and settings are kept. The program closes and opens again by itself. If the new version does not start, the old one is put back.</div>
   </div>
   <!-- Language picker. -->
   <div id="language" class="ln-panel fm-panel">
@@ -2608,6 +2621,7 @@
   <script src="/js/hand-tests.js"></script>
   <script src="/js/fork-extras.js"></script>
   <script src="/js/bar-buttons.js"></script>
+  <script src="/js/updates.js"></script>
   <script src="/js/wizards.js"></script>
   <script src="/js/control.js"></script>
   <script src="/js/projection.js"></script>
