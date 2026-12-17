@@ -170,13 +170,15 @@ public class ForkExtrasTests
     }
 
     [Test]
-    public void A_report_goes_to_Renatos_service_only_with_the_bug_report_extra_on()
-    {
-        Assert.That(ForkExtras.OwnerOf("app.bugReport.sendFork"), Is.EqualTo(ForkExtra.BugReport));
-        Assert.That(ForkExtras.Takes("app.bugReport.sendFork", ForkExtra.BugReport), Is.False);
-        Assert.That(ForkExtras.Takes("app.bugReport.sendFork", ForkExtra.SteerTests), Is.True, "another extra off");
-        foreach (var cmd in new[] { "app.bugReport", "app.bugReport.send" })
-            Assert.That(ForkExtras.Takes(cmd, ForkExtra.BugReport), Is.True, cmd + ": the official app's");
+    public void A_report_goes_to_Renatos_service_with_the_bug_report_extra_on_or_off()
+    {   // The official maintainers' service takes reports only from builds of the official repository (Chris,
+        // 17 Dec 2026), so with the extra off Send Report still goes to Renato's version's own service: no report
+        // command belongs to the extra (the host refuses the official one itself, BugReportRemote.NotForOfficial).
+        foreach (var cmd in new[] { "app.bugReport", "app.bugReport.send", "app.bugReport.sendFork" })
+        {
+            Assert.That(ForkExtras.OwnerOf(cmd), Is.EqualTo(ForkExtra.None), cmd);
+            Assert.That(ForkExtras.Takes(cmd, ForkExtra.BugReport), Is.True, cmd);
+        }
     }
 
     [Test]

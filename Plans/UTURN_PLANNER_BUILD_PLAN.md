@@ -210,6 +210,30 @@ What changed from the spike, each for a reason:
   spike took the shorter of the landing room and what the pass driven had.
 - *A reading may be 0.1 m short of the U-turn distance* (`TurnSearch.Give`, the spike's margin):
   a turn begins and lands on the turn line itself, and the grid reads centimetres either side.
+- *A pass that runs along the turn line is on it* (`PassTable.OnTurnLine`, half of that give): a track
+  made of an edge of the field with a tool twice the U-turn distance wide has its first pass on the
+  turn line itself. Read a centimetre or two outside it, 0.8 m of 300 m was a stretch and the pass
+  along the edge was never turned onto (a bug report of 15 Dec 2026). A pass that crosses the line
+  ends where it crosses; one that leaves it at under 3 degrees is on it a metre or two more (4 of
+  the corpus's 7,228 ends).
+- *Round an obstacle every metre of the turn costs alike*: a metre near the fence is the cheap one
+  for a turn at the end of a pass, and an obstacle with one side near the fence was gone round by
+  that side, 151 m where the other is 96 m (the same bug report).
+- *The ways round one obstacle are on one line* (`TurnSearch.Round`): each pass an obstacle cuts was
+  searched on its own, and beside the obstacle the lines lay metres apart, one cutting back sooner
+  than the next (the same bug report). A pass follows the way round of the pass beside it whose gap
+  at the obstacle is wider (`WiderBeside`), with its own short curves onto that line and off it; the
+  widest has the search's own. The search's own is kept too where it is the better by more than a
+  tenth (`KeptLineWorth`: the other side of the obstacle, where the next line begins) or leaves 2 m
+  less of the pass unworked (`KeptLineGivesUp`). Which pass follows which is the field's, so the
+  answer does not depend on what was asked before; each way of driving has its line (one driven
+  backwards did not fit). `SearchOptions.KeptLines` off gives each pass its own search, for a sweep.
+  A pass's answer needs the way round of the pass it follows, and that one the next: asked all at
+  once, one ask in a hundred of the corpus's 39,662 waited over 2 s and the longest 35 s (4 s
+  before). So a turn the tractor waits on (`TurnTable.Search`, `TurnRequest.KnownLinesOnly`) follows
+  a line only where it is known already, and is kept as a quick turn is; the filling of the table
+  settles the lines with nothing waiting on it. The longest wait is then 4 s as before, and the
+  turns settled are the same.
 
 **The two long turns of the round, run again as unit tests on their fields.**
 - *Olival, pass 3 onto 4* (the round: 133 m, "16 m the wrong way, then 85 m across worked

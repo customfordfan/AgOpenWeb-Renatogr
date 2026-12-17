@@ -23,8 +23,8 @@ namespace AgOpenWeb.Models.Sections;
 /// whole, with nothing of the speeds from before it (until then those are told, at most a sample's time). Ours: the
 /// first sample is taken whole (AgOpenGPS's average starts at 0 and takes a second or two to come up to the speed, its
 /// first seconds standing reading 0), so the speed told is never under <see cref="MinMps"/> once a sample is taken; a
-/// look that is no number, or no sections or no pose, tells 0 until the next samples (<see cref="Reset"/>). Fork only:
-/// official AgOpenWeb sends the tractor's speed in km/h × 10 in both bytes.
+/// look that is no number, or no sections or no pose, tells 0 until the next samples (<see cref="Reset"/>). Before
+/// this, both bytes were the tractor's speed in km/h × 10 (#1094).
 ///
 /// <para><b>Thread:</b> the control tick's (<c>ControlTick</c>), which owns it and runs one tick at a time;
 /// <see cref="LeftMps"/> and <see cref="RightMps"/> are read on that tick and handed to AutoSteer's state.</para>
