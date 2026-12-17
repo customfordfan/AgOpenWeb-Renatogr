@@ -420,7 +420,7 @@ Phase 7 of the passive implement steering plan: the planner learns the ground as
   last second (`TractorSlipReader`: its travel against its heading, from its own fixes), less what physics gives and
   less its slow part (a 30 s mean: a side pull, a bias of the model), and kept where it was as a push on the field (1 m
   cells; read by a pass the other way with its own right, so a push downhill stays downhill). Readings are taken only
-  with a good fix, the wheels off their lock, forward above 1 m/s and not in the first second of a turn. Soil changes:
+  with a good fix, the wheels off their lock, forward above 0.5 m/s and not in the first second of a turn. Soil changes:
   a reading's weight halves every 6 hours and it is not read after 20 (T, 8 Dec 2026: "It could rain overnight, and the
   next day conditions would be completely different"; one setting, `SlipMemory.HalfLifeHours`, to give it more weight
   if field testing shows it pays). The estimator and the planner's rollouts get the push under each trailed body (the

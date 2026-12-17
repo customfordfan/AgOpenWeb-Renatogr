@@ -31,7 +31,7 @@ public sealed record MemoryGainState(double Gain, double[] Scores, int Replays)
 /// physics, and comes back to 0 when physics does better. Outside its experience (no memory near, the data gates shut)
 /// nothing is learned and the gain in use stays.</para>
 ///
-/// <para>Data gates: a good fix (RTK), the wheels off their lock, forward above 1 m/s, the tractor within
+/// <para>Data gates: a good fix (RTK), the wheels off their lock, forward above 0.5 m/s, the tractor within
 /// <see cref="MaxOffPlanM"/> of its plan, and not the first second of a turn, over the whole replay. A replay where the
 /// memory under the implement is too small to tell the candidates apart is not counted.</para>
 ///

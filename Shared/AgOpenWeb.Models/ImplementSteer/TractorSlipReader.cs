@@ -33,7 +33,7 @@ public sealed class TractorSlipReader
     public double WindowSeconds { get; }
 
     /// <summary>Under this speed nothing is read (m/s).</summary>
-    public const double MinSpeed = 1.0;
+    public const double MinSpeed = 0.5;
 
     public void Reset() { _head = -1; _count = 0; }
 

@@ -36,7 +36,7 @@ public sealed class TerrainMapCheck
     /// <summary>Simulator-only.</summary>
     public const double Seconds = 3.0;
     public const double MarkRadiusM = 3.0;
-    public const double MinSpeed = 1.0;
+    public const double MinSpeed = 0.5;
 
     private readonly (double E, double N)[] _spell = new (double, double)[4096];
     private int _spellCount, _spellHead = -1;
