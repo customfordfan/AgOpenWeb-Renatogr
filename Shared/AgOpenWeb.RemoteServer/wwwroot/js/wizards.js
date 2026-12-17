@@ -402,6 +402,8 @@ function renderSettings() {
     if (asPanel.classList.contains('open')) populateAutoSteer(false);
     if (document.getElementById('viewsettings').classList.contains('open')) renderViewSettings();
   }
+  // The implement GPS antenna's measures (Tool › Hitch) ride the Status frame.
+  if (tcPanel.classList.contains('open')) renderToolImplAntenna();
   // AutoSteer live telemetry rides every status frame (not just config changes).
   if (asPanel.classList.contains('open')) renderAutoSteerLive();
   // Smart-WAS stats refresh while its modal is open.

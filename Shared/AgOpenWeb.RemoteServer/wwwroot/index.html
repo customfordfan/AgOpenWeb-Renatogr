@@ -617,6 +617,20 @@
             <label>Implement length (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="tool.length" type="number" step="0.01">
           </div>
         </div>
+        <!-- The implement GPS's antenna (fork only): kept with the other implement measures, in the units chosen for the app. Shown
+             only with Implement GPS on in Network IO. Its values come on the Status frame (implementGps), not the Config frame. -->
+        <div id="tc-ia" hidden>
+          <div class="cfg-label">Implement GPS antenna</div>
+          <div class="vc-fieldcol">
+            <label>Antenna height (<span class="u" data-unit="m"></span>)</label><input class="ia-num" id="tc-ia-h" data-unit="m" type="number" step="0.01" min="0" max="6" inputmode="decimal">
+            <label>Antenna right of centre (<span class="u" data-unit="m"></span>)</label><input class="ia-num" id="tc-ia-r" data-unit="m" type="number" step="0.01" min="-10" max="10" inputmode="decimal">
+            <div class="sa-hint">The position antenna: its height over the ground, and how far right of the implement's centre line it is (left: a minus). A dual's first antenna is on the right.</div>
+            <div id="tc-ia-bbox" hidden>
+              <label>Antenna behind the tool's hitch (<span class="u" data-unit="m"></span>)</label><input class="ia-num" id="tc-ia-b" data-unit="m" type="number" step="0.01" min="0" max="30" inputmode="decimal">
+              <div class="sa-hint" id="tc-ia-b-hint"></div>
+            </div>
+          </div>
+        </div>
       </div>
       <div id="tcs-timing" class="cfg-body" data-strip="tc-sub" hidden>
         <div class="cfg-diaggrid">
@@ -1101,17 +1115,7 @@
       <div class="nio-ntstatus" id="nio-impl-status"></div>
       <div class="nio-warn" id="nio-impl-why" hidden></div>
       <div class="sa-hint" id="nio-impl-lines" style="white-space:pre-line;overflow-wrap:anywhere;margin:4px 0 8px"></div>
-      <div class="nio-row2">
-        <div class="nio-fld"><label>Antenna height (m)</label><input class="cfg-num nio-tx" id="nio-impl-h" type="number" step="0.01" min="0" max="6"></div>
-        <div class="nio-fld"><label>Antenna right of centre (m)</label><input class="cfg-num nio-tx" id="nio-impl-r" type="number" step="0.01" min="-10" max="10"></div>
-      </div>
-      <div class="sa-hint">The position antenna: its height over the ground, and how far right of the implement's centre line it is (left: a minus). A dual's first antenna is on the right.</div>
-      <div id="nio-impl-tbt" hidden>
-        <div class="nio-row2">
-          <div class="nio-fld"><label>Antenna behind the tool's hitch (m)</label><input class="cfg-num nio-tx" id="nio-impl-b" type="number" step="0.01" min="0" max="30"></div>
-        </div>
-        <div class="sa-hint" id="nio-impl-b-hint">A tow-between tool: from the tool's hitch on the cart back to the antenna, along the tool's centre line. With the cart's length (Tool › Hitch) it places the cart and the tool.</div>
-      </div>
+      <div class="sa-hint">The antenna's height, its place right of the implement's centre line and (trailed or tow-between) behind the hitch are set in Tool › Hitch › Implement GPS antenna.</div>
       <label class="nio-bcrow" title="When the roll shown is to the wrong side on a slope">
         <input type="checkbox" class="nio-chk" id="nio-impl-inv" data-key="conn.implementGpsRollInvert">
         <span class="nio-mod">Invert roll</span>

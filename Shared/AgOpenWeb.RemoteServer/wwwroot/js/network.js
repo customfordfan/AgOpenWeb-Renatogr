@@ -129,11 +129,37 @@ function renderGpsOut(s) {
 // ---- A GPS on a trailed implement (fork only): an AiO board in its Implement role sends its positions to UDP 9990.
 // The host puts each beside the tractor's fix of the same instant and works out where the implement really is
 // (ImplementGpsService); here its numbers and its own measures. The map draws it (implementGpsSk). ----
-const nioImplH = document.getElementById('nio-impl-h'), nioImplR = document.getElementById('nio-impl-r');
-const nioImplB = document.getElementById('nio-impl-b');
-for (const [el, key] of [[nioImplH, 'conn.implementGpsAntennaHeight'], [nioImplR, 'conn.implementGpsAntennaRight'],
-  [nioImplB, 'conn.implementGpsAntennaBehindHitch']])
-  el.addEventListener('change', () => { const v = parseFloat(el.value); if (Number.isFinite(v)) cfgSend(key, String(v)); });
+// The antenna's measures (height, right of centre, behind the hitch) live with the implement's other settings, Tool ›
+// Hitch (#tc-ia, below): shown and sent in the units the app is set to, stored in metres.
+const iaH = document.getElementById('tc-ia-h'), iaR = document.getElementById('tc-ia-r'), iaB = document.getElementById('tc-ia-b');
+for (const [el, key] of [[iaH, 'conn.implementGpsAntennaHeight'], [iaR, 'conn.implementGpsAntennaRight'],
+  [iaB, 'conn.implementGpsAntennaBehindHitch']]) {
+  el.addEventListener('change', () => { const v = readUnitInput(el); if (Number.isFinite(v)) cfgSend(key, String(v)); });
+}
+// Switching Implement GPS on reminds the operator to give the antenna's measures (the box is not asked when it goes off).
+document.getElementById('nio-impl-on').addEventListener('change', e => {
+  if (!e.target.checked || !iHoldControl) return;
+  showConfirm(tr('Implement GPS: set the antenna measures'),
+    tr('Now go to Tool settings › Hitch and enter the implement antenna\'s height, its distance right of the centre line and, for a trailed or tow-between tool, its distance behind the hitch. Steering for the implement needs them.'),
+    openImplAntennaSettings, null, tr('Open Tool settings'), tr('Later'));
+});
+function openImplAntennaSettings() {
+  lnOpen('toolcfg', 'ln-vehicle', () => populateToolCfg(true));
+  const hitch = document.querySelector('#toolcfg .cfg-tab[data-strip="tc-sub"][data-tab="tcs-hitch"]');
+  if (hitch) hitch.dispatchEvent(new Event('pointerdown'));
+}
+// Tool › Hitch › Implement GPS antenna, drawn every frame while the panel is open (its numbers ride the Status frame).
+function renderToolImplAntenna() {
+  const g = statusBar && statusBar.implementGps;
+  document.getElementById('tc-ia').hidden = !g;
+  if (!g) return;
+  for (const [el, v] of [[iaH, g.antennaHeight], [iaR, g.antennaRight], [iaB, g.antennaBehindHitch]])
+    if (document.activeElement !== el && Number.isFinite(v)) writeUnitInput(el, v);
+  document.getElementById('tc-ia-bbox').hidden = !g.towBetween && !g.trailed;
+  document.getElementById('tc-ia-b-hint').textContent = g.towBetween
+    ? tr('A tow-between tool: from the tool\'s hitch on the cart back to the antenna, along the tool\'s centre line. With the cart\'s length (Tool › Hitch) it places the cart and the tool.')
+    : tr('A trailed tool: from its hitch pin back to the antenna, along its centre line. Steering for the implement needs it.');
+}
 document.getElementById('nio-impl-zero').addEventListener('pointerdown', e => {
   e.stopPropagation();
   const g = statusBar && statusBar.implementGps;
@@ -324,15 +350,7 @@ function renderImplementGps(s) {
   if (g.lost > 0) lines.push(tr('{n} positions not written (too many a second, the app busy, or the disk)', { n: g.lost }));
   if (g.logFile) lines.push(tr('Written to {file} in the data folder ({n} rows)', { file: g.logFile, n: g.logRows }));
   document.getElementById('nio-impl-lines').textContent = lines.join('\n');
-  if (document.activeElement !== nioImplH) nioImplH.value = num(g.antennaHeight, 2);
-  if (document.activeElement !== nioImplR) nioImplR.value = num(g.antennaRight, 2);
-  // the antenna's place behind the tool's hitch: a tow-between tool's, and a trailed one's (steering for the implement)
-  document.getElementById('nio-impl-tbt').hidden = !g.towBetween && !g.trailed;
-  document.getElementById('nio-impl-b-hint').textContent = g.towBetween
-    ? tr('A tow-between tool: from the tool\'s hitch on the cart back to the antenna, along the tool\'s centre line. With the cart\'s length (Tool › Hitch) it places the cart and the tool.')
-    : tr('A trailed tool: from its hitch pin back to the antenna, along its centre line. Steering for the implement needs it.');
   renderImplementSteer(s, g);
-  if (document.activeElement !== nioImplB) nioImplB.value = num(g.antennaBehindHitch, 2);
   const inv = document.getElementById('nio-impl-inv');
   if (document.activeElement !== inv) inv.checked = !!g.rollInvert;
   const levelZero = document.getElementById('nio-impl-zero');
