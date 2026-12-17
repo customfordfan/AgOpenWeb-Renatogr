@@ -398,10 +398,6 @@ function renderImplementGps(s) {
     : '';
   ww.hidden = !wwText;
   ww.textContent = wwText;
-  const sections = document.getElementById('nio-impl-sections');
-  // the option as ticked (and saved), not whether it is in use: with a fixed tool it is kept and not used, and the box
-  // must still show it, and untick it
-  if (document.activeElement !== sections) sections.checked = !!g.sectionsSet;
   document.getElementById('nio-impl-sections-line').textContent = implGpsSectionsLine(g);
 }
 // Where the sections and the painted area are placed: by the implement's own GPS, going back to the model's place, or the

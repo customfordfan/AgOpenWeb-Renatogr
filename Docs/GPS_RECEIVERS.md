@@ -210,8 +210,7 @@ module's switch, it is taken from the network as it comes: with the option on, w
 about 0 across; a constant reading there is a measure to put right (*Antenna right of centre*, *Zero roll*, Tool ›
 Offset), not a slope.
 
-**Sections and painting where it really is.** *Sections and painting where it really is* (Network IO › Implement GPS,
-off by default) switches the sections and paints the area where the implement's own GPS puts it, not where the model
+**Sections and painting where it really is.** With Implement GPS on (no setting of its own since 17 Dec 2026) the app switches the sections and paints the area where the implement's own GPS puts it, not where the model
 puts it: the model's working line turned about the drawbar pin by the angle between the real implement and the model.
 It follows the implement's GPS only while both receivers are RTK fixed at the same instant and the implement is within
 15° of the model; without that for 1 s it goes back to the model's place. It moves at most 3° for each metre driven, so

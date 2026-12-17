@@ -558,7 +558,7 @@ taken out (*Antenna height*, *Antenna right of centre*, *Invert roll*, *Zero rol
 distance behind the pin (`RigGeometry.ToolBehindPivot`) along that heading, and the result is that centre against the
 model's: across (+ right), along, heading difference. A trailing tool only (not TBT, not fixed): otherwise the fixes are
 heard and written with no pose. **It changes nothing the model does**: turns still use the model, and so do sections
-and coverage unless its own option says otherwise (*Sections and painting where it really is*, below); steering the
+and coverage unless the implement's GPS is trusted, and then they follow it with no setting to switch on (*Sections and painting where it really is*, below); steering the
 tractor for the implement is a setting of its own (*Steering the tractor for the implement*, above). Upstream's *Move the
 line so the implement stays on it* is not in this fork: the passive implement steering plan's phase 1 took it out, as it
 works against the implement steering. It is drawn where it really is (the Tick ends with `ImplementPose`, relative to the model's implement
@@ -814,10 +814,11 @@ profile in use (`ConfigurationStore.ActiveToolProfileName`) forgets the tractor 
 the last profile's. Tests: `ImplementGpsServiceTests` (`Another_tool_profile_forgets_the_tractor_fixes_kept_for_pairing`).
 
 **Sections and painting where it really is** (8 Dec 2026, phase 2 of the drill GPS; Network IO › Implement GPS ›
-*Sections and painting where it really is*, `Connections.ImplementGpsSections`, `conn.implementGpsSections`, in
-AppSettings, **off by default**; fork only). The model follows the pin and never slides, so on a slope the drill sowed
-4 to 6 cm off the strip the map painted, 1 to 2 cm more a degree of roll (a tester's drill, 3 and 5 Dec 2026). With the
-option on, the control tick switches the sections and paints the coverage where the implement's own GPS puts it: both
+always on with Implement GPS on (17 Dec 2026, T: "we don't need the option"; it was `Connections.ImplementGpsSections`,
+`conn.implementGpsSections`, off by default: the setting, its tick box and its saved key are gone, a settings file still
+holding it is read as before and the key ignored; the Status frame keeps its bit 5, now always set; fork only). The model follows the pin and never slides, so on a slope the drill sowed
+4 to 6 cm off the strip the map painted, 1 to 2 cm more a degree of roll (a tester's drill, 3 and 5 Dec 2026). With
+Implement GPS on, the control tick switches the sections and paints the coverage where the implement's own GPS puts it: both
 turn about the same pin, so its working centre and heading are the model's turned about the pin
 (`IToolPositionService.HitchPosition`) by the difference of their headings (`ImplementGpsPose.HeadingDiffDeg`,
 `ImplementSectionPlacement.TurnAboutPin`, Models/GPS, pure), and `ControlTick` gives `SectionControlService.Update` that
@@ -882,7 +883,7 @@ starts and stops following (`[ImplementGps] Sections and painting by the impleme
 before (its `across_cm` is the slip it follows). Tests: `ImplementSectionPlacementTests` (Models: the rule),
 `ImplementSectionFollowerTests` (Services: followed fix by fix, a copy come late, a clock set back), `ImplementSectionsControlTickTests` (Services: the place
 given to the sections, a stale turn against a fresh one over the same metre, another tool profile, a turn back at 0 then another profile, a tool made fixed in place, a stale view, the strip painted on the real services),
-`ImplementGpsSectionsTests` (ViewModels: followed and eased, the option off, a receiver not RTK fixed, not heard, past
+`ImplementGpsSectionsTests` (ViewModels: followed and eased, Implement GPS off, a receiver not RTK fixed, not heard, past
 15°, standing, a receiver's noise standing, a jump, another field, switched off, not trailed and another implement, a
 measure taken as it comes into use, a board fix queued before it, the offset in what is told, a tractor fix of the last plane, a fix turned down, switched off and on again, the side the implement works, a fix in no plane,
 switched off with no fix coming, built without the tick's holder, a board fix heard before another field), `ImplementSectionsFrameTests`
