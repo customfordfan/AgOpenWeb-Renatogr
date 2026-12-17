@@ -463,6 +463,11 @@ window.RemoteTransport = {
               whyNot, measured, predicted, confidence, mapTrust, learnedGain, solveMs, path, average, borrowedRoll,
             };
           }
+          // The implement receiver's own fix, for its card on the top bar (fork only; the frame's last part).
+          if (o < dv.byteLength && u8() && implementGps) {
+            implementGps.latitude = f64(); implementGps.longitude = f64();
+            implementGps.altitude = f32(); implementGps.hdop = f32();
+          }
           handlers.onStatusBar && handlers.onStatusBar({
             fixQuality, fixText, age, sats, isMetric,
             gpsOk, imuOk, autoSteerOk, machineOk, imuIp, autoSteerIp, machineIp,

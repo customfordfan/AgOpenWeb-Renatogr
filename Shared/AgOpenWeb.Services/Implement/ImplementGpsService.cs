@@ -60,7 +60,8 @@ public sealed record ImplementGpsView(
     double TurnFirstDeg = double.NaN, double TurnSecondsLeft = 0, RollTurnChecks TurnChecks = RollTurnChecks.None,
     double TurnOffRoundDeg = double.NaN, double TurnApartAcrossM = double.NaN, double TurnApartAlongM = double.NaN,
     bool SectionsSet = false, bool TowBetween = false, double AntennaBehindHitch = 0,
-    double HitchAcrossM = double.NaN, double HitchAlongM = double.NaN)
+    double HitchAcrossM = double.NaN, double HitchAlongM = double.NaN,
+    double Latitude = double.NaN, double Longitude = double.NaN, double Altitude = double.NaN, double Hdop = double.NaN)
 {
     /// <summary>How sure the map is of the pose, as the Tick's <c>ImplementPose</c> says it: 0 with no pose (none heard,
     /// or with no RTK: <see cref="ImplementGpsNoPose.NotRtk"/>); 1 (drawn solid) from the tractor's fix of the same
@@ -1385,6 +1386,8 @@ public sealed class ImplementGpsService : IDisposable
             checks, live?.OffRoundDeg ?? double.NaN, live?.AcrossM ?? double.NaN, live?.AlongM ?? double.NaN,
             true,
             fitting.TowBetween, fitting.AntennaBehindHitch,
-            fresh && pose is { } hp ? hp.HitchAcrossM : double.NaN, fresh && pose is { } ha ? ha.HitchAlongM : double.NaN);
+            fresh && pose is { } hp ? hp.HitchAcrossM : double.NaN, fresh && pose is { } ha ? ha.HitchAlongM : double.NaN,
+            heard ? fix.Latitude : double.NaN, heard ? fix.Longitude : double.NaN,
+            heard ? fix.Altitude : double.NaN, heard ? fix.Hdop : double.NaN);
     }
 }

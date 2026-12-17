@@ -1421,7 +1421,7 @@ public static partial class RemoteServerWiring
                             (int)v.TurnStep, v.TurnFirstDeg, v.TurnSecondsLeft,
                             (int)v.TurnChecks, v.TurnOffRoundDeg, v.TurnApartAcrossM, v.TurnApartAlongM,
                             sv.On, sv.Following, sv.AcrossM, (int)sv.Why, v.SectionsSet,
-                            v.TowBetween, v.AntennaBehindHitch);
+                            v.TowBetween, v.AntennaBehindHitch, v.Latitude, v.Longitude, v.Altitude, v.Hdop);
                     };
                     // Steering the tractor for the implement (fork only, phase 8): its card's numbers and the predicted path.
                     if (services.GetService<AgOpenWeb.Services.Implement.ImplementSteerService>() is { } implementSteer)

@@ -46,7 +46,7 @@ public class ImplementSectionsFrameTests
         10, 3.3, 3.17, false, 0, 0, 0, double.NaN, "", 0, "ImplementGps/ImplementGps_2026-12-08.csv", 400,
         2.5, 0.75, false, 0.13, 3, true);
 
-    private static byte[] Frame(ImplementGpsDto? g) => WireCodec.EncodeStatus(Base() with { ImplementGps = g });
+    private static byte[] Frame(ImplementGpsDto? g) => ImplementGpsTowBetweenFrameTests.WithoutReceiverFix(WireCodec.EncodeStatus(Base() with { ImplementGps = g }), g != null);
 
     // what the frame's tail has after them: Smart WAS's share with a section on and samples left out, not straight and
     // for the fix (f32, i32, i32; SmartWasFrameTests)

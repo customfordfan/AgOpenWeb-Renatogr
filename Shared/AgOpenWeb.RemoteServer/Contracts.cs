@@ -485,7 +485,8 @@ public record ImplementGpsDto(
     int TurnChecks = 0, double TurnOffRoundDeg = double.NaN, double TurnApartAcrossM = double.NaN,
     double TurnApartAlongM = double.NaN,
     bool SectionsOn = false, bool SectionsByGps = false, double SectionsAcrossM = 0, int SectionsWhy = 0,
-    bool SectionsSet = false, bool TowBetween = false, double AntennaBehindHitch = 0);
+    bool SectionsSet = false, bool TowBetween = false, double AntennaBehindHitch = 0,
+    double Latitude = double.NaN, double Longitude = double.NaN, double Altitude = double.NaN, double Hdop = double.NaN);
 
 /// <summary>Tuning on the line: <c>LineTuneStage</c> (0 Idle, 1 Waiting, 2 Measuring, 3 Result,
 /// 4 Accepted, 5 Stopped, 6 Failed), whether it tunes the Stanley gains (else Steer Response),

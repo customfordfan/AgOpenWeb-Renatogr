@@ -1234,6 +1234,17 @@ public static class WireCodec
             w.Write((float)ist.AverageErrorM);
             w.Write((float)ist.BorrowedRollDeg);
         }
+        // The implement receiver's own fix for its info card on the top bar (fork only), last in the frame: u8 there
+        // (the implement GPS is on), then f64 latitude, f64 longitude, f32 altitude (m), f32 HDOP; NaN while nothing is
+        // heard. A page from before it stops reading before it.
+        w.Write((byte)(ig != null ? 1 : 0));
+        if (ig != null)
+        {
+            w.Write(ig.Latitude);
+            w.Write(ig.Longitude);
+            w.Write((float)ig.Altitude);
+            w.Write((float)ig.Hdop);
+        }
         return ms.ToArray();
     }
 
