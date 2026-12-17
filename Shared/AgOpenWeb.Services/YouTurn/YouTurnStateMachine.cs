@@ -26,7 +26,7 @@ namespace AgOpenWeb.Services.YouTurn;
 /// <see cref="YouTurnEffects"/> describing the side-effects the caller must apply
 /// (map updates, guidance state reset, status message).
 /// </summary>
-public sealed class YouTurnStateMachine
+public sealed partial class YouTurnStateMachine
 {
     // Turn-creation window: only consider creating a turn when the tractor is this far
     // from the headland (raycast distance to the turn line).
@@ -153,6 +153,9 @@ public sealed class YouTurnStateMachine
     // planned up to 2 km ahead, so one is nearly always planned: an obstacle changed to U-turn
     // or added after that was driven through, and one changed to drive through still turned.
     private long _plannedObstacleStamp;
+    // Each obstacle's own fingerprint then (ObstacleStamps), to tell the obstacles changed under the turn from the ones
+    // it was made with (ObstacleChangedUnderTurn). Fork only.
+    private long[] _plannedObstacles = Array.Empty<long>();
 
     // The steering the planned turn was made for: the U-turn radius, and the wheelbase and Max Steer Angle that
     // give the tightest turn AutoSteer steers (RadiusTighterThanSteered). A turn is planned up to 2 km ahead,
@@ -647,6 +650,7 @@ public sealed class YouTurnStateMachine
             {
                 _approachAlarmed = true;
                 effects.ApproachAlarmSound = true;
+                effects.OperatorNotice = TurnSpeed.Notice(currentPosition.Speed, _configStore.Guidance.UTurnRadius)?.Wire;
             }
 
             if (IsOnPath(turn.TurnPath, currentPosition, headingRadians))
@@ -689,7 +693,7 @@ public sealed class YouTurnStateMachine
                 else if (fromHere.Count > 2 && !YouTurnCreationService.LeavesField(fromHere, ctx.Boundary))
                 {
                     turn.TurnPath = fromHere;
-                    _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
+                    StampObstacles(ctx.Boundary);
                     _plannedSteering = _cycleSteering;
                     turn.ArcStart = null;
                     turn.YouTurnCounter = 0;
@@ -1007,7 +1011,7 @@ public sealed class YouTurnStateMachine
     }
 
     /// <summary>Heading of a curve track at its point nearest <paramref name="position"/>, radians.</summary>
-    private static double LocalCurveHeading(Models.Track.Track track, Position position)
+    internal static double LocalCurveHeading(Models.Track.Track track, Position position)
     {
         double minDistSq = double.MaxValue;
         int nearestIdx = 0;
@@ -1042,19 +1046,51 @@ public sealed class YouTurnStateMachine
     }
 
     /// <summary>
+    /// A turn the U-turn search planner made has been planned (fork only; the pipeline calls it the cycle its path is
+    /// first seen): the obstacles as they are now are the ones it was made with, for <see cref="ObstacleChangedUnderTurn"/>,
+    /// which judges an obstacle changed after that once the turn is driven, also one changed before it started. The
+    /// planner's turns are not this method's and never set the stamp, so the first of them after a field opened, or
+    /// after an obstacle was edited, was judged as one an obstacle had changed under, by this method's rules: with a
+    /// hard obstacle on the pass, AutoSteer went off with "Inner 1 changed under the turn" as the planner's way round
+    /// it began (13 Dec 2026). Stamped as it started, an obstacle edited after the turn was planned and before it
+    /// started was taken as one it was made with (Sourcery on fork #677).
+    /// </summary>
+    public void PlannerTurnPlanned(Boundary? boundary)
+    {
+        if (boundary != null) StampObstacles(boundary);
+    }
+
+    // The obstacles as they are now are the ones the planned turn was made with: their fingerprint, and each one's.
+    private void StampObstacles(Boundary? boundary)
+    {
+        _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(boundary);
+        _plannedObstacles = YouTurnCreationService.ObstacleStamps(boundary);
+    }
+
+    /// <summary>
     /// An obstacle given another choice, made hard, added or moved while a turn is being driven,
     /// with the rest of the path, or the first metres of the next pass, no longer clear of the
     /// obstacles: a turn being driven is not planned again (that could whip the steering in the
     /// arc), so the caller takes AutoSteer off with the alarm. Each change is judged once.
     /// Returns the obstacle's index in the inner boundaries, or -1.
+    /// Only the obstacles that changed are looked at (fork only, 16 Dec 2026), and those with no room to go round on
+    /// this pass (<paramref name="promoted"/>), which an edit elsewhere can make so: the others are the ones the turn was
+    /// made with. All were looked at, by this method's rules, and the search planner's way round a hard obstacle, which
+    /// keeps nearer it since official #1090 (no loop, the pass worked up to it), was judged as running into the obstacle
+    /// it goes round: an obstacle added anywhere under it took AutoSteer off naming that one, not the one added.
     /// </summary>
     public int ObstacleChangedUnderTurn(in TickContext ctx, YouTurnWorkingState turn, IReadOnlyList<int>? promoted = null)
     {
         if (!turn.IsExecuting || turn.TurnPath == null || ctx.Boundary == null) return -1;
         long stamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
         if (stamp == _plannedObstacleStamp) return -1;
-        _plannedObstacleStamp = stamp;
-        return _creation.RestOfTurnBlockedBy(turn.TurnPath, ctx.CurrentPosition, ctx.Boundary, turn.TurnAtObstacleIndex, promoted, turn.ArcStart);
+        var only = YouTurnCreationService.ChangedObstacles(ctx.Boundary, _plannedObstacles);
+        if (promoted != null)
+            foreach (int i in promoted)
+                if (!only.Contains(i)) only.Add(i);
+        StampObstacles(ctx.Boundary);
+        if (only.Count == 0) return -1;
+        return _creation.RestOfTurnBlockedBy(turn.TurnPath, ctx.CurrentPosition, ctx.Boundary, turn.TurnAtObstacleIndex, promoted, turn.ArcStart, only);
     }
 
     /// <summary>
@@ -1062,14 +1098,23 @@ public sealed class YouTurnStateMachine
     /// a new line (fork only): <see cref="YouTurnCreationService.PlanLineEntry"/>.
     /// </summary>
     public LineEntryPlan PlanLineEntry(Vec3 pivot, Func<bool, IReadOnlyList<Vec3>?> passFor,
-        IReadOnlyList<Vec3> headlandLine, Boundary boundary, double onLineWithin) =>
-        _creation.PlanLineEntry(pivot, passFor, headlandLine, boundary, onLineWithin);
+        IReadOnlyList<Vec3> headlandLine, Boundary boundary, double onLineWithin, double passRunOn = 0) =>
+        _creation.PlanLineEntry(pivot, passFor, headlandLine, boundary, onLineWithin, passRunOn);
 
     /// <summary>
-    /// No U-turn was made at the end of the pass ahead, the last time one was tried (fork only): the
+    /// Is the tractor lined up on the pass, to drive into the cultivated area along it (fork only):
+    /// <see cref="YouTurnCreationService.IsLinedUpOn"/>.
+    /// </summary>
+    public bool IsLinedUpOn(Vec3 pivot, Func<bool, IReadOnlyList<Vec3>?> passFor, IReadOnlyList<Vec3> headlandLine,
+        double within, double passRunOn = 0) =>
+        _creation.IsLinedUpOn(pivot, passFor, headlandLine, within, passRunOn);
+
+    /// <summary>
+    /// No U-turn was made at the end of the pass ahead, the last time one was tried (fork only; not
+    /// <c>NoTurnAtThisEnd</c>, the planner's message in YouTurnStateMachine.Planned.cs): the
     /// way through the headland is looked for then (<see cref="YouTurnCreationService.PrepareHeadlandWay"/>).
     /// </summary>
-    public bool NoTurnAtThisEnd => _failedEnd != null;
+    public bool NoTurnMadeAtThisEnd => _failedEnd != null;
 
     /// <summary>The search for a way through the headland at a dead end (fork only):
     /// <see cref="YouTurnCreationService.PrepareHeadlandWay"/>.</summary>
@@ -1367,7 +1412,7 @@ public sealed class YouTurnStateMachine
         else if (path.Count > 2)
         {
             turn.TurnPath = path;
-            _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
+            StampObstacles(ctx.Boundary);
             _plannedSteering = _cycleSteering;
             turn.YouTurnCounter = 0;
             effects.SyncTurnPathToMap = true;
@@ -2115,7 +2160,7 @@ public sealed class YouTurnStateMachine
 
     private enum Search { Turn, NoTurn, OutOfTime }
 
-    private int _ticks;                 // Tick calls, to tell the very next cycle
+    private int _ticks;                 // GPS cycles (Tick and CycleWithoutTick), to tell the very next one
     private long _searchStartedAt;      // Stopwatch timestamp of this cycle's search
     private TimeSpan? _searchBudget;
     private bool _searchBuilt;          // a turn was built in this cycle's search
@@ -2138,6 +2183,14 @@ public sealed class YouTurnStateMachine
     private YouTurnCreationService.TurnPathResult? _nearCropPlanned;
     private (EndTried End, int? Pass, bool Left, double Offset) _pendingBuildFor;
     private int _pendingBuildTick;
+
+    /// <summary>
+    /// A GPS cycle in which <see cref="Tick"/> is not run (AutoSteer off, U-turns off, no line, a way onto
+    /// the pass driven) is a cycle too: a search or a build stopped in the cycle before is not gone on
+    /// with after it. Counted by Tick alone, a search stopped before AutoSteer went off went on with what
+    /// it had found when it came on again, wherever the tractor had been driven since (Sourcery on fork #324).
+    /// </summary>
+    public void CycleWithoutTick() => _ticks++;
 
     /// <summary>This cycle's search stopped and goes on in the next (<see cref="GoOnNextCycle"/>).</summary>
     private bool SearchGoesOnNextCycle => _searchStopped is { } stopped && stopped.Tick == _ticks;
@@ -3519,7 +3572,7 @@ public sealed class YouTurnStateMachine
         turn.TurnAtObstacle = result.AtObstacle;
         _nearCropPlanned = result.NearCropGain > 0 ? result : null;
         turn.TurnAtObstacleIndex = result.AtObstacleIndex;
-        _plannedObstacleStamp = YouTurnCreationService.ObstacleStamp(ctx.Boundary);
+        StampObstacles(ctx.Boundary);
         _plannedSteering = _cycleSteering; // as read before it was built, not as the settings are now
         turn.YouTurnCounter = 0;
         // Where the work leaves the pass: the pivot's turn-off, or a front implement's when the
@@ -4109,4 +4162,8 @@ public sealed class YouTurnEffects
     /// <summary>The turn <see cref="PassEndNotice"/> is about: told only while it is still the
     /// planned turn at the end of the cycle (the snake may drop it and build another).</summary>
     public List<Vec3>? PassEndNoticeFor { get; set; }
+
+    /// <summary>Something the operator is told beside the status (a toast), or null: coming to the turn faster
+    /// than it is comfortable to sit through (<see cref="TurnSpeed.Notice"/>), with the approach alarm.</summary>
+    public string? OperatorNotice { get; set; }
 }

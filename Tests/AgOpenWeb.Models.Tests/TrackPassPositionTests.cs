@@ -117,6 +117,10 @@ public class TrackPassPositionTests
         Assert.That(TrackPassPosition.CountedWidth(Line(0, 0), 2.956, CoutoImplements), Is.EqualTo(0), "pass 0, no nudge: any width");
         Assert.That(TrackPassPosition.CountedWidth(Line(96, 0), 2.956, Array.Empty<double>()), Is.EqualTo(0), "no other implement");
         Assert.That(TrackPassPosition.CountedWidth(Line(96, 0), 0, new double[] { 0, double.NaN }), Is.EqualTo(0), "no widths");
+        // Sourcery on fork #619: only a width the field file keeps (IsKeptWidth) is given to a track
+        Assert.That(TrackPassPosition.CountedWidth(Line(2400, 1500), 1200, new double[] { 1200 }), Is.EqualTo(0), "widths not kept");
+        Assert.That(TrackPassPosition.CountedWidth(Line(32 * 2.956, 1500), 2.956, CoutoImplements), Is.EqualTo(2.956),
+            "a width not kept on the track is worked out again");
     }
 
     [Test]
@@ -131,6 +135,96 @@ public class TrackPassPositionTests
         // 96 m is 12 passes of 8 m and 32 of 3 m: no nudge either way, one answer
         Assert.That(TrackPassPosition.CountedWidth(Line(96, 0), 2.956, new double[] { 3, 8, 2.956 }), Is.EqualTo(8));
     }
+
+    // A nudge of half a pass or more (the half-pass nudge buttons, the snap to the tractor): one number cannot tell it
+    // from the nudge the other way on the next pass, so the nudge is kept beside it (Sourcery on fork #478).
+    [TestCase(1, 4.0)]   // half a pass: 12 m, which Math.Round read as pass 2 and -4 m
+    [TestCase(2, 5.0)]   // more than half: 21 m, pass 3 and -3 m
+    [TestCase(-3, -6.5)]
+    public void A_nudge_of_half_a_pass_or_more_is_kept_with_another_implement(int pass, double nudge)
+    {
+        var line = Line(0, 0);
+        Put(line, TrackPassPosition.Keep(pass, nudge, 8));
+
+        Assert.That(line.NudgeDistance, Is.EqualTo(pass * 8 + nudge).Within(1e-9), "the number other programs read");
+        Reads(TrackPassPosition.Read(line, 8), pass, nudge);
+        Assert.That(TrackPassPosition.Read(line, 3).Nudge, Is.EqualTo(nudge).Within(1e-9),
+            "with a 3 m drill the nudge made, not the one of the next pass (lines 1 to 2 m apart)");
+    }
+
+    [Test]
+    public void A_number_written_without_its_nudge_is_read_as_before()
+    {
+        var line = Line(0, 0);
+        Put(line, TrackPassPosition.Keep(2, 0.3, 8));
+        line.NudgeDistance = 3 * 8 - 0.2; // another program moved the line and left the nudge as it was
+        Reads(TrackPassPosition.Read(line, 8), 3, -0.2);
+
+        Put(line, TrackPassPosition.Reset(line));
+        Reads(TrackPassPosition.Read(line, 8), 0, 0.0);
+        Reads(TrackPassPosition.Read(line, 3), 1, 0.0); // pass 0 of 8 m ran 4 m out: the 3 m pass nearest it
+    }
+
+    [Test]
+    public void A_and_B_swapped_mirror_the_pass_and_the_nudge_kept()
+    {
+        var line = Line(0, 0);
+        Put(line, TrackPassPosition.Keep(2, 5.0, 8));
+        Put(line, TrackPassPosition.Mirror(line, -1, 8));
+        Reads(TrackPassPosition.Read(line, 8), -3, -5.0);
+        Assert.That(line.NudgeDistance, Is.EqualTo(-21 - 8).Within(1e-9), "as before: -nudgeDistance - one pass");
+
+        var boundary = Line(0, 0, followBoundary: true);
+        Put(boundary, TrackPassPosition.Keep(2, 4.0, 8));
+        Put(boundary, TrackPassPosition.Mirror(boundary, 0, 8));
+        Reads(TrackPassPosition.Read(boundary, 8), -2, -4.0);
+    }
+
+    [TestCase(0.0)]
+    [TestCase(0.05)]   // under MinWidth: no implement set up
+    [TestCase(1500.0)] // a width not kept (MaxKept): a number typed wrong
+    public void A_and_B_swapped_with_no_width_mirror_the_distance_and_keep_no_nudge(double width)
+    {
+        // Sourcery on fork #615 and #619. A track with no width kept, swapped with no implement set up: the number is mirrored as a distance, with no
+        // pass to step over (a width under MinWidth is none, as Read counts it), never split by a width that is none,
+        // and no nudge or width is kept with it.
+        var line = Line(5.0, 0);
+        line.Nudge = 5.0;
+        Assert.That(TrackPassPosition.Mirror(line, -1, width), Is.EqualTo(new TrackPassPosition.Kept(-5.0, 0, null)));
+        Assert.That(TrackPassPosition.Keep(3, 0.2, width), Is.EqualTo(new TrackPassPosition.Kept(3 * width + 0.2, 0, null)),
+            "nor kept by a save with no width");
+    }
+
+    [Test]
+    public void What_is_kept_is_what_the_field_file_keeps()
+    {
+        // The width and the nudge kept beside the number follow the field file's rule (written and read the same), so a
+        // track reads the same before a save and once its field is opened again.
+        Assert.That(TrackPassPosition.Keep(1, 1000, 8), Is.EqualTo(new TrackPassPosition.Kept(1008, 8, null)), "a nudge of a kilometre");
+        Assert.That(TrackPassPosition.Keep(1, 0.3, 1500), Is.EqualTo(new TrackPassPosition.Kept(1500.3, 0, null)), "a width of 1.5 km");
+        var narrow = Line(0.2, 0.05);
+        narrow.Nudge = 0.2;
+        Assert.That(TrackPassPosition.Reset(narrow), Is.EqualTo(new TrackPassPosition.Kept(0, 0, null)), "a width under MinWidth");
+        Assert.That(new[] { 0.1, 0.11, 999.9, 1000 }.Select(TrackPassPosition.IsKeptWidth), Is.EqualTo(new[] { false, true, true, false }));
+        Assert.That(new[] { -999.9, 1000, double.NaN, double.PositiveInfinity }.Select(TrackPassPosition.IsKeptNudge),
+            Is.EqualTo(new[] { true, false, false, false }));
+    }
+
+    [Test]
+    public void The_helpers_work_out_what_to_keep_and_leave_the_track_as_it_was()
+    {
+        // Sourcery on fork #615: a model holds no behaviour but pure helpers; the view model sets the three on the track.
+        var line = Line(12, 8);
+        line.Nudge = 4.0;
+        Assert.That(TrackPassPosition.Mirror(line, -1, 8), Is.EqualTo(new TrackPassPosition.Kept(-20, 8, -4.0)));
+        Assert.That(TrackPassPosition.Reset(line), Is.EqualTo(new TrackPassPosition.Kept(0, 8, 0)));
+        Assert.That((line.NudgeDistance, line.PassWidth, line.Nudge), Is.EqualTo((12.0, 8.0, (double?)4.0)),
+            "the caller sets the three together on the track");
+    }
+
+    /// <summary>What a helper worked out, set on the track as the view model sets it.</summary>
+    private static void Put(Track.Track track, TrackPassPosition.Kept kept) =>
+        (track.NudgeDistance, track.PassWidth, track.Nudge) = kept;
 
     private static void Reads((int Pass, double Nudge) read, int pass, double nudge)
     {

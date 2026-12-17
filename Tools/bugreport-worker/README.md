@@ -72,8 +72,19 @@ renatorgr/AgOpenWeb has its own service: the app's *Renato (this version)* sends
   `DUMPS_REPO`; the issue has only its link, which opens for the people that repository lets in.
 - No title or description is needed, only a way to reply (a GitHub username, or an email in the
   dump's `contact.txt`). Builds of commits on `BUILD_BRANCHES` only.
-- With GitHub down nothing is kept: 503, and the app's outbox sends the report again later.
-  So no cron and no pruning.
+- With GitHub down: 503, and the app's outbox sends the report again later. The same zip sent
+  again is the same report (a hash of its end, kept in the file's label): a dump already up is not
+  sent up again, and the issue already made for it, also one GitHub made without answering (found
+  by the dump's link in its text), is answered instead of a second one. A dump whose issue was not
+  made stays up for the send again. So no cron and no pruning.
+- Limits on what is read before anything is kept: the form's `meta` at most 1 MB, and an entry of
+  the zip inflated a piece at a time, given up past its limit (the size the zip says is the
+  sender's word).
+- What is not done (Sourcery on fork #510, Renato's version has one reporter in practice): the
+  daily caps are read from the release, not reserved, so reports at the same moment can pass
+  them by a few; a caller with several connections can fill `DAILY_CAP` for the day (the app's
+  outbox sends again the next day); and the build check reads the build the dump says, so it
+  turns away honest reports from builds Renato cannot check out, it proves nothing.
 
 **Setup**, once:
 

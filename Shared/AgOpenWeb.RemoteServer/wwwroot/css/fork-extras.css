@@ -1,6 +1,17 @@
 /* The Fork Extras page and the official ways the extras switched off there bring back (fork only, js/fork-extras.js). */
 
-#fx-list { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; max-width: 420px; }
+#fx-list { display: flex; flex-direction: column; margin-top: 8px; max-width: 420px; }
+/* The groups (FX_GROUPS in js/fork-extras.js): a header as wide as the list and a finger's height, saying how many of
+   its extras are on (orange with some off), folded until tapped; its rows indented under it. */
+.fx-group { border-top: 1px solid var(--border); }
+.fx-ghead { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 6px 2px;
+  background: none; border: 0; color: var(--text); font-size: 14px; font-weight: 700;
+  text-align: left; cursor: pointer; }
+.fx-garrow { width: 14px; flex: none; color: var(--text-muted); }
+.fx-gname { flex: 1; }
+.fx-gcount { flex: none; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.fx-gcount.some-off { color: #f59e0b; }
+.fx-grows { display: flex; flex-direction: column; gap: 10px; padding: 0 0 10px 24px; }
 .fx-row { border-top: 1px solid var(--border); padding-top: 8px; }
 .fx-head { display: flex; align-items: center; justify-content: space-between; gap: 10px;
   font-size: 13px; font-weight: 700; color: var(--text-2); }
@@ -34,7 +45,18 @@ body.fc-see :is(#sb-fieldcard, #area-panel) button { background: var(--panel); }
 body.fc-see .fc-covered { visibility: hidden; }
 body:not(.fx-off-fieldCardLook) :is(#sb-fieldcard, #area-panel) { padding: 7px 10px; }
 body:not(.fx-off-fieldCardLook) :is(#sb-fieldcard, #area-panel) .gc-rule { margin: 3px 0; }
-body:not(.fx-off-fieldCardLook) :is(#sb-fieldcard, #area-panel) .gc-row { padding: 0; }
+body:not(.fx-off-fieldCardLook) :is(#sb-fieldcard, #area-panel) .gc-row { padding: 0; gap: 10px; }
+/* As wide as its widest row at every UI size, not 230 px whatever it holds (a tester: "the card is wide for the text in
+   it", 12 Dec 2026); never under what the two buttons need side by side, Unpainted in an area on two lines. The width is
+   in the card's own pixels, so it follows the UI size with the words. The title asks no width either: the field's name,
+   then the job's, which goes on the next line when both do not fit, each cut with … when longer than the card. */
+body:not(.fx-off-fieldCardLook) :is(#sb-fieldcard, #area-panel) { min-width: 160px; }
+body:not(.fx-off-fieldCardLook) #fc-name { display: flex; flex-wrap: wrap; column-gap: 7px; width: 0; min-width: 100%;
+  max-width: none; white-space: normal; }
+body:not(.fx-off-fieldCardLook) #fc-name > span { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+body:not(.fx-off-fieldCardLook) #fc-name .fc-job { font-weight: 500; }
+body:not(.fx-off-fieldCardLook) #fc-name .fc-job::before { content: none; }
 /* The two buttons: laid out as the card's own children with the extra off (official's: one under the other, and the
    card as wide as the two side by side would be). With it on, side by side: Reset trip as wide as its words, the other
    the rest of the row, on two lines when it must; the row asks no width of the card (width 0, min-width 100 %), so
@@ -45,7 +67,8 @@ body:not(.fx-off-fieldCardLook) :is(#fc-reset, #fc-area) { width: auto; margin-t
 body:not(.fx-off-fieldCardLook) #fc-reset { flex: 1 0 auto; }
 body:not(.fx-off-fieldCardLook) #fc-area { flex: 999 1 0; min-width: 0; }
 
-/* Ground left and time left: the Pace, Work time and Sections on rows are the fork's, Actual remaining the official app's. */
+/* Ground left and time left: the Pace, Work time, Sections on and Session rows are the fork's, Actual remaining the
+   official app's. */
 body.fx-off-fieldLeft #sb-fieldcard .fx-fork-row,
 body:not(.fx-off-fieldLeft) #sb-fieldcard .fx-official-row { display: none; }
 
@@ -67,6 +90,9 @@ body.fx-off-fieldTools [data-fx="fieldTools"] { display: none !important; }
 
 /* The steering tests, switched off: Tune on Line (its button and panel) and the sim bar's Bench. */
 body.fx-off-steerTests [data-fx="steerTests"] { display: none !important; }
+
+/* Each implement's own steer angle in work, switched off: its setting under Tool > Switches and Smart WAS's card. */
+body.fx-off-steerTrim [data-fx="steerTrim"] { display: none !important; }
 
 /* The map drawings, switched off: the picture, colour, painted area, machine brand, wheels and rolling wheels settings. */
 body.fx-off-mapDrawings [data-fx="mapDrawings"] { display: none !important; }
@@ -100,3 +126,51 @@ body.fx-off-cameraPad [data-fx="cameraPad"] { display: none !important; }
 .bb-name { flex: 1; font-size: 13px; font-weight: 700; color: var(--text-2); }
 .bb-off { color: #f59e0b; }
 body:not(.fx-off-barButtons) #bb-off { display: none; }
+
+/* The implement's roll zero by turning round (#rollturn, renderRollTurn in js/network.js; fork only): the checks with a
+   mark, the turn in big figures, a bar from 20° left to 20° right of turned round with the 5° either side that is taken
+   in green, and the pin where the implement points now. */
+.rt-panel { width: 360px; overflow-y: auto; box-sizing: border-box; }
+.rt-step { margin-top: 8px; color: var(--text); font: 700 13px system-ui, sans-serif; }
+.rt-checks { margin-top: 4px; }
+.rt-check { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; font: 500 12px system-ui, sans-serif; color: var(--text); }
+.rt-check:empty { display: none; }
+.rt-check::before { width: 14px; flex: none; text-align: center; font-weight: 700; }
+.rt-check.rt-ok::before { content: '✓'; color: #22c55e; }
+.rt-check.rt-bad::before { content: '✗'; color: #ef4444; }
+.rt-turnbox { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.rt-turned { font: 700 24px system-ui, sans-serif; text-align: center; }
+.rt-turned.rt-ok { color: #22c55e; }
+.rt-turned.rt-bad { color: #ef4444; }
+.rt-bar { position: relative; height: 18px; margin: 8px 6px 2px; border-radius: 4px; background: var(--border); }
+.rt-zone { position: absolute; left: 37.5%; width: 25%; top: 0; bottom: 0; background: rgba(34,197,94,0.35); }
+.rt-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-muted); }
+.rt-pin { position: absolute; left: 50%; top: -4px; width: 6px; height: 26px; margin-left: -3px; border-radius: 3px;
+  background: #22c55e; box-shadow: 0 0 0 1px var(--panel); }
+.rt-pin.rt-bad { background: #ef4444; }
+.rt-scale { display: flex; justify-content: space-between; margin: 0 2px 4px; color: var(--text-muted); font: 400 10px system-ui, sans-serif; }
+/* The steer wizard's Roll step: the tractor's roll zero by turning round (wzRollTurn in js/wizards.js), drawn with the
+   implement's card's classes above */
+.wz-rt { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.wz-rt-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* About: which build this is, Renato's fork (index.html #about, the link opened by app-menu.js). Not an extra: no switch,
+   the build is the fork whatever is switched off. The link is a finger's height. */
+.ab-fork { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px; margin-top: 2px;
+  color: var(--text); font: 700 13px system-ui, sans-serif; }
+.ab-forklink { min-height: 40px; padding: 0 6px; border: 0; background: none; cursor: pointer; color: #4A90D9;
+  font: 600 13px system-ui, sans-serif; text-decoration: underline; text-underline-offset: 3px; }
+.ab-desc.ab-forknote { color: var(--text-2); margin: 0 0 6px; }
+
+/* The "?" beside a setting that shows or hides the orange note explaining it (.cfg-why, data-why = the note's id;
+   wireCfgControls in js/cfg-controls.js). The notes start folded, so the U-turn tab fits a tablet's screen: unfolded,
+   they made it scroll by more than half its height (a tester, 12 Dec 2026). A finger's size (32 px) whose negative
+   margins keep the label's row its height; in the note's orange, filled while the note shows. The label it is in
+   (.cfg-whyrow, its words in a span) is a row: a long label wraps beside the "?", never under it. */
+.cfg-whyrow { display: flex; align-items: center; gap: 8px; }
+.cfg-why { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box;
+  width: 32px; height: 32px; margin: -8px 0; padding: 0;
+  border: 2px solid #f0a868; border-radius: 50%; background: transparent; color: #f0a868;
+  font: 700 16px system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
+.cfg-why.active { background: #f0a868; color: #fff; }
+[data-theme="day"] .cfg-why { border-color: #d9822b; color: #d9822b; }
+[data-theme="day"] .cfg-why.active { background: #d9822b; color: #fff; }

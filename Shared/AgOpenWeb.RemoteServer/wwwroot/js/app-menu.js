@@ -143,6 +143,18 @@ for (const b of document.querySelectorAll('#help .help-link'))
   b.addEventListener('pointerdown', e => { e.stopPropagation(); openExternal(b.dataset.url); });
 
 // About
+// Fork only: the fork's line opens Renato's version on GitHub, as Help's links open theirs: on the
+// press, and on a click with no pointer (Enter on the focused link, a screen reader), which has no
+// pointerdown (Sourcery on fork #659; Space is the simulator's Stop key on every screen, map-input.js).
+// A tap's own click (detail 1 or more) opens nothing more.
+const abForkLink = document.getElementById('ab-forklink');
+abForkLink.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  openExternal(abForkLink.dataset.url);
+});
+abForkLink.addEventListener('click', e => {
+  if (e.detail === 0) openExternal(abForkLink.dataset.url);
+});
 function renderAbout() {
   document.getElementById('ab-version').textContent = appInfo ? tr('Version {version}', { version: appInfo.version }) : '';
   document.getElementById('ab-git').textContent = appInfo ? appInfo.gitHash : '';
@@ -182,6 +194,16 @@ function renderBugReport() {
 // Screenshots and files: each one is posted to the host as it is picked and goes into the
 // dump under attachments/ (BugReportAttachments). Only the screen holding control may add.
 let brFiles = [], brFilesFor = null, brAttaching = false;
+// One change to the report's zip at a time: while a file, a screenshot or the notes go in, Attach,
+// Take Screenshot and Send wait (sent then, the report went without what was being added; fork only,
+// Sourcery on the review copy of official #824). A file taken out goes through the same gate, and the
+// list's ✕ wait with them (brDetach; Sourcery on fork #643).
+function brSetAttaching(on) {
+  brAttaching = on;
+  for (const id of ['br-attach', 'br-screenshot']) document.getElementById(id).disabled = on || brSendBusy;
+  renderBrFiles();
+  brUpdateSend();
+}
 const brSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 function renderBrFiles() {
   const box = document.getElementById('br-files'); box.innerHTML = '';
@@ -190,14 +212,22 @@ function renderBrFiles() {
     const nm = document.createElement('span'); nm.className = 'br-fname'; nm.textContent = f.name; nm.translate = false;
     const sz = document.createElement('span'); sz.className = 'br-fsize'; sz.textContent = brSize(f.size);
     const x = document.createElement('button'); x.className = 'ln-x'; x.textContent = '✕'; x.title = tr('Remove');
-    x.disabled = brSendBusy;
-    x.addEventListener('pointerdown', e => { e.stopPropagation(); brChangeFiles('detach', f.name, new Uint8Array(0)); });
+    x.disabled = brSendBusy || brAttaching;
+    x.addEventListener('pointerdown', e => { e.stopPropagation(); brDetach(f.name); });
     row.append(nm, sz, x); box.appendChild(row);
   }
 }
-async function brChangeFiles(op, name, body) {
+// A file taken out of the report: one change to the zip at a time, as a file going in.
+async function brDetach(name) {
+  if (!brFile || brSendBusy || brAttaching) return;
+  brSetAttaching(true);
+  try { await brChangeFiles('detach', name, new Uint8Array(0)); }
+  finally { brSetAttaching(false); }
+}
+// zip: the report the file is for, read before any wait (a report created meanwhile is another one).
+async function brChangeFiles(op, name, body, zip = brFile) {
   const st = document.getElementById('br-attachstatus');
-  const q = new URLSearchParams({ zip: brFile, name, client: myClientId || '' });
+  const q = new URLSearchParams({ zip, name, client: myClientId || '' });
   let res, reply = null;
   try {
     res = await fetch('/bugreports/' + op + '?' + q, { method: 'POST', body });
@@ -209,11 +239,13 @@ async function brChangeFiles(op, name, body) {
   const why = {
     TooLarge: tr('{name} is too large (20 MB at most)', { name }),
     TotalTooLarge: tr('Attachments are limited to 25 MB in all'),
+    ReportTooLarge: tr('{name} would make the report larger than the 50 MB the report service takes', { name }),
     TooMany: tr('At most 10 attachments'),
     Empty: tr('{name} is empty', { name }),
     Busy: tr('The report is being sent; try again in a moment'),
   }[reply.refusal];
-  if (reply.refusal !== 'Busy') { brFiles = reply.files; renderBrFiles(); }
+  // Added to the report it was for; a report created meanwhile keeps its own list.
+  if (zip === brFile && reply.refusal !== 'Busy') { brFiles = reply.files; renderBrFiles(); }
   st.textContent = why || brAttachHint();
   return !why;
 }
@@ -223,22 +255,30 @@ document.getElementById('br-attach').addEventListener('click', e => {
 });
 document.getElementById('br-file').addEventListener('change', async e => {
   const picked = [...e.target.files]; e.target.value = '';
-  if (!picked.length || !brFile) return;
-  brAttaching = true; document.getElementById('br-attach').disabled = true;
+  if (!picked.length || !brFile || brAttaching) return;
+  const zip = brFile;
+  brSetAttaching(true);
   for (const f of picked) {
     document.getElementById('br-attachstatus').textContent = tr('Adding {name}…', { name: f.name });
     if (f.size > 20 * 1048576) { document.getElementById('br-attachstatus').textContent = tr('{name} is too large (20 MB at most)', { name: f.name }); break; }
-    if (!await brChangeFiles('attach', f.name, f)) break;
+    if (!await brChangeFiles('attach', f.name, f, zip)) break;
   }
-  brAttaching = false; document.getElementById('br-attach').disabled = brSendBusy;
+  brSetAttaching(false);
 });
 // Take Screenshot: the AgOpenWeb screen as it is now, without this panel, added like a picked
 // file (screen-HHMMSS.jpg). html-to-image (vendor/) draws the page; the map's WebGL canvas can't
 // be read that way, so the map is drawn first from its own picture (mapPictureCanvas, frame.js)
-// and the page, with a see-through background, over it.
+// and the page, with a see-through background, over it. With the card drawer full over the map
+// the map is not drawn, and the page alone is taken: also when the drawer goes full while the map's
+// picture is waited for (frame.js then answers at once; Sourcery on fork #643). At the map's own
+// pixel ratio (dpr, at most 2): a 3x screen's whole page at its own ratio was canvases of 9 times its size.
 async function brScreenshot() {
-  const map = await mapPictureCanvas();
-  const dpr = devicePixelRatio, rc = ckcv.getBoundingClientRect();
+  let map = null;
+  if (!CardPane.coversMap) {
+    try { map = await mapPictureCanvas(); }
+    catch (e) { if (!CardPane.coversMap) throw e; }
+  }
+  const rc = ckcv.getBoundingClientRect();
   const panel = document.getElementById('bugreport');
   const page = await htmlToImage.toCanvas(document.body, {
     pixelRatio: dpr, width: innerWidth, height: innerHeight, skipFonts: true,
@@ -250,15 +290,15 @@ async function brScreenshot() {
   const g = out.getContext('2d');
   g.fillStyle = getComputedStyle(document.body).backgroundColor;
   g.fillRect(0, 0, out.width, out.height);
-  g.drawImage(map, rc.left * dpr, rc.top * dpr, rc.width * dpr, rc.height * dpr);
+  if (map) g.drawImage(map, rc.left * dpr, rc.top * dpr, rc.width * dpr, rc.height * dpr);
   g.drawImage(page, 0, 0);
   return new Promise((ok, fail) => out.toBlob(b => b ? ok(b) : fail(new Error('no picture')), 'image/jpeg', 0.9));
 }
 document.getElementById('br-screenshot').addEventListener('click', async e => {
   e.stopPropagation();
   if (!brFile || brSendBusy || brAttaching) return;
-  brAttaching = true;
-  for (const id of ['br-attach', 'br-screenshot']) document.getElementById(id).disabled = true;
+  const zip = brFile; // the report the screenshot is for, whatever is created while it is taken
+  brSetAttaching(true);
   const st = document.getElementById('br-attachstatus');
   st.textContent = tr('Taking a screenshot…');
   try {
@@ -266,10 +306,9 @@ document.getElementById('br-screenshot').addEventListener('click', async e => {
     const d = new Date(), two = n => String(n).padStart(2, '0');
     const name = 'screen-' + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + '.jpg';
     st.textContent = tr('Adding {name}…', { name });
-    await brChangeFiles('attach', name, jpeg);
+    await brChangeFiles('attach', name, jpeg, zip);
   } catch (_) { st.textContent = tr('Could not take a screenshot'); }
-  brAttaching = false;
-  for (const id of ['br-attach', 'br-screenshot']) document.getElementById(id).disabled = brSendBusy;
+  brSetAttaching(false);
 });
 let brIssueUrl = null, brSendBusy = false, brSendKind = '';
 // Send needs what the bug report service checks too (Tools/bugreport-worker reports.js):
@@ -296,7 +335,7 @@ function brMissing() {
 function brUpdateSend() {
   const need = brMissing();
   document.getElementById('br-need').textContent = brSendBusy ? '' : need;
-  document.getElementById('br-send').disabled = brSendBusy || !!need;
+  document.getElementById('br-send').disabled = brSendBusy || brAttaching || !!need;
 }
 for (const id of ['br-title', 'br-desc', 'br-ghuser', 'br-email'])
   document.getElementById(id).addEventListener('input', brUpdateSend);
@@ -306,7 +345,7 @@ try {
 } catch (_) { }
 document.getElementById('br-send').addEventListener('pointerdown', e => {
   e.stopPropagation();
-  if (!brFile || brMissing()) return;
+  if (!brFile || brAttaching || brMissing()) return;
   const gh = brOne('br-ghuser').replace(/^@/, ''), em = brOne('br-email');
   try { localStorage.setItem('agopenweb.bugReportGitHub', gh); localStorage.setItem('agopenweb.bugReportEmail', em); } catch (_) { }
   document.getElementById('br-sendstatus').textContent = tr('Sending…');
@@ -317,7 +356,7 @@ document.getElementById('br-send').addEventListener('pointerdown', e => {
 });
 document.getElementById('br-docs').addEventListener('pointerdown', e => {
   e.stopPropagation();
-  openExternal('https://docs.agopengps.com/');
+  openExternal('https://docs.agopenweb.org/');
 });
 document.getElementById('br-openissue').addEventListener('pointerdown', e => {
   e.stopPropagation();
@@ -377,15 +416,13 @@ document.getElementById('br-forksave').addEventListener('pointerdown', async e =
   const notes = [file, title, desc].join('\n');
   let written = true;
   if ((title || desc) && notes !== brNotesWritten) {
-    brAttaching = true;
-    for (const id of ['br-attach', 'br-screenshot']) document.getElementById(id).disabled = true;
+    brSetAttaching(true);
     try {
       const q = new URLSearchParams({ zip: file, title, client: myClientId || '' });
       const res = await fetch('/bugreports/notes?' + q, { method: 'POST', body: desc });
       written = res.ok && (await res.json()).written === true;
     } catch (_) { written = false; }
-    brAttaching = false;
-    for (const id of ['br-attach', 'br-screenshot']) document.getElementById(id).disabled = brSendBusy;
+    brSetAttaching(false);
     if (written) brNotesWritten = notes;
   }
   openExternal(location.origin + '/bugreports/' + encodeURIComponent(file));
@@ -401,5 +438,7 @@ document.getElementById('br-submit').addEventListener('pointerdown', e => {
   const bg = !extraOn(FX.BUG_REPORT) || document.getElementById('br-bgimage').checked ? '1' : '0';
   document.getElementById('br-status').textContent = tr('Creating bug report…');
   sendClientDiag(); // this browser's GPU and frame rate as they are now, into the dump
-  transport.send('app.bugReport|' + brOne('br-title') + '\t' + desc + '\t' + bg);
+  // Fork only: a report for Renato takes the whole day's logs not sent yet (Fork Extras › Whole day's logs).
+  const dayLogs = brToNow() === 'fork' && extraOn(FX.DAY_LOGS) ? '1' : '0';
+  transport.send('app.bugReport|' + brOne('br-title') + '\t' + desc + '\t' + bg + '\t' + dayLogs);
 });

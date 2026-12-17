@@ -159,8 +159,12 @@ public class ObstacleShapeReviewTests
             return new BoundaryPoint(50 + 30 * Math.Cos(t), 20 + 30 * Math.Sin(t), 0);
         }).ToList();
         var clock = Stopwatch.StartNew();
-        var circle = ObstacleCircle.Covering(ring);
+        var circle = ObstacleCircle.Covering(ring, out long work);
         Assert.That(clock.Elapsed.TotalSeconds, Is.LessThan(2));
+        // The time alone was met without the shuffle too (Sourcery on fork #288): the work is counted, the same on any
+        // machine.
+        TestContext.Out.WriteLine($"{work} points held against a circle for {ring.Count} points");
+        Assert.That(work, Is.LessThan(10L * ring.Count), "a few times the points in a shuffled order");
         Assert.That(circle.Diameter, Is.EqualTo(60).Within(0.1));
         Assert.That(circle.CenterEasting, Is.EqualTo(50).Within(0.01));
         Assert.That(circle.CenterNorthing, Is.EqualTo(20).Within(0.01));

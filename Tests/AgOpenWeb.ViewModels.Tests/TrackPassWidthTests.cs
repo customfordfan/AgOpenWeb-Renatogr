@@ -84,9 +84,7 @@ public class TrackPassWidthTests
             vm.SavedTracks.Add(track);
             vm.SelectedTrack = track;
             // the cycle's mirror for this track: pass -16 and a nudge of 0.2 m right, with the 8 m boom
-            vm.State.Guidance.ActiveTrack = track;
-            vm.State.Guidance.HowManyPathsAway = -16;
-            vm.State.Guidance.NudgeOffset = 0.2;
+            CycleRanOn(vm, track, -16, 0.2);
 
             vm.SaveTracksToFile();
             Assert.That(track.NudgeDistance, Is.EqualTo(-127.8).Within(1e-9));
@@ -128,6 +126,17 @@ public class TrackPassWidthTests
     // with the last line's pass and nudge: a tester's A+300 opened with the Boundary Curve's -0.656 m, and A+351 after it
     // (Couto da Ribeira, 5 Dec 2026).
 
+    /// <summary>
+    /// What a GPS cycle on <paramref name="track"/> leaves in the view model's mirror, through the one door the rules
+    /// allow (<c>ApplyGpsCycleResult</c>), not written into <c>State.Guidance</c> (Sourcery on the review copy of
+    /// official #1043).
+    /// </summary>
+    private static void CycleRanOn(MainViewModel vm, Track track, int pass, double nudge) =>
+        vm.ApplyGpsCycleResult(new AgOpenWeb.Models.State.GpsCycleResult
+        {
+            Guidance = new AgOpenWeb.Models.Pipeline.GuidanceSnapshot { ActiveTrack = track, HowManyPathsAway = pass, NudgeOffset = nudge },
+        });
+
     /// <summary>The last track, pass and nudge the view model gave the pipeline.</summary>
     private static (object? Track, int Pass, double Nudge) LastPush(MainViewModelBuilder builder)
     {
@@ -146,9 +155,7 @@ public class TrackPassWidthTests
         vm.SavedTracks.Add(curve);
         vm.SavedTracks.Add(next);
         vm.SelectedTrack = curve;
-        vm.State.Guidance.ActiveTrack = curve;   // the cycle has run on the curve
-        vm.State.Guidance.HowManyPathsAway = 10;
-        vm.State.Guidance.NudgeOffset = -0.6;
+        CycleRanOn(vm, curve, 10, -0.6);   // the cycle has run on the curve
         builder.GpsPipelineService.ClearReceivedCalls();
         return (vm, curve, next);
     }
@@ -176,6 +183,9 @@ public class TrackPassWidthTests
         var (vm, _, next) = DrivingTheCurve(builder);
 
         vm.SelectedTrack = next;                    // chosen from the list
+        // Only Offset Fix's own push counts: the choice pushed the same pair, so a zero that pushed nothing passed
+        // (Sourcery on fork #576).
+        builder.GpsPipelineService.ClearReceivedCalls();
         vm.OffsetFixZeroCommand!.Execute(null);    // the guidance pushed again before any cycle has run
 
         var (track, pass, nudge) = LastPush(builder);
@@ -184,9 +194,8 @@ public class TrackPassWidthTests
         Assert.That(nudge, Is.EqualTo(0.4).Within(1e-9));
 
         // the cycle has run on it, and a lateral move took it to pass 13: that is what is pushed again
-        vm.State.Guidance.ActiveTrack = next;
-        vm.State.Guidance.HowManyPathsAway = 13;
-        vm.State.Guidance.NudgeOffset = 0.4;
+        CycleRanOn(vm, next, 13, 0.4);
+        builder.GpsPipelineService.ClearReceivedCalls();
         vm.OffsetFixZeroCommand!.Execute(null);
 
         (track, pass, nudge) = LastPush(builder);
@@ -254,5 +263,27 @@ public class TrackPassWidthTests
             Assert.That(pass, Is.EqualTo(33), "pass 12 of 8 m runs 100 m right; the drill's pass nearest it");
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+    }
+
+    [Test]
+    public void Swap_AB_of_a_track_with_a_width_not_kept_mirrors_it_in_the_implements_width()
+    {
+        // Sourcery on fork #615. A width the field file does not keep (1.5 km) is no width for the track: mirrored in it, the
+        // swapped track was 1.5 km off and kept no width, and the next read put it on another pass.
+        UseImplement(3);
+        var vm = new MainViewModelBuilder().Build();
+        var selected = AB();
+        var other = AB(nudgeDistance: 3 * 3 + 0.5, passWidth: 1500);   // pass 3 of the drill, 0.5 m right
+        vm.SavedTracks.Add(selected);
+        vm.SavedTracks.Add(other);
+        vm.SelectedTrack = selected;
+
+        vm.SwapTrackABAt(1);
+
+        Assert.That(other.NudgeDistance, Is.EqualTo(-4 * 3 - 0.5).Within(1e-9));
+        Assert.That(other.PassWidth, Is.EqualTo(3).Within(1e-9));
+        var (pass, nudge) = TrackPassPosition.Read(other, 3);
+        Assert.That(pass, Is.EqualTo(-4));
+        Assert.That(nudge, Is.EqualTo(-0.5).Within(1e-9));
     }
 }

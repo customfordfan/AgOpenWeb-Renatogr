@@ -109,7 +109,7 @@ public class GoAroundPinAfterObstaclePipelineTests
             NullLogger<GpsPipelineService>.Instance,
             config,
             new PositionEstimator(),
-            goAround);
+            goAround: goAround);
     }
 
     [TearDown]

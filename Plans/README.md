@@ -15,7 +15,8 @@ Work being done or agreed, one file per plan. Each starts with a **Status** line
 | [PASSIVE_IMPLEMENT_STEERING_PLAN.md](PASSIVE_IMPLEMENT_STEERING_PLAN.md) | In progress (fork only): phases 1 to 3 of 10 built; the estimator next |
 | [RTCM_FORWARDING_PLAN.md](RTCM_FORWARDING_PLAN.md) | Built; open bench checks |
 | [SPRINTS_AFTER_R1_PLAN.md](SPRINTS_AFTER_R1_PLAN.md) | Proposed: the enhancements after Release 1 in six sprints, a release about every six weeks; on the project board |
-| [UTURN_PLANNER_BUILD_PLAN.md](UTURN_PLANNER_BUILD_PLAN.md) | In progress (Phase 1, steps 1.1 to 1.4 built): the search planner built for production as a component of its own (Phase 1), then wired into the app in place of the present method (Phase 2) |
+| [UTURN_PLANNER_BUILD_PLAN.md](UTURN_PLANNER_BUILD_PLAN.md) | In progress (Phase 1, steps 1.1 to 1.9 built): the search planner built for production as a component of its own (Phase 1), then wired into the app in place of the present method (Phase 2) |
+| [UTURN_PRESENT_TESTS.md](UTURN_PRESENT_TESTS.md) | Reference for the plan above: the present U-turn tests sorted (asked of the planner, waiting for Phase 2, removed with the present method) and what differs |
 | [UTURN_PLANNER_PLAN.md](UTURN_PLANNER_PLAN.md) | Spike done, with its report: a search planner works 39 % more of the test fields than the present method; decided 2026-12-04 that it replaces it |
 
 - **[Ideas/](Ideas/)**: written up but not started or on hold. Nothing there is agreed.

@@ -97,6 +97,10 @@ public class SnakeSearchOverCyclesTests
             new YouTurnWorkingState { IsEnabled = true });
     }
 
+    // The job's map of OrderPassFar: passes 0, 2, 4 and 6 painted inside the fence.
+    private static bool Worked(double e, double n) =>
+        Math.Abs(n) <= 50 && new[] { 0, 2, 4, 6 }.Any(k => e >= PassX(k) - ToolWidth / 2 && e < PassX(k) + ToolWidth / 2);
+
     // As above with passes 7 and 8 worked too: the order goes on to pass 10, and no pass tried takes a
     // turn here (3 and -2 beside the tractor, then 10 at the far side).
     private (GuidanceWorkingState Guidance, YouTurnWorkingState Turn) NoTurnAnywhere()
@@ -133,8 +137,8 @@ public class SnakeSearchOverCyclesTests
             Assert.That(builds, Has.All.LessThanOrEqualTo(1), "one build started a cycle at most");
             Assert.That(builds.Sum(), Is.EqualTo(3), "pass 3, pass -2, then the order's pass 8: each built once");
             Assert.That(builds.Count, Is.GreaterThan(3), "the builds went on over the cycles, a try a cycle");
-            Assert.That(said.Where(m => m != null && m.Contains("no room", StringComparison.Ordinal)), Is.Empty,
-                "no 'no room' while the search goes on");
+            // Nothing at all, not only no "no room" (Sourcery on fork #324).
+            Assert.That(said, Has.All.Null, "nothing said while the search goes on");
         });
     }
 
@@ -205,24 +209,123 @@ public class SnakeSearchOverCyclesTests
         });
     }
 
+    /// <summary>
+    /// A search not gone on with in the very next cycle starts again, after any of its cycles. A cycle
+    /// off the line's heading (out of the gate) has no search: the tractor's place and the field may have
+    /// moved on since, so what was found before it (a pass with no turn, a turn made) is not used again.
+    /// Started again, the search makes every build of a search from the start after the ones started
+    /// before the gap; gone on with, it left out the passes it had built onto. A gap while a build is
+    /// stopped half way does not tell the two apart (the build is started again either way), so the gap
+    /// is tried after each cycle of the search (Sourcery on fork #324).
+    /// </summary>
     [Test]
     public void A_search_not_gone_on_with_in_the_next_cycle_starts_again()
     {
+        int fresh = BuildsToTheTurn(gapAfter: null, out _);
+        Assert.That(fresh, Is.EqualTo(3), "the scenario: 3, -2 and 8, one build each, over several cycles");
+        int gaps = 0;
+        for (int k = 1; BuildsToTheTurn(k, out int before) is var total && before >= 0; k++, gaps++)
+            Assert.That(total, Is.EqualTo(before + fresh),
+                $"a gap after cycle {k}: the {before} builds started before it, then the whole search again");
+        Assert.That(gaps, Is.GreaterThanOrEqualTo(3), "the scenario: gaps after builds stopped and after builds done");
+    }
+
+    // The builds started until the turn: the search gone on with in every cycle, or with one cycle off the
+    // line's heading after cycle gapAfter. before: the builds started before that cycle, -1 when the turn
+    // came first.
+    private int BuildsToTheTurn(int? gapAfter, out int before)
+    {
+        SetUp();
         var (guidance, turn) = OrderPassFar();
+        double n = -18;
+        before = -1;
+        for (int cycle = 0; cycle < 100 && turn.TurnPath == null; cycle++)
+        {
+            if (cycle == gapAfter)
+            {
+                before = _creation.TurnPathBuilds;
+                _sm.Tick(Ctx(n -= 0.05, TimeSpan.Zero, headingDeg: 120), guidance, turn);
+                Assert.That(_creation.TurnPathBuilds, Is.EqualTo(before), "the scenario: no build off the heading");
+            }
+            _sm.Tick(Ctx(n -= 0.05, TimeSpan.Zero), guidance, turn);
+        }
+        Assert.That(turn.ReturnPassTargetPath, Is.EqualTo(8), "the order's pass, in the end");
+        return _creation.TurnPathBuilds;
+    }
 
-        _sm.Tick(Ctx(-18, TimeSpan.Zero), guidance, turn);
-        Assert.That(_creation.TurnPathBuilds, Is.EqualTo(1), "the scenario: stopped after pass 3");
+    /// <summary>
+    /// A GPS cycle with AutoSteer off has no U-turn tick, and is a cycle all the same: a search stopped
+    /// before it starts again after it (<see cref="YouTurnStateMachine.CycleWithoutTick"/>, called by the
+    /// cycle's U-turn step). Counted by the tick alone, it went on with what it had found before AutoSteer
+    /// went off, wherever the tractor had been driven since (Sourcery on fork #324).
+    /// </summary>
+    [Test]
+    public void A_cycle_with_AutoSteer_off_between_two_of_a_search_starts_it_again()
+    {
+        int Search(bool offBetween)
+        {
+            SetUp();
+            var (guidance, _) = OrderPassFar();
+            var step = new AgOpenWeb.Services.Pipeline.UTurnStep(_sm, NSubstitute.Substitute.For<AgOpenWeb.Services.Interfaces.IAudioService>(),
+                ConfigurationStore.Instance, Worked, NullLogger.Instance);
+            step.Mirror(youTurnEnabled: true, nextUTurnDirectionOverride: null);
+            double n = -18;
+            YouTurnEffects? Cycle(bool autoSteer) => step.Tick(null, autoSteer, true,
+                new Position { Easting = PassX(0), Northing = n, Heading = 180, Speed = 2.78 }, PassX(0), n -= 0.05,
+                _track, _boundary, _turnLine, null, 1, true, 10.0, 10.0, false, false, null, guidance,
+                null, TimeSpan.Zero, 1.0, false, out _, out _, out _);
+            Cycle(autoSteer: true);
+            Assert.That(_creation.TurnPathBuilds, Is.EqualTo(1), "the scenario: stopped after one build");
+            if (offBetween) Cycle(autoSteer: false);
+            for (int cycle = 0; cycle < 20 && step.TurnPath == null; cycle++)
+                Cycle(autoSteer: true);
+            Assert.That(step.TurnPath, Is.Not.Null, "the scenario: a turn in the end");
+            return _creation.TurnPathBuilds;
+        }
 
-        // A cycle off the line's heading (out of the gate): no search. The tractor's place and the
-        // field may have moved on since, so what was found is not used again.
-        _sm.Tick(Ctx(-18.3, TimeSpan.Zero, headingDeg: 120), guidance, turn);
-        Assert.That(_creation.TurnPathBuilds, Is.EqualTo(1), "the scenario: no build off the heading");
-
-        _sm.Tick(Ctx(-18.6, TimeSpan.Zero), guidance, turn);
+        int goneOn = Search(offBetween: false);
+        int afterOff = Search(offBetween: true);
         Assert.Multiple(() =>
         {
-            Assert.That(_creation.TurnPathBuilds, Is.EqualTo(2), "one build");
-            Assert.That(turn.TurnPath, Is.Null, "pass 3 tried again first, not pass -2 after it");
+            Assert.That(goneOn, Is.GreaterThan(2), "the scenario: a search of several builds");
+            Assert.That(afterOff, Is.EqualTo(goneOn + 1), "the build before AutoSteer went off made again");
+        });
+    }
+
+    /// <summary>
+    /// The U-turn arrow pressed before a search spread over cycles: the arrow is taken by the search's
+    /// first build and given back before the next cycle names the end (<see cref="YouTurnWorkingState.HeldDirectionLeft"/>),
+    /// so the search goes on and no pass is built twice (Sourcery on fork #324 asked whether it started
+    /// again every cycle).
+    /// </summary>
+    [Test]
+    public void The_U_turn_arrow_does_not_start_a_search_over_cycles_again()
+    {
+        // To the left the search builds two passes: the first takes no turn, the order's pass 8 does.
+        const bool left = true;
+        var (guidance, turn) = OrderPassFar();
+        // The same end in one cycle, with no limit.
+        var reference = new YouTurnStateMachine(_creation,
+            new YouTurnPathingService(NullLogger<YouTurnPathingService>.Instance, ConfigurationStore.Instance),
+            NullLogger<YouTurnStateMachine>.Instance, ConfigurationStore.Instance);
+        var refTurn = new YouTurnWorkingState { IsEnabled = true, NextUTurnDirectionLeftOverride = left };
+        reference.Tick(Ctx(-18, budget: null), new GuidanceWorkingState { HowManyPathsAway = 0, IsHeadingSameWay = false }, refTurn);
+        int inOneCycle = _creation.TurnPathBuilds;
+
+        int start = _creation.TurnPathBuilds;
+        turn.NextUTurnDirectionLeftOverride = left;
+        double n = -18;
+        int cycles = 0;
+        for (; cycles < 40 && turn.TurnPath == null; cycles++)
+            _sm.Tick(Ctx(n -= 0.05, TimeSpan.Zero), guidance, turn);
+        TestContext.Out.WriteLine($"arrow left: {inOneCycle} builds in one cycle, onto {refTurn.ReturnPassTargetPath}; "
+            + $"over {cycles} cycles {_creation.TurnPathBuilds - start}, onto {turn.ReturnPassTargetPath}");
+        Assert.Multiple(() =>
+        {
+            Assert.That(inOneCycle, Is.GreaterThan(1), "the scenario: more than one build");
+            Assert.That(turn.TurnPath, Is.Not.Null.And.Count.EqualTo(refTurn.TurnPath?.Count ?? -1), "the same turn as in one cycle");
+            Assert.That(turn.ReturnPassTargetPath, Is.EqualTo(refTurn.ReturnPassTargetPath), "onto the same pass");
+            Assert.That(_creation.TurnPathBuilds - start, Is.EqualTo(inOneCycle), "no pass built twice");
         });
     }
 

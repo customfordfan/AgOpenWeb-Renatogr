@@ -92,7 +92,7 @@ public class FieldCardRateTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(rateOn, Is.EqualTo(4 * Kmh * 0.1).Within(1e-9), "4 m on at 8 km/h: 3.2 ha/hr, not the 8 m boom's 6.4");
+            Assert.That(rateOn, Is.EqualTo(4 * Kmh * 0.1).Within(1e-9), "4 m on at 8 km/h: 3.2 ha/h, not the 8 m boom's 6.4");
             Assert.That(tripOn, Is.EqualTo(4 * 40).Within(4 * 40 * 0.05), "4 m over 40 m");
             Assert.That(_vm.WorkRateHaPerHour, Is.Zero, "all off again");
             Assert.That(_coverage.TotalWorkedAreaUser, Is.EqualTo(tripOn).Within(1e-9), "nothing more with the sections off");
@@ -117,5 +117,15 @@ public class FieldCardRateTests
         _vm.State.Vehicle.Speed = Kmh / 3.6;
 
         Assert.That(_vm.WorkRateHaPerHour, Is.EqualTo(2 * Kmh * 0.1).Within(1e-9), "the two configured sections only");
+    }
+
+    [Test]
+    public void The_Stats_pages_rate_writes_an_hour_as_h()
+    {
+        // The status bar's Stats page ("... Rate 6.4 ha/h"): the SI symbol for an hour, not "hr" (a tester, 12 Dec 2026).
+        _vm.State.Vehicle.Speed = Kmh / 3.6;
+        Assert.That(_vm.WorkRateDisplay, Does.EndWith(" ha/h"));
+        _config.IsMetric = false;
+        Assert.That(_vm.WorkRateDisplay, Does.EndWith(" ac/h"));
     }
 }

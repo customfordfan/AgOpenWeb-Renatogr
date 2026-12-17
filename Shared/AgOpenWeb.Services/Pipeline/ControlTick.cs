@@ -5,6 +5,8 @@
 using System;
 using System.Threading;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Sections;
+using AgOpenWeb.Models.Timing;
 using AgOpenWeb.Services.Interfaces;
 
 namespace AgOpenWeb.Services.Pipeline;
@@ -37,6 +39,8 @@ namespace AgOpenWeb.Services.Pipeline;
 /// <c>SectionControlState</c> objects the tick updates, with no lock.</item>
 /// <item>The configuration (<c>ConfigurationStore</c>: tool, vehicle, section widths): written by
 /// the host loop, read as it is.</item>
+/// <item>A trailed implement's turn for the sections (fork only, <c>ImplementSectionHeading</c>): written by the host
+/// loop once per tractor fix, one object replaced whole (volatile); no lock.</item>
 /// <item>AutoSteer's vehicle state (<c>_state</c>): written by the GPS cycle and the UDP receive,
 /// read without a lock to build the PGNs (a torn field is acted on at the firmware's next loop,
 /// <see cref="IAutoSteerService.SendPgnsForControlTick"/>).</item>
@@ -79,18 +83,31 @@ public sealed class ControlTick
     private readonly ISectionControlService _sectionControlService;
     private readonly IAutoSteerService _autoSteerService;
     private readonly IPositionEstimator? _positionEstimator;
+    private readonly Implement.ImplementSectionHeading? _implementHeading;
+    // The implement's two tips' speed for PGN 229 (fork only): the tick's own, one tick at a time.
+    private readonly ToolTipSpeeds _tipSpeeds = new();
 
+    /// <param name="implementHeading">A trailed implement's sections placed where its own GPS puts it (fork only; none:
+    /// always the model's). The container gives the one registered in <c>BackendServices</c>, the
+    /// <see cref="Implement.ImplementGpsService"/>'s too (an optional parameter the container has is given:
+    /// <c>BackendServicesTests</c> holds it); a host or a rig that registers none gives none, and then that service places
+    /// nothing either.</param>
     public ControlTick(
         IToolPositionService toolPositionService,
         ISectionControlService sectionControlService,
         IAutoSteerService autoSteerService,
-        IPositionEstimator? positionEstimator = null)
+        IPositionEstimator? positionEstimator = null,
+        Implement.ImplementSectionHeading? implementHeading = null)
     {
         _toolPositionService = toolPositionService;
         _sectionControlService = sectionControlService;
         _autoSteerService = autoSteerService;
         _positionEstimator = positionEstimator;
+        _implementHeading = implementHeading;
     }
+
+    /// <summary>The turn this tick places a trailed implement's sections by (fork only); null: none, always the model's.</summary>
+    public Implement.ImplementSectionHeading? ImplementHeading => _implementHeading;
 
 #if DEBUG
     private int _running;
@@ -128,16 +145,49 @@ public sealed class ControlTick
             _toolPositionService.Update(
                 new Vec3(p.Position.Easting, p.Position.Northing, p.Heading),
                 p.Heading);
+            var toolPosition = _toolPositionService.ToolPosition;
+            double toolHeading = _toolPositionService.ToolHeading;
+            // A trailed implement's sections and painted area where its own GPS puts it, turned about the pin from the
+            // model's (fork only, off by default; ImplementSectionHeading): the tool's position itself stays the
+            // model's, for the guidance, the guards, the map and the implement GPS's own measure against it.
+            if (_implementHeading != null)
+                (toolPosition, toolHeading) = _implementHeading.Place(_toolPositionService.HitchPosition,
+                    toolPosition, toolHeading, p.SpeedMps, Environment.TickCount64);
             _sectionControlService.Update(
-                _toolPositionService.ToolPosition,
-                _toolPositionService.ToolHeading,
+                toolPosition,
+                toolHeading,
                 p.Heading,
                 p.SpeedMps);
+            SampleTipSpeeds(toolPosition, toolHeading, p.SpeedMps, timestampTicks);
+        }
+        else
+        {
+            // No pose: no tips, so the speeds measured before are not sent on (Sourcery on fork #689).
+            _tipSpeeds.Reset();
         }
         // Hand this tick's section bits to the sender (#311). The GPS cycle writes them
         // too, but only once per fix; an edge decided here, or a section button tapped
         // between fixes, must not wait for the next one.
         _autoSteerService.SetSectionBits(_sectionControlService.GetSectionBits64());
+        _autoSteerService.SetToolTipSpeeds(_tipSpeeds.LeftMps, _tipSpeeds.RightMps);
         _autoSteerService.SendPgnsForControlTick();
+    }
+
+    // The implement's left and right tips' speed (PGN 229 bytes 13 and 14, as AgOpenGPS; fork only): the left edge of
+    // section 1 and the right edge of the last section where this tick put the sections (a trailed implement's own GPS,
+    // the side a plough works, the tool offset all in), timed on the motion clock the tick runs on. No sections: none.
+    private void SampleTipSpeeds(Vec3 toolPosition, double toolHeading, double speedMps, long timestampTicks)
+    {
+        var sections = _sectionControlService.SectionStates;
+        int last = Math.Min(_sectionControlService.NumSections, sections?.Count ?? 0) - 1;
+        if (sections is null || last < 0)
+        {
+            _tipSpeeds.Reset();
+            return;
+        }
+        double shift = _sectionControlService.WorkSideShift;
+        _tipSpeeds.Sample(new Vec2(toolPosition.Easting, toolPosition.Northing), toolHeading,
+            sections[0].PositionLeft + shift, sections[last].PositionRight + shift, speedMps,
+            _sectionControlService.IsReversing, timestampTicks / (double)Clock.Current.Frequency);
     }
 }

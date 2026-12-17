@@ -82,27 +82,45 @@ public static class PerImplementFile
 
     public static void SetHolder(JsonObject root, string implement) => root[HoldsKey] = implement;
 
-    /// <summary>The implement's own headland in the field, or null when it has none of its own yet.</summary>
+    /// <summary>The field's own files are no implement's in particular (the extra switched off with the field open).</summary>
+    public static void ForgetHolder(JsonObject root) => root.Remove(HoldsKey);
+
+    /// <summary>
+    /// The implement's own headland in the field, or null when it has none of its own yet, or one that does not read
+    /// whole (segments or points that are not there or do not read): put in the field it would take the place of the
+    /// headland in use with less, an empty one where the segments did not read (Sourcery on fork #480). It is then
+    /// kept anew from the field's files at the next switch, as for an implement with none of its own.
+    /// </summary>
     public static ImplementHeadland? Headland(JsonObject root, string implement)
     {
         if (Implement(root, implement, create: false)?[HeadlandKey] is not JsonObject h) return null;
-        var segments = h["segments"] is JsonArray a
-            ? HeadlandSegmentFileService.Deserialize(a.ToJsonString())
-            : new List<HeadlandSegment>();
-        List<Vec3>? line = h["line"] is JsonArray l ? Points(l) : null;
+        if (h["segments"] is not JsonArray a) return null;
+        var segments = HeadlandSegmentFileService.Deserialize(a.ToJsonString());
+        if (segments.Count != a.Count) return null; // a list that does not read is read as none
+        List<Vec3>? line = null;
+        if (h["line"] is JsonArray l)
+        {
+            line = Points(l);
+            if (line.Count != l.Count) return null;
+        }
+        else if (h["line"] != null) return null;
         double distance = h["distance"] is JsonValue d && d.TryGetValue<double>(out var x) && double.IsFinite(x) ? x : 0;
         return new ImplementHeadland(segments, line, distance);
     }
 
+    /// <summary>The implement's own headland set; what this build does not read of it (another key) is kept
+    /// (Sourcery on fork #480).</summary>
     public static void SetHeadland(JsonObject root, string implement, ImplementHeadland headland)
     {
-        var h = new JsonObject
+        var o = Implement(root, implement, create: true)!;
+        if (o[HeadlandKey] is not JsonObject h)
         {
-            ["segments"] = JsonNode.Parse(HeadlandSegmentFileService.Serialize(headland.Segments)),
-            ["line"] = headland.Line is { Count: > 0 } line ? ToArray(line) : new JsonArray(),
-            ["distance"] = headland.Distance,
-        };
-        Implement(root, implement, create: true)![HeadlandKey] = h;
+            h = new JsonObject();
+            o[HeadlandKey] = h;
+        }
+        h["segments"] = JsonNode.Parse(HeadlandSegmentFileService.Serialize(headland.Segments));
+        h["line"] = headland.Line is { Count: > 0 } line ? ToArray(line) : new JsonArray();
+        h["distance"] = headland.Distance;
     }
 
     /// <summary>The implement's own U-turn skip choice in the field, or null when it has none of its own yet.</summary>
@@ -142,8 +160,16 @@ public static class PerImplementFile
     /// </summary>
     public static void Move(string fieldDirectory, double dEasting, double dNorthing)
     {
-        if (!Exists(fieldDirectory) || Load(fieldDirectory) is not { } root) return;
-        if (root[ImplementsKey] is not JsonObject all) return;
+        if (MovedText(fieldDirectory, dEasting, dNorthing) is { } text)
+            File.WriteAllText(Path.Combine(fieldDirectory, FileName), text);
+    }
+
+    /// <summary>The file's text after <see cref="Move"/>, written nowhere: for the field's move, which puts it in place
+    /// with the field's other files. Null when there is no file, or one that does not read.</summary>
+    public static string? MovedText(string fieldDirectory, double dEasting, double dNorthing)
+    {
+        if (!Exists(fieldDirectory) || Load(fieldDirectory) is not { } root) return null;
+        if (root[ImplementsKey] is not JsonObject all) return null;
         foreach (var name in all.Select(kv => kv.Key).ToList())
         {
             if (Headland(root, name) is not { } h) continue;
@@ -154,7 +180,7 @@ public static class PerImplementFile
             }
             SetHeadland(root, name, h with { Line = h.Line == null ? null : Moved(h.Line, dEasting, dNorthing) });
         }
-        Save(fieldDirectory, root);
+        return root.ToJsonString(Indented);
     }
 
     // The implement's object, found ignoring case; made under the name given when asked to.

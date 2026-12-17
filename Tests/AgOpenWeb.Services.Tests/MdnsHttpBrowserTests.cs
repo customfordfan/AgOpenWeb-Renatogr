@@ -289,6 +289,84 @@ public class MdnsHttpBrowserTests
         Assert.That(elsewhere, Is.Empty);
     }
 
+    // ── After Sourcery's review of fork #49 and #183 ─────────────────────
+
+    [Test]
+    public void ThePagesText_IsAskedFor_AlsoOnceItsHostIsKnown()
+    {
+        var a = Heard(new Response().Ptr(ServiceName, Sprayer).Srv(Sprayer, 8080, "sprayer.local").Bytes);
+        Assert.That(a.Missing(), Is.EqualTo(new[] { (Sprayer, TypeTxt), ("sprayer.local", TypeA) }));
+
+        a.Read(new Response().A("sprayer.local", "192.168.5.123").Txt(Sprayer, "path=/settings").Bytes, Via, Mask);
+        Assert.That(a.Missing(), Is.Empty);
+        Assert.That(a.Pages(NoOwn).Single().Url, Is.EqualTo("http://192.168.5.123:8080/settings"), "not the root for want of its text");
+    }
+
+    [Test]
+    public void AGoodbyeOfTheHostTheAddressOrTheText_IsTakenOut()
+    {
+        byte[] whole = new Response().Ptr(ServiceName, Sprayer).Srv(Sprayer, 80, "sprayer.local").Txt(Sprayer, "path=/s")
+            .A("sprayer.local", "192.168.5.123").Bytes;
+
+        var srv = Heard(whole, new Response().Srv(Sprayer, 80, "sprayer.local", ttl: 0).Bytes);
+        Assert.That(srv.Pages(NoOwn), Is.Empty, "no host");
+        Assert.That(srv.Missing(), Does.Contain((Sprayer, TypeSrv)));
+
+        var address = Heard(whole, new Response().A("sprayer.local", "192.168.5.123", ttl: 0).Bytes);
+        Assert.That(address.Pages(NoOwn), Is.Empty, "no address");
+        Assert.That(address.Missing(), Does.Contain(("sprayer.local", TypeA)));
+
+        var text = Heard(whole, new Response().Txt(Sprayer, ttl: 0).Bytes);
+        Assert.That(text.Pages(NoOwn).Single().Url, Is.EqualTo("http://192.168.5.123/"), "its path gone with its text");
+        Assert.That(text.Missing(), Does.Contain((Sprayer, TypeTxt)));
+    }
+
+    [Test]
+    public void APageAnnouncedOnAnotherPort_LeavesTheSweptPageUnnamed()
+    {
+        var announced = new List<FoundWebPage> { new("XIAO-1", "http://192.168.5.23:8080/") };
+        var swept = new List<FoundWebPage> { new("Teensy", "http://192.168.5.23/") };
+
+        Assert.That(Unnamed(announced, swept), Is.EqualTo(new[] { IPAddress.Parse("192.168.5.23") }));
+        Assert.That(Unnamed([new("XIAO-1", "http://192.168.5.23/settings")], swept), Is.Empty, "the same server, another path");
+    }
+
+    [Test]
+    public void AModuleThatAnsweredTheFirstQuestion_IsAskedWhatItsAnswerLeftOut()
+    {
+        using var module = new PretendModule(ignore: 0, firstAnswerPtrOnly: true);
+
+        var pages = AskHosts(Loopback, NoOwn, [IPAddress.Loopback], module.Port, true, CancellationToken.None, null);
+
+        Assert.That(pages, Is.EqualTo(new[] { new FoundWebPage("Sprayer-1A2B", "http://127.0.0.1/") }));
+        Assert.That(module.Questions, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void AHostOnTwoNetworksThatOverlap_IsAskedFromBoth()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("127.0.0.2 is an address of the host on Linux only");
+        using var module = new PretendModule(ignore: 0);
+        LocalNetworkAddress[] twoNetworks = [new(IPAddress.Loopback, 8), new(IPAddress.Parse("127.0.0.2"), 8)];
+
+        var pages = AskHosts(twoNetworks, NoOwn, [IPAddress.Loopback], module.Port, true, CancellationToken.None, null);
+
+        Assert.That(pages.Select(p => p.Title), Is.EqualTo(new[] { "Sprayer-1A2B" }));
+        Assert.That(module.Questions, Is.EqualTo(2), "once from each network that holds it");
+    }
+
+    [Test]
+    public async Task ASocketThatCannotBeOpened_IsInTheLog()
+    {
+        var notes = new List<string>();
+
+        var pages = await BrowseAsync([new(IPAddress.Parse("192.0.2.77"), 24)], NoOwn, CancellationToken.None, notes.Add);
+
+        Assert.That(pages, Is.Empty);
+        Assert.That(notes, Has.Count.EqualTo(1));
+        Assert.That(notes[0], Does.StartWith("mDNS: no network to ask; failed: socket on 192.0.2.77 ("));
+    }
+
     private static readonly LocalNetworkAddress[] Loopback = [new(IPAddress.Loopback, 8)];
 
     // A module's mDNS responder on the loopback, on a port of its own: answers a question sent straight to
@@ -301,11 +379,12 @@ public class MdnsHttpBrowserTests
         public int Port => ((IPEndPoint)_udp.Client.LocalEndPoint!).Port;
         public int Questions => Volatile.Read(ref _questions);
 
-        public PretendModule(int ignore)
+        public PretendModule(int ignore, bool firstAnswerPtrOnly = false)
         {
             _ignore = ignore;
             var answer = new Response().Ptr(ServiceName, Sprayer).Srv(Sprayer, 80, "sprayer.local").Txt(Sprayer, "path=/")
                 .A("sprayer.local", "127.0.0.1").Bytes;
+            byte[]? first = firstAnswerPtrOnly ? new Response().Ptr(ServiceName, Sprayer).Bytes : null;
             _ = Task.Run(async () =>
             {
                 try
@@ -315,7 +394,9 @@ public class MdnsHttpBrowserTests
                         var q = await _udp.ReceiveAsync();
                         Interlocked.Increment(ref _questions);
                         if (_ignore-- > 0) continue;
-                        await _udp.SendAsync(answer, answer.Length, q.RemoteEndPoint);
+                        var reply = first ?? answer;
+                        first = null;
+                        await _udp.SendAsync(reply, reply.Length, q.RemoteEndPoint);
                     }
                 }
                 catch (Exception e) when (e is ObjectDisposedException or System.Net.Sockets.SocketException) { }
@@ -339,16 +420,17 @@ public class MdnsHttpBrowserTests
         public Response Ptr(string owner, string instance, uint ttl = 120) => Ptr(owner, instance.Split('.'), ttl);
         public Response Ptr(string owner, string[] instance, uint ttl = 120) => Raw(owner, TypePtr, Name(instance), ttl);
 
-        public Response Srv(string owner, int port, string target) => Srv(owner.Split('.'), port, target);
-        public Response Srv(string[] owner, int port, string target) =>
-            Raw(owner, TypeSrv, [0, 0, 0, 0, (byte)(port >> 8), (byte)port, .. Name(target.Split('.'))]);
+        public Response Srv(string owner, int port, string target, uint ttl = 120) => Srv(owner.Split('.'), port, target, ttl);
+        public Response Srv(string[] owner, int port, string target, uint ttl = 120) =>
+            Raw(owner, TypeSrv, [0, 0, 0, 0, (byte)(port >> 8), (byte)port, .. Name(target.Split('.'))], ttl);
 
-        public Response Txt(string owner, params string[] entries)
+        public Response Txt(string owner, params string[] entries) => Txt(owner, 120, entries);
+        public Response Txt(string owner, uint ttl, params string[] entries)
         {
             var data = new List<byte>();
             foreach (var e in entries) { var u = Encoding.UTF8.GetBytes(e); data.Add((byte)u.Length); data.AddRange(u); }
             if (data.Count == 0) data.Add(0);
-            return Raw(owner, TypeTxt, data.ToArray());
+            return Raw(owner, TypeTxt, data.ToArray(), ttl);
         }
 
         public Response A(string owner, string ip, uint ttl = 120) => Raw(owner, TypeA, IPAddress.Parse(ip).GetAddressBytes(), ttl);

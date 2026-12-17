@@ -151,7 +151,7 @@ public static class FrontToolLine
     /// <see cref="StretchStep"/> near the ends of a long stretch, as an open pass gets
     /// (<see cref="WithPointsNearStretchEnds"/>); the lap's points once each, the first not
     /// repeated at the end. Null when it would move less than <see cref="MinShift"/> anywhere, or
-    /// bends tighter than the tractor turns (<see cref="TightestBend"/>). Fork only.
+    /// bends tighter than the tractor turns anywhere round it, its seam too (<see cref="TightestBendRound"/>). Fork only.
     /// </summary>
     internal static List<Vec3>? TowedLoop(IReadOnlyList<Vec3> lap, double reach, double minRadius, bool forward)
     {
@@ -189,8 +189,7 @@ public static class FrontToolLine
             line.Add(new Vec3(p.Easting + shift * Math.Cos(h), p.Northing - shift * Math.Sin(h), p.Heading));
         }
         if (most < MinShift) return null;
-        var closedLine = new List<Vec3>(line) { line[0] };
-        if (TightestBend(closedLine) < minRadius * TightestBendShare) return null;
+        if (TightestBendRound(line) < minRadius * TightestBendShare) return null;
         return line;
     }
 
@@ -219,6 +218,24 @@ public static class FrontToolLine
             tightest = Math.Min(tightest, BendAt(line, cum, i));
         }
         return tightest;
+    }
+
+    /// <summary>
+    /// The tightest radius a loop bends at, round its seam too: <see cref="TightestBend"/> leaves out
+    /// the points within <see cref="BendChord"/> of either end of the line it is given, so a loop
+    /// closed at its first point was not measured within 2 m either side of it (Sourcery on fork #318).
+    /// Measured twice round, the seam is in the middle. <paramref name="loop"/> has its first point
+    /// once, not repeated at the end.
+    /// </summary>
+    internal static double TightestBendRound(IReadOnlyList<Vec3> loop)
+    {
+        int n = loop.Count;
+        if (n < 3) return double.PositiveInfinity;
+        var twice = new List<Vec3>(2 * n + 1);
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < n; i++) twice.Add(loop[i]);
+        twice.Add(loop[0]);
+        return TightestBend(twice);
     }
 
     /// <summary>

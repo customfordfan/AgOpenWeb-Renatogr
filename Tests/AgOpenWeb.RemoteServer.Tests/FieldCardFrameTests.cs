@@ -49,17 +49,19 @@ public class FieldCardFrameTests
 
     private static readonly StatusDto Base = Make().Projector.BuildStatus();
 
-    /// <summary>What the tail holds after the two times: the implement GPS's tow-between flag (u8) and its antenna's
-    /// place behind the cart's hitch (f32), <see cref="ImplementGpsTowBetweenFrameTests"/>, then the sim bar's
-    /// realistic roll, pitch and side draft (u8), then whether the tractor is steered for the implement (u8, 0 here:
-    /// nothing follows it then; phase 8).</summary>
-    private const int AfterTimes = 5 + 1 + 1;
-
     private static FieldDataDto Card(double workSeconds, double sectionsOnSeconds) =>
         new(120_000, 30_000, 30_000, 4_200, 3.1, 28_000, 92_000, 2.9, 11_400,
             WorkSeconds: workSeconds, SectionsOnSeconds: sectionsOnSeconds);
 
     private static byte[] Status(FieldDataDto? card) => WireCodec.EncodeStatus(Base with { FieldData = card });
+
+    /// <summary>What the tail holds after the two times: the implement's roll zero by turning round (u8, f32, f32) and its
+    /// card's live checks, turn and spot (u8, f32, f32, f32; <c>ImplementRollTurnZeroFrameTests</c>), then where its sections
+    /// are placed (u8, f32; <c>ImplementSectionsFrameTests</c>), then Smart WAS's three (f32, i32, i32;
+    /// <c>SmartWasFrameTests</c>), then the implement's own steer angle in work (<c>SteerTrimFrameTests</c>), then the
+    /// session's count (<c>SessionCountFrameTests</c>), the tractor's roll zero card and the fork's own end
+    /// (<c>ImplementGpsTowBetweenFrameTests.ForkTailBytes</c>, in <c>SessionCountFrameTests.ToEnd</c>).</summary>
+    private const int AfterTimes = 9 + 13 + 5 + 12 + SteerTrimFrameTests.ToEnd;
 
     private static int[] Differing(byte[] a, byte[] b)
     {
@@ -68,14 +70,15 @@ public class FieldCardFrameTests
     }
 
     [Test]
-    public void The_jobs_two_times_are_the_Status_frame_s_last_sixteen_bytes()
+    public void The_jobs_two_times_are_the_Status_frame_s_sixteen_bytes_before_the_implement_s_roll_zero()
     {
         byte[] frame = Status(Card(5_400, 4_980));
+        int end = frame.Length - AfterTimes;
 
         Assert.Multiple(() =>
         {
-            Assert.That(BitConverter.ToDouble(frame, frame.Length - AfterTimes - 16), Is.EqualTo(5_400), "the work time");
-            Assert.That(BitConverter.ToDouble(frame, frame.Length - AfterTimes - 8), Is.EqualTo(4_980), "the time with a section on");
+            Assert.That(BitConverter.ToDouble(frame, end - 16), Is.EqualTo(5_400), "the work time");
+            Assert.That(BitConverter.ToDouble(frame, end - 8), Is.EqualTo(4_980), "the time with a section on");
         });
     }
 
@@ -102,16 +105,17 @@ public class FieldCardFrameTests
     public void With_no_field_open_the_tail_s_two_times_are_not_a_number()
     {
         byte[] frame = Status(null);
+        int end = frame.Length - AfterTimes;
 
         Assert.Multiple(() =>
         {
-            Assert.That(BitConverter.ToDouble(frame, frame.Length - AfterTimes - 16), Is.NaN);
-            Assert.That(BitConverter.ToDouble(frame, frame.Length - AfterTimes - 8), Is.NaN);
+            Assert.That(BitConverter.ToDouble(frame, end - 16), Is.NaN);
+            Assert.That(BitConverter.ToDouble(frame, end - 8), Is.NaN);
         });
     }
 
     [Test]
-    public void The_cards_background_is_the_Config_frame_s_last_four_bytes_and_nothing_else()
+    public void The_cards_background_is_the_Config_frame_s_tail_s_first_four_bytes_and_nothing_else()
     {
         var (projector, config) = Make();
         config.Display.FieldCardOpacity = 100;
@@ -121,9 +125,10 @@ public class FieldCardFrameTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(BitConverter.ToInt32(solid, solid.Length - 4), Is.EqualTo(100));
-            Assert.That(BitConverter.ToInt32(seeThrough, seeThrough.Length - 4), Is.EqualTo(50));
-            Assert.That(Differing(solid, seeThrough), Is.All.GreaterThanOrEqualTo(solid.Length - 4),
+            // After it, the tool's steer angle in work (f64; SteerTrimFrameTests).
+            Assert.That(BitConverter.ToInt32(solid, solid.Length - 12), Is.EqualTo(100));
+            Assert.That(BitConverter.ToInt32(seeThrough, seeThrough.Length - 12), Is.EqualTo(50));
+            Assert.That(Differing(solid, seeThrough), Is.All.InRange(solid.Length - 12, solid.Length - 9),
                 "a page from before the setting reads every byte it knows as it was: the Display part, the "
                 + "AutoSteer part after it, the extras switched off and the buttons hidden");
         });
@@ -144,8 +149,8 @@ public class FieldCardFrameTests
                 "the field data block ends where it did before the two times");
             // Config: after the buttons hidden, solid when the host is from before the setting.
             Assert.That(Regex.IsMatch(transport,
-                    @"const barButtonsHidden = i32\(\) >>> 0;\n(\s*//[^\n]*\n)*\s*if \(o \+ 4 <= dv\.byteLength\) display\.fieldCardOpacity = i32\(\);\n\s*handlers\.onConfig"),
-                Is.True, "the card's background: read last, and only when the frame holds it");
+                    @"const barButtonsHidden = i32\(\) >>> 0;\n(\s*//[^\n]*\n)*\s*if \(o \+ 4 <= dv\.byteLength\) display\.fieldCardOpacity = i32\(\);\n"),
+                Is.True, "the card's background: the tail's first, and only when the frame holds it");
             Assert.That(Regex.IsMatch(transport, @"rollingWheels: !!u8\(\),\n(\s*//[^\n]*\n)*\s*fieldCardOpacity: 100,\n\s*\};"),
                 Is.True, "solid when the frame ends before it: the Display part reads nothing for it");
             Assert.That(transport, Does.Not.Contain("fieldCardOpacity: i32()"),
@@ -160,21 +165,31 @@ public class FieldCardFrameTests
 
         var status = codec[codec.IndexOf("public static byte[] EncodeStatus(", StringComparison.Ordinal)..];
         status = status[..status.IndexOf("return ms.ToArray();", StringComparison.Ordinal)].TrimEnd();
-        Assert.That(status, Does.Contain("w.Write((byte)(s.SimRealistic ? 1 : 0));\n"),
+        Assert.That(status, Does.Contain(
+                "w.Write(fd?.WorkSeconds ?? double.NaN);\n        w.Write(fd?.SectionsOnSeconds ?? double.NaN);"),
+            "the two times, one after the other");
+        string afterTimes = status[(status.IndexOf("w.Write(fd?.SectionsOnSeconds", StringComparison.Ordinal))..];
+        Assert.That(Regex.Matches(afterTimes, @"w\.Write\(").Count, Is.EqualTo(1 + 3 + 4 + 2 + 3 + 7 + 2 + 8 + (2 + 1 + 1 + 12)),
+            "after them only the implement's roll zero by turning round and its card (ImplementRollTurnZeroFrameTests), "
+            + "where its sections are placed (ImplementSectionsFrameTests), Smart WAS's three (SmartWasFrameTests), the "
+            + "implement's own steer angle in work (SteerTrimFrameTests), the session's count (SessionCountFrameTests), the "
+            + "tractor's roll zero card (TractorRollTurnCardTests), then the fork's own end: the tow-between tool's two "
+            + "fields, the simulator's realistic tick box and the implement steering's part (ImplementGpsTowBetweenFrameTests)");
+        string afterRollTurn = status[status.IndexOf("var tt = s.TractorRollTurn;", StringComparison.Ordinal)..];
+        Assert.That(afterRollTurn, Does.Contain(
+                "w.Write((byte)(ig is { TowBetween: true } ? 1 : 0));\n        w.Write((float)(ig?.AntennaBehindHitch ?? 0));\n"),
+            "the tow-between tool's two fields after upstream's tail");
+        Assert.That(afterRollTurn, Does.Contain("w.Write((byte)(s.SimRealistic ? 1 : 0));\n"),
             "the sim bar's realistic roll, pitch and side draft");
         Assert.That(status[status.IndexOf("s.SimRealistic ? 1 : 0", StringComparison.Ordinal)..],
-            Does.Contain("var st = s.ImplementSteer;\n        w.Write((byte)(st != null ? 1 : 0));"),
+            Does.Contain("var ist = s.ImplementSteer;\n        w.Write((byte)(ist != null ? 1 : 0));"),
             "then the implement steering's part, last (phase 8)");
-        Assert.That(status, Does.Contain(
-                "w.Write((byte)(ig is { TowBetween: true } ? 1 : 0));\n        w.Write((float)(ig?.AntennaBehindHitch ?? 0));\n"),
-            "... after the tow-between tool's two fields");
-        Assert.That(status, Does.Contain(
-                "w.Write(fd?.WorkSeconds ?? double.NaN);\n        w.Write(fd?.SectionsOnSeconds ?? double.NaN);\n"),
-            "... after the two times");
 
         var config = codec[codec.IndexOf("public static byte[] EncodeConfig(", StringComparison.Ordinal)..];
         config = config[..config.IndexOf("return ms.ToArray();", StringComparison.Ordinal)].TrimEnd();
-        Assert.That(config, Does.EndWith("w.Write(d.FieldCardOpacity);"), "the Config frame ends with the card's background");
+        Assert.That(config, Does.Contain("w.Write(d.FieldCardOpacity);"), "the Config frame's tail: the card's background");
+        Assert.That(config, Does.EndWith("w.Write(c.Tool.SteerTrimInWork);"),
+            "then the tool's steer angle in work, last (SteerTrimFrameTests)");
     }
 
     private static string WwwRoot()

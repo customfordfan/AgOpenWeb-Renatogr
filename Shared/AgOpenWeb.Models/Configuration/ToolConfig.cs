@@ -40,11 +40,24 @@ public class ToolConfig : ObservableObject
         set => SetProperty(ref _overlap, value);
     }
 
+    /// <summary>The furthest the implement's working centre may be to either side of the tractor's centre line
+    /// (<see cref="Offset"/>), the settings page's range. Fork only.</summary>
+    public const double MaxOffset = 25;
+
     private double _offset;
+    /// <summary>
+    /// How far the implement's working centre is to the side of the tractor's centre line, + right. Always a
+    /// number within ±<see cref="MaxOffset"/>: one that is not a number (NaN, an infinity) is 0, and one further
+    /// is held there. The guards and the guidance read it many times a second, and one that was no number made
+    /// every GPS cycle throw (an offset curve's bend test, <c>Math.Sign</c>), while one that is no number or a
+    /// huge one held the hard obstacle guard in a loop of int.MaxValue points; only a profile edited by hand could
+    /// give one, as a screen sends numbers within the range only, but any code that sets it is held the same.
+    /// Fork only.
+    /// </summary>
     public double Offset
     {
         get => _offset;
-        set => SetProperty(ref _offset, value);
+        set => SetProperty(ref _offset, double.IsFinite(value) ? Math.Clamp(value, -MaxOffset, MaxOffset) : 0.0);
     }
 
     // Rigid (front/rear fixed) tool: its working point (e.g. a tiller's rotor, a boom) from the
@@ -545,6 +558,25 @@ public class ToolConfig : ObservableObject
         get => _trailingMaxAngle;
         set => SetProperty(ref _trailingMaxAngle,
             double.IsFinite(value) && value > 0 ? Math.Clamp(value, MinTrailingMaxAngle, MaxTrailingMaxAngle) : 0);
+    }
+
+    /// <summary>The largest <see cref="SteerTrimInWork"/> either way, degrees.</summary>
+    public const double MaxSteerTrimInWork = 5;
+    private double _steerTrimInWork;
+    /// <summary>
+    /// The steer angle this implement needs in work to drive straight, beside the tractor's own zero, degrees (+ right,
+    /// as the steer angle), saved with the tool profile. An implement that pulls to one side in the ground (a seed
+    /// drill's angled discs) needs the wheels turned a little the other way: on a tester's tractor the angle to drive
+    /// straight was 0.15° with the drill lifted and 1.4° sowing, so one WAS zero left the tractor 9 cm beside its line
+    /// one way or the other (9 Dec 2026). The steering adds it to the angle asked while the work switch says in work
+    /// (<c>SteerTrimService</c>), and Smart WAS learns it from the readings taken in work. 0, the default, adds nothing;
+    /// held to ±<see cref="MaxSteerTrimInWork"/>, and a value that is no number is 0. Fork only.
+    /// </summary>
+    public double SteerTrimInWork
+    {
+        get => _steerTrimInWork;
+        set => SetProperty(ref _steerTrimInWork,
+            double.IsFinite(value) ? Math.Clamp(value, -MaxSteerTrimInWork, MaxSteerTrimInWork) : 0);
     }
 
     /// <summary>

@@ -132,6 +132,12 @@ Lines from the `Scene` are drawn with `strokeFixedPtsSk` (`js/map-draw.js`: a co
 points that add nothing, made once per array; the host replaces its arrays, the page never edits
 them); a line the page draws or edits uses `strokePtsSk`. Lines in one style share one path
 (`strokeCmdsSk`), as the extra guidelines do.
+An extra guideline that never enters the field is not drawn (`entersField`; fork only: round a boundary curve the
+passes outside the fence are rings outside the field): an AB line with the boundary's corners on both sides of it, a
+curve with a point inside the boundary or, after Sourcery's review of fork #206 (6 Dec 2026), a piece that crosses it
+(`crossesRing`, the boundary's edges kept in a grid of cells once per ring, `ringGrid`): a pass across a narrow part of
+the field between two of the points looked at was left out. Tests: `GuidelinesInFieldTests` (the page's functions run in
+node).
 **Frame rate on a slow tablet** (fork only; a tester's Surface, 7 to 10 fps, 3 Dec 2026): the painted area's crisp edge
 (`drawCoverageEdgeSk`) is one triangle mesh in screen pixels (`drawVertices`: the 0.6 m band laid on the ground each side
 of its line, mitred at a gentle bend and rounded at a sharp one, taken to the screen by perspM, its sides faded over a device
@@ -178,6 +184,25 @@ installs at AgOpenGPS's 1.0 s on / 0.5 s off (`ToolConfig.DefaultLookAheadOn/Off
 assumes a sprayer's valves take; saved profiles keep their own.
 The control loop sends the PGNs at 100 Hz, PGN 229 every tick whatever the section count (the
 ISOBUS task controller reads sections from 229 only).
+**PGN 229's tip speeds** (fork only): bytes 13 and 14 (Lspeed, Rspeed) are the implement's left and right tips' speed in
+tenths of m/s, as AgOpenGPS's `tool.farLeftSpeed` / `farRightSpeed`, for a rate controller's or planter drive's turn
+compensation. `ControlTick` samples the left edge of section 1 and the right edge of the last section where the tick
+placed the sections (`ToolTipSpeeds`, Models/Sections: the way over 0.1 s of the motion clock, at most 1.62 times the
+tractor's speed, backwards or under 0.1 m/s told as 0.1, 0.3 of each sample taken in, a gap over 1 s started afresh) and
+hands them to AutoSteer (`SetToolTipSpeeds`). Both bytes were the
+tractor's speed in km/h × 10: the same on both sides in a bend and 3.6 times AgOpenGPS's figure (a tester's turn
+compensation, 16 Dec 2026; official develop the same). After Sourcery's review of fork #689 (16 Dec 2026): the tips are
+given as their distances across the implement (section 1's left edge and the last one's right edge plus `WorkSideShift`),
+and a distance changed (a plough changing side, the widths or the offset changed) starts again from there, never read as
+speed; a look that is no number, or no sections, tells 0 (`Reset`); the speed told is never under 0.1 m/s once a sample
+is taken (AgOpenGPS's average starts at 0, so its first seconds standing send 0); and the two bytes are one `ushort`,
+written and read once, so the GPS cycle's loopback copy never sends one tick's left with another's right. After its second
+review: the `ushort` is AutoSteer's own field (`_toolTipSpeedTenths`, given to `PgnBuilder.BuildSection64Pgn`), not in
+`VehicleState`, which a receiver's sentence parsed aside while the simulator is the source copies and puts back whole (it
+put back the pair from before a tick written in between); the first sample after a start again (a gap, a tip moved across,
+the first of all) is taken whole, nothing of the speeds before blended in; a tick with no pose resets them; and a sample is
+due a microsecond early (looks 0.1 s apart read 0.3 - 0.2 as under 0.1 s and put every other sample off a look). Tests:
+`ToolTipSpeedsTests` (Models), `ToolTipSpeedPgnTests`.
 A section away from the fence is "all inside" without the edge tests: `PolygonClearGrid` (10 m cells,
 built with the polygon's index) holds, for each cell inside the polygon, how many whole cells lie
 between it and the nearest cell an edge runs through, and the quick answer of
@@ -313,6 +338,15 @@ is, nothing from that module is used and `MainViewModel.UpdateSecondLinks` holds
 (`OnBrowserControlEnded`); the page shows a box over the map (`#twolinks`) naming both links, and on cable and
 Wi-Fi only "turn the Wi-Fi off and keep the cable" (`SecondLink.CableAndWiFi`: module data needs the cable). It
 clears 1 s after one link goes quiet. Where the system does not give the link, everything is used, as before.
+After Sourcery's review of fork #328 (6 Dec 2026): one detector serves every socket that gives the link (the module
+port and the GPS ports, `UdpCommunicationService._linkDetector`: one per socket, a module heard on two links through two
+sockets was never found), only what the app uses counts (`TwoLinkDetector.IsModuleData`: a PGN with its header or a GPS
+text line, so a stranger's datagrams on two links never stop the app), a module is followed on up to 4 links
+(`MaxLinks`: on a third, two of them were one record), a run counts up to the 10 a finding needs and stays there, and
+with 64 senders followed the quietest one never found gives its place (`ForgetOne`; the list was cleared, and a module
+held back was used again); the hold never leaves the 100 ms module loop (a failure is logged and tried again at the next
+tick: the loop's catch is outside its `while`, so a throw there stopped it, the GPS-lost check with it), and asking for
+the links allocates nothing with none found.
 Docs/ARCHITECTURE.md has the rule, the measurements and the Linux checks. Tests: `TwoLinkDetectorTests`,
 `TwoLinksTests`. Fork only: the code of official PR #900 (branch `fix/udp-second-link-copies`), which Chris closed
 on 25 Nov 2026 in favour of official #944 (*Data quality: one monitor, many sensors*, above): there `FixTimeSensor`
@@ -323,8 +357,13 @@ the copies and kept working. Fork status frame: the two-link fields come after `
 after them, the implement's GPS (`ImplementGps`, below) after that, and the frame's tail last (one field after another,
 always written, a new one last; the page reads each only when the frame has it: `LineTuneFrameTests`); at a sync keep the
 fork's stop, its detector and this order. The tail so far: "both ways compared" (u8), then the job's work time and its time
-with a section on (f64 each). **The Config frame has a tail too** (5 Dec 2026, after the buttons hidden; so far the field
-card's background, i32): a setting added from then on goes there, last, whatever part of the frame it belongs to. Fork #568
+with a section on (f64 each), then the implement's roll zero by turning round (u8, f32, f32) and its card's live checks, turn
+and spot (u8, f32, f32, f32), then where a trailed implement's sections are placed (u8, f32), then Smart WAS's share with a
+section on and its samples left out, not straight and for the GPS fix (f32, i32, i32), then the implement's own steer angle in
+work (u8, i32, f32, f32, i32, u8, f32: *Each implement's own steer angle in work*, below), then the ground painted and the
+work time since the app was opened (f64, f64: *The field card's Session row*, below), then the tractor's roll zero card
+(u8, u8, f32, f32, u8, f32, f32, f32: *The tractor's roll zero by turning round*, its card, below). **The Config frame has a tail too**
+(5 Dec 2026, after the buttons hidden; so far the field card's background, i32, then the tool's steer angle in work, f64): a setting added from then on goes there, last, whatever part of the frame it belongs to. Fork #568
 first wrote those inside the field data block and the Display part, and a page from before it (a tab left open over an
 update of the host) read every field after them from the wrong place (Sourcery on fork #568; `FieldCardFrameTests`).
 
@@ -498,30 +537,213 @@ places), the same fix a second time, and more than 50 fixes a second. On the hos
 each is put beside the **tractor's fix of the same receiver time** (`ImplementGpsTracker`: the tractor's last 40 fixes
 kept, an implement fix waits up to 0.5 s for its own, else the nearest one, marked unpaired;
 `GpsCycleResult.FixTimeCentiseconds`, and `DriftEasting/Northing` so the Offset Fix moves it as the tractor; the RTK
-hold is **not** added, it takes out the tractor receiver's own step; a tractor fix the fix checks turn down only for its corrections, older than Max differential age, is taken too, as the app steers by it: on a tester's field with poor mobile signal the file lost the tractor for a minute at each NTRIP drop, ten times in 34 minutes, 3 Dec 2026; its quality is in the file's `tractor_fix`). **Every fix heard is written; a pose is only
-made when it can be trusted**: none with the implement's receiver at fix 0, beside a tractor fix more than 0.3 s off
+hold is **not** added, it takes out the tractor receiver's own step; a tractor fix the fix checks turn down only for its corrections, older than Max differential age, is taken too, as the app steers by it: on a tester's field with poor mobile signal the file lost the tractor for a minute at each NTRIP drop, ten times in 34 minutes, 3 Dec 2026; its quality is in the file's `tractor_fix`, and `tractor_checks` says `old_corrections`; no slip is taken beside it, `SlipTrusted`; one turned down for its fix quality or its HDOP is not taken: Sourcery on fork #467, any fix above quality 0 was). **Every fix heard is written; a pose is only
+made when it can be trusted**: none without RTK on the implement's receiver (fix 4, or 5 drawn pale: `ImplementGpsTracker.HasRtk`, `not_rtk`; plain GPS after an NTRIP drop drew a tester's drill 1.5 m aside and turned 36°, Couto da Ribeira, 8 Dec 2026), beside a tractor fix more than 0.3 s off
 (the tractor's GPS silent: it would be drawn where it is not), with no tractor fix, no plane, or a tool that is not
-trailing (`ImplementGpsNoPose`, the file's `no_pose`, sent to the page as that short name and put into words there).
+trailing (`ImplementGpsNoPose`, the file's `no_pose`, sent to the page as that short name and put into words there); the newest fix by its receiver's time is the one shown, with its reason, and an older one drained after it is only written (it measures no slip for the line shift either,
+nor does a second fix of the same instant; older however far back while the newest was taken in the last 2 s, any time once
+none newer has come for 2 s: a clock set back, another board; `ImplementGpsService.ReceiverTimeOrder`: a copy by a second
+link drew the implement where it was a moment ago, Sourcery on fork #655).
 It is then solved (`ImplementGpsGeometry.Solve`): a
 trailed implement's centre line runs through the pin, so its heading is from the antenna to the pin (the model's hitch
 point, placed by the tractor's GPS), after the antenna's height through the roll and its place on the implement are
 taken out (*Antenna height*, *Antenna right of centre*, *Invert roll*, *Zero roll*); its working centre is the model's
 distance behind the pin (`RigGeometry.ToolBehindPivot`) along that heading, and the result is that centre against the
 model's: across (+ right), along, heading difference. A trailing tool only (not TBT, not fixed): otherwise the fixes are
-heard and written with no pose. **It changes nothing the model does**: sections, coverage and turns still use the
-model, and it steers nothing. It is drawn beside the model (the Tick ends with `ImplementPose`, relative to the model's implement
+heard and written with no pose. **It changes nothing the model does**: turns still use the model, and so do sections
+and coverage unless its own option says otherwise (*Sections and painting where it really is*, below); steering the
+tractor for the implement is a setting of its own (*Steering the tractor for the implement*, above). Upstream's *Move the
+line so the implement stays on it* is not in this fork: the passive implement steering plan's phase 1 took it out, as it
+works against the implement steering. It is drawn beside the model (the Tick ends with `ImplementPose`, relative to the model's implement
 so it moves with it: `implementGpsSk` in `js/map-layers.js`, a dashed magenta line where it really works, its centre
-line to the pin and the antenna; paler when not paired, gone when 2 s old), shown in Network IO (the Status frame's
+line to the pin and the antenna; paler when not paired or on RTK float, `ImplementGpsView.PoseReady`, gone when 2 s old), shown in Network IO (the Status frame's
 `ImplementGps`, after `DataQuality` and before the frame's tail; `renderImplementGps` in `js/network.js`) and written, one row per fix, to
 `<data folder>/ImplementGps/ImplementGps_yyyy-MM-dd.csv` (`ImplementGpsLog`: on a worker of its own, numbers with a
 point; the columns in `ImplementGpsLog.Header`, raw and solved, so it can be solved again with other measures; a row
 counts as written once flushed, one that is not is counted and shown; a day's file stops at 512 MB; switching the
 setting off writes what was heard and lets the file go without the host loop waiting for the disk; the page gets the
 file's name in the data folder, never the whole path). Its `xte_cm` and `pass` are the cycle's guidance while it has a line (`GuidanceSnapshot.HasGuidance`):
-taken from the snapshot's `IsGuidanceActive`, which the cycle never sets, they were empty all day (the same drill, 3 Dec 2026). Made to
+taken from the snapshot's `IsGuidanceActive`, which the cycle never sets, they were empty all day (the same drill, 3 Dec 2026).
+With AutoSteer off the light bar's distance to the pass shown is written too, and the pass is written only beside a
+distance to it (`GuidanceSnapshot.XteToPass`, set by `GuidanceStep`), as named, without the label's arrow: a U-turn's, a
+way's, contour's or a recorded route's distance is to its own path (Sourcery on fork #477). Made to
 measure how far a tester's no-till drill is from the model on his slopes before deciding what to do about it (steering the tractor
 so the implement stays on its path is the work planned from it). At a sync keep the
 fork's Tick and Status endings. Docs/GPS_RECEIVERS.md. Tests: `ImplementGpsTests` (Models), `ImplementGpsTrackerTests`.
+
+**The implement's roll on the roll gauge** (7 Dec 2026; a tester asked how to see his drill's tilt beside the tractor's):
+while the implement's GPS is heard (a fix in the last 2 s, `ImplementGpsView.Heard`, pose or not) the Tick ends with its
+roll as used, after its zero (`ImplementRollDeg`, f32, + right side down, NaN while it is not heard; after
+`ImplementPose`, read by the page only when the frame has it: `RemoteServerHost.ImplementRollProvider`, wired in
+`RemoteServerWiring`). The gauge (`#rollgauge` in `index.html`, `renderRoll` in `js/hud-tools.js`) draws it as a thinner
+orange bar over the tractor's green one and its value under them, smaller and orange (`roll-bar-impl`, `roll-deg-impl`,
+hidden by their `display` attribute, so `placeCorner` leaves them out while hidden, and is run again when they show or
+hide: a side card open over the gauge was measured without them, Sourcery on fork #648). Drawing only. Tests:
+`ImplementRollGaugeTests` (RemoteServer: the frame, `transport.js` and `renderRoll` run in node).
+
+**The implement's roll zero by turning round** (8 Dec 2026; a tester has no level place long enough for his tractor
+and seed drill, and the drill rolls on its own about a horizontal pin at the tractor's arms, so only the spots its own
+wheels stand on matter): Network IO › Implement GPS › *Zero by turning round* (`implGps.rollZeroTurn|start|second|cancel`,
+routed by `RemoteServerWiring.ApplyImplementGpsCommand`, after the switched features' gates and before the wiring's switch, to `ImplementGpsService.RollZeroTurn`, host loop). The implement lifted and standing still,
+its wheels' spots marked, the first press measures the roll as sent for 10 s; turned round with its wheels on the same
+marks, the second press measures it again. The board's mounting error reads the same both ways and the ground's roll with
+one sign each way, so the zero is the mean of the two (after *Invert roll*) and half their difference is the ground's
+roll. The rule is `RollTurnZero` (`Models/GPS`, pure; fed every fix heard in `Drain`, looked at on the 5 Hz
+tick): each way 10 s by the fixes' arrival, at least 50 fixes, none more than 2 s after the one before (the first, after the press), every one RTK
+fixed (a dual's roll reads 0 without it) and with the antennas' heading (a `$PAOGI`; without it the turn and the spot
+can't be checked, and an IMU's drifts), under 0.5 km/h (a speed below 0 is not) and within 5° of the way's first
+heading, the roll's standard deviation at most 0.3° (0.03 to 0.07° on the tester's drill standing RTK fixed); the second
+way's heading 180 ± 5° from the first's (off round, the ground's slope along the way leaks into the zero by half the
+sine: 0.22° from a 5° slope at 5°, 0.86° at the 20° first allowed), the implement's centre line (the
+antenna less *Antenna right of centre*) within 0.5 m across and 5 m along (an antenna ahead of the wheels moves twice that
+far), the zero within the setting's 20°. A way refused (not RTK fixed, moved, silent 2 s, unsteady, too few) starts the
+first way again or measures the second again with the first kept, as do the wrong heading or spot; the second way not
+measured within 30 minutes starts again; a zero over the 20° starts again from the first way. The longitudes are taken across ±180. What belongs to the implement itself (a
+tyre softer, its wheels or discs set deeper on one side) turns round with it and stays in the zero, so a zero on the wheels
+and one on the discs may differ (the tester's question; hand test 238 compares them). After Sourcery's review of fork #651
+(8 Dec 2026): a start while it is under way (a second press, another screen) is refused and what is measured kept; with the
+port not open it says so; it is held to the board of the first fix the first way takes (a fix queued before the press, from a
+board followed then, pins nothing; another board followed later, the first silent 5 s, stops it: two boards' mounting errors
+are not one zero; each fix by the board it came from, kept with it in the receiver's queue); *Antenna right of centre* and
+*Invert roll* are taken at its start for both ways, and they or the zero changed under it (a settings reset) stop it, the
+zero then as set; a screen's change
+of those two or of the zero is refused while it is under way (`ApplyImplementGpsCommand`, any screen); its record goes to the vehicle profile in use when it started (`CalibrationRecord.Vehicle`,
+following a rename); a way refused at its first fix is kept too; the second way is not started after the 30 minutes;
+*Zero roll (on level ground)* waits while it is under way; and AgOpenWeb closed between the ways ends it with its record, before
+the calibration history stops (`ImplementGpsService.EndRollZeroTurn`, first in `WebBackend.StopServices`, on the host
+loop: the history's stop hands a later record only to a next backend, and a desktop's exit has none; an end the host loop
+had not begun when the stop's 2 s ran out never runs, as its record would be in no file, and one it had begun is waited
+for up to as long again, then the stop goes on, and a start queued behind it is refused; once the stop has ended it or gone
+on without it, nothing more of it is told, kept or recorded, not even the record of a zero whose telling was held
+up then (`CloseTurnRecords`: the gate each record is added under), as a tick queued behind a host loop held up would after the
+history stopped); each press marks the receiver's queue (`ImplementGpsReceiver.Queued`, the number of the last fix
+queued; each fix numbered and queued in one step) and only a fix queued after it is that way's, whatever time it carries, not even one heard in the press's own
+millisecond; another tool profile in use (loaded, renamed or saved under another name) stops it, as the two ways may be two
+implements; its record keeps the antenna height of its start; the settings it goes by changed are looked for on the 5 Hz look
+too, so a reset with no fix coming does not leave them refused until one comes; Implement GPS switched off stops it before the fixes still queued are
+taken, so they never end it with a zero kept (a stop never keeps one); a zero kept that can't be saved (the save's own answer, `IConfigurationService.TrySaveAppSettings`, or with
+no settings service) is told so and recorded all the same, in
+force until AgOpenWeb closes. The card drawn and
+its buttons pressed are run in node (`renderRollTurn`, `renderImplementGps`, the handlers). The zero kept goes into `Connections.ImplementGpsRollZero`, saved
+(`IConfigurationService`, injected), told as a toast (`ImplementGpsService.Notice`, joined to `ShowToast` in the wiring)
+and logged; every end with something measured is a calibration record (`CalibrationKinds.ImplementRollZero`: both ways'
+roll, sd, count and heading, the zero before and after, the ground's roll, the turn, the distances, a way refused so far;
+never the place). The button and its hint follow the step (`implGpsTurnTexts` in `js/network.js`); the step, the first
+way's roll and the seconds to go end the Status frame's tail (u8, f32, f32 after the job's two times; `transport.js` reads
+them only when the frame has them). *Zero roll (on level ground)* stays as it was.
+**Its own card** (the same tester, 8 Dec 2026: with no marks on the ground, how does he know he is within 5°?): Network IO's
+*Zero by turning round…* opens `#rollturn` (`renderRollTurn` in `js/network.js`, drawn every frame from `renderSettings`; a
+sub-panel of Network IO with no scrim, so the map shows while the implement is turned round; any screen opens it, one that
+only looks sees it), which holds the button for both ways and Cancel. It shows the checks every fix of a way must pass on
+the last fix heard (heard in the last 2 s, RTK fixed with its roll read, the antennas' heading, standing still) and, once the first way is
+measured, the turn in degrees, a bar from 20° left to 20° right of turned round with the 5° taken in green, and the
+implement's centre line from the first way's spot across and along, each red or green by the end's own rule
+(`RollTurnZero.Checks` and `Live`, the same `RollTurnLive` the end judges by; the static `IsRtkFixed`,
+`HasDualHeading` and `IsStill` are `Add`'s). The service looks on the last fix the queue gave (`_liveFix`, not the paired
+sample, which waits for the tractor) at each view, with the settings the run started with while it is under way; the
+view's `TurnChecks`, `TurnOffRoundDeg`, `TurnApartAcrossM` and `TurnApartAlongM` end the Status frame's tail (u8, f32, f32,
+f32, after the step; NaN before the first way, 0 and NaN with Implement GPS off). Tests: `ImplementRollTurnZeroTests`
+(Models: the card's checks and turn too), `ImplementRollTurnZeroServiceTests` (ViewModels), `ImplementRollTurnZeroFrameTests`
+(RemoteServer: the frame, `transport.js`, the card drawn and its buttons, in node).
+**The tractor's roll zero by turning round** (8 Dec 2026; the same tester: ground that looks level may not be, and the
+drill's way worked well): the steer wizard's Roll step has *Zero by turning round* beside *Zero Roll*
+(`wizard.action|TurnRoundStart`, `TurnRoundSecond`, `TurnRoundCancel` on `RollCalibrationStepViewModel`), the same rule
+(`RollTurnZero`, which was `ImplementRollTurnZero`; a fix of either is a `RollTurnFix`) on the tractor's own fixes: RTK fixed,
+the antennas' heading (the receiver's, plus *Dual heading offset*), standing still, 10 s each way, then turned round 180 ± 5°.
+The spot compared is the rear axle's middle (the antenna less *Antenna offset* right and *Antenna pivot* ahead), within 0.5 m
+across and **1 m** along (`RollTurnZero.TractorMaxApartAlongM`; the rule's `MaxAlongM`, the implement's 5 m): the rear
+wheels go back on the marks, swapped, since the front axle oscillates. The roll is the one the app uses after *Roll zero*
+and *Invert roll* (`GpsData.ImuRoll`, the sentence's roll or a fresh IMU roll; `GpsData.RollRead` false when there is none,
+refused as no roll), so the zero is taken back out to the roll as sent; the zero kept is the mean of the two ways, put in
+`Ahrs.RollZero` at once and saved by the wizard as its *Zero Roll* is (the step counts it as touched). All of it is
+`TractorRollTurnZeroService` (`Services/AutoSteer`, registered in `BackendServices`, started by `WebBackend.StartServices`
+after Implement GPS and stopped by `StopServices` after the implement's, its end and record on the host loop; its class
+comment states its thread): the fixes from `IGpsService.GpsDataUpdated` (the receive thread) go to the rule under its gate,
+its news is told on the host loop, the step's command delivers what is waiting first, so a zero is never lost; it looks
+only while the Roll step is shown (`Watch`), and leaving the step, another vehicle profile, *Invert roll*, the zero, the
+antenna's place or the dual offset changed under it stop it. The wizard gets the service at `wizard.open`
+(`SteerWizardViewModel.RollTurn`; MainViewModel unchanged). Every end with something measured is a calibration record
+(`CalibrationKinds.RollZeroTurned`, never the place). The Wizard frame ends with it on that step only
+(`WizardRollTurnDto`: a byte 1, step, first way, seconds, checks, off round, across, along; the closed flag is the last
+byte of any other frame), the page draws the box with the implement card's `drawRollTurnBox` (`wzRenderRollTurn` in
+`js/wizards.js`). After Sourcery's review of fork #656 (8 Dec 2026): a zero found by the last fix (receive thread) and told
+on the host loop after another vehicle profile, *Invert roll*, the zero or the antenna's place changed is not kept (it
+ends as stopped, recorded); until it is told the run is under way, and the step's *Zero Roll* tells what waits first
+(`Deliver`), so it is never put over a zero pressed after it; the zero kept and its record go in together under the gate
+the stop closes, and a stop whose end the host loop had not begun leaves the run with what it measured in the log (one
+begun is waited for again, as the implement's); a zero the same as the one before still counts as done; the IMU's roll is
+kept as sent and calibrated as each fix is published (`AutoSteerService.FixRoll`: calibrated as it came, a fix within a
+second of a settings change carried the old settings' roll); a `$PAOGI` roll field that does not read is no roll (it was a
+roll of 0), and the tools' parser (`NmeaParserServiceFast.ParseSpan`) gives the sentence's roll and `RollRead` too. Tests:
+`ImplementRollTurnZeroTests` (Models: the tractor's spot), `TractorRollTurnZeroTests` (Services: through the step),
+`ImuRollTests` (the roll a fix carries, read or not), `TractorRollTurnFrameTests` (RemoteServer: the frame, `transport.js`,
+the box and the page's `renderWizard` in node).
+**The tractor's own card** (12 Dec 2026; the same tester: the button belongs beside the other zeros too, not only in the
+wizard): Tools › Utilities › Roll Correction's *Zero by turning round…* (`#rc-turn`, beside *Zero Roll*) and Vehicle › Roll's
+(`#vc-rollturn`, beside *Zero Now*) open the Tractor Roll Zero card (`#tractorturn`, `renderTractorTurn` in
+`js/hud-tools.js`, drawn every frame from `js/frame.js`; a sub-panel with no scrim, so the map shows while the tractor is
+turned round; Back goes to the panel it was opened from), which runs the same service with its own place
+(`TractorRollTurnPlace`: `SteerWizard`, `RollCard`; `roll.turnRound|watch|close|start|second|cancel`,
+`RemoteServerWiring.ApplyTractorRollTurnCommand`). The card open on the screen in control says so every second
+(`watch`, `TractorRollTurnZeroService.WatchCard`), and the service looks at the fixes while the Roll step or the card is
+shown; a run stops when the place it was started in goes (the step left, the card closed with `close`, or not heard from
+for `CardWatchMs`, 5 s: a screen gone without closing it; a `watch`, `start` or `second` that comes after that, before the
+5 Hz look, stops it first), not when the other one does, and a start in one place while a
+run of the other is under way is refused. A zero kept by a run started on the card is saved with the vehicle profile at
+once (`IConfigurationService.SaveProfiles`, injected, as *Zero Now* saves, on the host loop as every profile save; one that can't be saved is said so, and so is a vehicle profile of a newer build's format, which the save leaves as it is: `ProfilesSaveOutcome.VehicleProfileNotSaved`, this save's own answer (`IConfigurationService.SaveProfiles` with an outcome, never a property every save shares: Sourcery's sixteenth review), from the vehicle profile's own save, `IVehicleProfileService.Save` false; a save that throws after the vehicle profile was written is told as saved, with what failed: Sourcery on fork #674) and told as
+a toast (`Ended` with its `Place`); one started in the wizard is saved when the wizard ends, and the wizard's step takes a
+zero kept on the card into its own, so its end never puts the older one back. The record says where (`onTheCard`). Roll
+Correction's *Zero Roll* and Vehicle's *Zero Now* (`roll.zeroCalibrate`, `TractorRollTurnZeroService.ZeroNow`: commands
+stay thin; both commands go through one door, `ApplyRollCommand`, which the tests drive through the wiring's handler; a
+backend without the service, a rig's own, refuses them, `RemoteServerWiring.NoRollZeroService`, as nothing there hears the
+roll as sent) wait for a run under way, as the wizard's does (a zero found by the last fix is
+told first, one under way is not put over), and now keep a calibration record (`ZeroNowRecord`: the roll read, the zero
+before and after, *Invert roll*, the roll as sent and how many fixes gave it), and say when the zero was not saved (a toast; saved, nothing more is said, as before). A
+save that failed is told by its kind (`TractorRollTurnZeroService.WhyNotSaved`: no permission, the disk refused it, an
+error), never the exception's own text, which can name the data folder and goes to every screen, an observer too; the
+log has the whole exception. A vehicle profile not written leaves `ConfigurationStore.HasUnsavedChanges` as it was
+(`SaveProfiles`), and `ProfileSaved` is still raised: its subscribers read the settings in use, never whether a file was
+written (`IConfigurationService.ProfileSaved`). After Sourcery's fifth review of fork #674 (12 Dec 2026): a zero set (Zero
+Now, a zero kept by turning round) marks the settings changed (`ConfigurationStore.MarkChanged`), so one the save did not
+write still shows unsaved; Zero Now while the wizard's Roll step is shown is the step's zero too (`ZeroNowSet`), as a zero
+kept on the card is, so leaving the step never puts its older zero back; a fix heard before the card or the step was shown
+again (its thread held up) is let go under the gate (`_watchFromMs`; the rule takes none heard before its way's press
+either); and a host without the service sends the card's place as `TractorRollTurnDto.NoService` (255), so the card says
+so and offers no Start. After its sixth review (12 Dec 2026): Zero Now or the step's Zero Roll pressed as a run's first
+way is told says the run is under way (it said nothing). After its seventh review (12 Dec 2026): a save that threw after
+every file was written (a subscriber of its notice) is told as a save (`ProfilesSaveOutcome.ProfilesWritten`; it was
+told as the tool profile or the AutoSteer settings not saved). After its eighth review (12 Dec 2026): a card not heard from for `CardWatchMs` gives its run no more fixes, before the 5 Hz look stops it (`OnFix` reads the lease under the gate: a last fix kept a zero and saved it with the card gone), and Zero Now or the step's Zero Roll pressed as a refusal or a stop is told sets its own zero after it (`Deliver(out bool zeroKept)`: only a zero kept by turning round is not put over; the press was dropped). After its ninth review (12 Dec 2026): a run is started only by the wizard or the card (`Begin` throws for any other place: `None` was taken for the wizard's, and neither place let its run go), and the roll's commands are tested through the handler the wiring registers on the web server, on the backend the heads build (`TractorRollZeroCommandHandlerTests`: a test reading its lines did not hold). After its tenth to twelfth reviews (12 Dec 2026): Zero Now and the wizard step's Zero Roll take the zero from the roll as
+the receiver or the IMU sent it, before *Invert roll* and the zero (`GpsData.RollSent`, kept as each fix is published:
+`VehicleState.RollSent`, set by `NmeaParserServiceFast.CalibrateRoll` before `ApplyAhrsRollCalibration`, and the IMU's raw
+roll in `AutoSteerService.FixRoll`): the service keeps the last fixes' (`KeepRollSent`, on the receive thread under its own
+lock, added up by the 10 ms they were measured in, `LevelRollStretchMs`, so the whole second is there at any fix rate,
+Sourcery's seventeenth review) and the zero is the one that makes their mean over the last second read 0° (`TryLevelRoll`, `LevelRollWindowMs`,
+1 s; a roll kept by when it was measured, a steer module's or an IMU module's carried by the fixes after it going by its own age, `GpsData.RollSentAgeMs`, and each kept roll judged on its own with the clock read under the lock, Sourcery's sixteenth review; `LevelZero`: the roll as sent, or its opposite with *Invert roll*). The run by turning round
+takes each fix's roll as sent too (`FixOf`: taken back from the calibrated roll with the run's settings, a fix calibrated
+with the settings before a change was another roll), a snapshot's roll is none once the last fix is a second old
+(`AutoSteerService.FixRoll`: the state kept the last sentence's roll, and a PGN 253 switch change with the GPS silent read
+it as now), and the snapshots are numbered and read in one step (`NotifyStateUpdated`, so a higher number read the state
+later; Sourcery's seventeenth review; its eighteenth: a test holds one there while the GPS thread publishes, through
+`AutoSteerService.SnapshotNumbered` (its twentieth: only once the GPS thread has come to its own, `SnapshotWanted`, and is seen blocked there), and the rolls' ages go by `AutoSteerService.RollClock`, which the tests move on
+instead of sleeping; its nineteenth: a snapshot takes the roll the last fix was published with, put down with its time as
+the fix is published, never the state the parser is writing, and the IMU's roll with its time, under one gate,
+`AutoSteerService.PutFixRoll`, `_rollGate`; every sentence that gives a fix sets or clears its own roll). It was the roll the screen showed added to the zero,
+so a double tap, a command sent again, a roll the screen read with the zero or *Invert roll* before a change, a fix
+calibrated with the settings before it, or a GPS gone silent added a roll twice or an old one (a count of the fixes heard
+since a change, then a wait of 1.5 s, were tried first and each left a way in). Now a second press gives the same zero,
+and with no roll heard in the last second it is refused (`NoRollHeard`) and nothing changes; the wizard's Roll step follows a
+roll zero or Invert roll set in the settings by anything else while it is shown (a profile loaded), so leaving it never
+writes its older value back, and without the service (a rig's own) its Zero Roll waits for a roll read with the roll zero
+and *Invert roll* in force and adds it, as official (a state update whose fix carried no roll is none: `VehicleStateSnapshot.RollRead`,
+Sourcery's thirteenth review; one calibrated with the settings before, made before a change and handed over after it, is none
+either: its roll as sent beside its roll says which settings they were, `VehicleStateSnapshot.RollSent`, the fourteenth; one made before the state kept, handed over after it by another of the threads that make them, is left out by its number, `VehicleStateSnapshot.Number`, the fifteenth; a newer state with no roll is kept as none, and a
+roll read is taken only within a second of when it came, `RollFreshMs`, the nineteenth, when it came being when it was measured, the state's age of it taken off, `VehicleStateSnapshot.RollAgeMs`, the twenty-first); closing the card says it stops only a run started on it (one started in the wizard goes on there). The card's line under the box says where a zero found now is
+saved (the wizard's run: when the wizard ends), never that it was. The card's view ends the
+Status frame's tail (`TractorRollTurnDto`: where the run was started, the step, the first way's roll, the seconds to go,
+the checks, off round, across, along), shared with the wizard's box (`tractorTurnTexts`, `tractorTurnBox` in
+`js/wizards.js`, `drawRollTurnBox`). Tests: `TractorRollTurnZeroTests` (Services: the card's run, saved at once, closed,
+each place its own), `TractorRollZeroCardWiringTests` (ViewModels: a whole run by the commands, *Zero Now* waiting, its record, not saved), `TractorRollZeroCommandHandlerTests` (the wiring's handler),
+`TractorRollTurnCardTests` (RemoteServer: the tail, `transport.js`, the card drawn and its buttons in node).
 
 **The implement board's WORK input** (30 Nov 2026): a trailed drill moves differently in work (wheels off the ground)
 and lifted (on its wheels), so a sensor on the drill is wired to the WORK input of its own board, which sends it with
@@ -580,6 +802,81 @@ profile in use (`ConfigurationStore.ActiveToolProfileName`) forgets the tractor 
 (`ImplementGpsService.ForgetTractorFixesOfAnotherTool`, each fix and on the 5 Hz look): the model's implement in them is
 the last profile's. Tests: `ImplementGpsServiceTests` (`Another_tool_profile_forgets_the_tractor_fixes_kept_for_pairing`).
 
+**Sections and painting where it really is** (8 Dec 2026, phase 2 of the drill GPS; Network IO › Implement GPS ›
+*Sections and painting where it really is*, `Connections.ImplementGpsSections`, `conn.implementGpsSections`, in
+AppSettings, **off by default**; fork only). The model follows the pin and never slides, so on a slope the drill sowed
+4 to 6 cm off the strip the map painted, 1 to 2 cm more a degree of roll (a tester's drill, 3 and 5 Dec 2026). With the
+option on, the control tick switches the sections and paints the coverage where the implement's own GPS puts it: both
+turn about the same pin, so its working centre and heading are the model's turned about the pin
+(`IToolPositionService.HitchPosition`) by the difference of their headings (`ImplementGpsPose.HeadingDiffDeg`,
+`ImplementSectionPlacement.TurnAboutPin`, Models/GPS, pure), and `ControlTick` gives `SectionControlService.Update` that
+place and heading in place of the model's. Nothing else moves: the tool's position (the guidance, the guards, the U-turns,
+the line shift's own measure against the model, the map's implement and section bars) stays the model's; the magenta line
+shows where the drill is. **When its GPS is followed** (`ImplementGpsService.SectionsTrusted`): a pose of the two fixes of
+the same instant, both receivers RTK fixed, the tractor's fix taken by the fix checks (not kept for its corrections' age
+alone) and not held off its receiver (`RtkHoldM`); moving or not, in work or not; within 15° of the model
+(`ImplementSectionPlacement.MaxDiffDeg`: further is a wrong measure or a tight turn, not a slope). The mean of the fixes
+drained between two tractor fixes is followed while one was taken in the last second of the tractor receiver's time
+(`FreshMs`, the time of day on the fixes the implement's are paired with, so a host loop late with them changes nothing;
+the day's end taken across); else the model. **No step in the painted area**: the heading used moves to the one measured,
+or back to the model's, by at most 3° a metre driven (`RateDegPerM`: 13 cm a metre at a working centre 2.5 m behind the
+pin), at most a metre's worth in one fix (`RateStepM`), nothing while standing; switching the option or Implement GPS
+off eases back as the tractor drives, as the line shift does. A tool that is not trailed, or another tool profile in use
+(`ForgetMeasuresOfAnotherTool`), goes back to the model at once with every measure forgotten. The rule is
+`ImplementSectionPlacement` (pure); following it fix by fix is `ImplementSectionFollower` (`Services/Implement`, the
+service's own: state is a service's, CONTRIBUTING.md). **Threads**: the host loop
+steps it once per tractor fix (`StepSections`, after `StepLineShift` in `OnCycle`, with the listener off too) from the
+fixes each drain trusted (`TakeSectionHeadings`, after the drain's loop) and hands the turn to `ImplementSectionHeading`
+(`Services/Implement`, registered in `BackendServices`, taken by the service and by `ControlTick` as an optional last
+parameter: one object replaced whole, volatile, no allocation on the tick); a turn not set again for 2 s (`StaleMs`: the
+host loop held up) is none, and the tick eases back to the model as the pin goes on. A scenario rig that registers no
+holder runs the model as before. After Sourcery's review of fork #654 (8 Dec 2026): the tick follows the host loop's turn at
+the same 3° a metre the pin moves, and only another implement (`Forget`, a generation) puts it in place at once
+(`ImplementSectionHeading.Place`: a turn gone stale dropped the sections back to the model in one tick, a step in the
+painted area); standing is the tractor under 0.2 m/s (`ImplementSectionPlacement.Driven`, `MovingMps`: a receiver's
+noise added up to metres driven while parked), and a step over 5 m or another plane is no way driven (`JumpM`); the
+measure's time is the newest taken, a time more than a second older being a clock set (a fix that came late made it
+older and the following stopped); another implement forgets the measures taken and not yet stepped whatever was shown
+(they were the last implement's); and how far right or left of the model is told with the tool's offset in it
+(`ImplementGpsService.SectionsAcrossM`). After its second review (8 Dec 2026): each turn is set with the tool profile in
+use, and the tick places by it only while that profile is still in use (`ImplementSectionHeading`'s `Turn.Tool`, compared
+on the tick: a profile loaded put the sections back on the model only once the host loop had looked, up to a fifth of a
+second), and a new implement's turn is eased in from the model's place, never put in place at once; another implement is
+seen at each tractor fix before the fix is kept or anything drained (`OnCycle`), and a board fix queued before it is
+written but not measured (`ImplementGpsSample.Number`, the receiver's queue number, against `_sectionsFromNumber`: one
+waiting for its tractor fix was paired with the next and followed); another field puts the sections on the model at once
+with every measure forgotten (`SetLocalPlane`: a turn measured against the last field's north was handed to the tick);
+*On* is told only with a trailed tool (a fixed one read as looking for fixes RTK fixed); and Network IO reads the view at
+the time it is sent (`ImplementGpsService.SectionsViewAt`: with the host loop held up it said "by its GPS" while the tick
+had eased back). After its third review (8 Dec 2026): a GPS cycle's result names the plane its metres are in
+(`GpsCycleResult.Plane`), and one of another plane than the service's is left out (a cycle that started before another
+field's plane was pushed finished after it, and was paired with the board's fix of its instant solved in the new plane);
+only a fix the fix checks take (or turn down for its corrections' age alone) measures the way the sections are eased by;
+Implement GPS switched off, or on again, forgets the sections' measures and keeps the turn to ease back from
+(`ImplementSectionFollower.ForgetMeasures`: a measure still fresh by its receiver's time was followed again); the tick puts
+the sections on the model's place as soon as the tool in use is not trailed (the profile's own type changed in place); and
+a view the host loop has not published for 2 s says the turn the tick places by (`ImplementSectionHeading.PlacedRad`,
+`ImplementSectionsView.AsPlaced`), not the last offset published. After its fourth review (8 Dec 2026): a result that
+names no plane (a cycle that had none yet) is left out once the service has one; a holder the control tick does not read
+is never made: built without the registered one (a scenario rig that registers none, whose tick is given none either), the
+service places nothing and Network IO never says the sections follow; *On* is told as the settings are, at the 5 Hz look
+too with no tractor fix coming and in a stale view (switched off with the receiver silent, it still said On and
+following); no measure is taken with a tool that is not trailed; and the place told across has the section control's
+shift to the side the implement works in it (`ISectionControlService.WorkSideShift`, injected: a semi-mounted plough's
+sections turn about the pin with it). After its fifth review (8 Dec 2026): another field also leaves out the board's fixes heard before it (`_sectionsFromNumber`, as for another implement: one waiting for its tractor fix was paired with the new field's next and followed); the host loop's turn back at 0 is set for the tool profile in use too (`ImplementSectionHeading`'s `_zero`: set for none, the tick still easing back eased the last implement's turn out on the next profile loaded); and a board fix more than a second older than the newest measure is not taken (`ImplementSectionFollower.Take`: a copy by a second link, up to 1.7 s late, was taken as the receiver's clock set back and let the GPS go), a clock set back being told by the tractor's own fix (`Step`: one fix not followed). After its sixth review (8 Dec 2026): why its GPS is not followed is told, not one sentence for every cause (`ImplementSectionsWhy`: no position for 2 s of the tractor receiver's time, no pose, a receiver not RTK fixed, the tractor's fix on old corrections or held, past 15°, else no fix of both at the same instant in the last second; the newest fix looked at decides, `SectionsRefusal`), in Network IO and the log; and `BackendServicesTests` holds that the control tick the container makes gets the registered holder (`ControlTick.ImplementHeading`). After its seventh review (8 Dec 2026): the board's fixes queued while the tool is not trailed, or as it becomes trailed again, are left out as for another implement (`ForgetMeasuresOfAnotherTool` moves `_sectionsFromNumber` then); the tick measures no way across a `Forget` (`ImplementSectionHeading`'s count of them: another field's pin a few metres from the last field's read as metres driven); "not heard" goes by the newest fix's own receiver time, not the cycle's (a fix drained long after it came read as heard just now); and the box shows the option as ticked, in use or not (`ImplementGpsView.SectionsSet`, bit 5 of the sections' byte: ticked with a fixed tool it read unticked; the line says it is not used then). After its eighth review (8 Dec 2026): the option not in use hands the tick the model's place, 0, at every tractor fix and at the 5 Hz look, and the tick eases back to it by its own 3° a metre (`PublishSections`, `RefreshSectionsView`: switched off with no tractor fix coming, the tick kept the last turn until it went stale, 2 s later), the follower's own turn still eased fix by fix for a switch back on, and Network IO says then where the tick places them (`SectionsViewAt`); and a GPS cycle left out for its plane is said in the log, its first and how many once one is taken again, and a warning after 50 in a row (`LeaveCycleOut`, `CyclesLeftOutWarnAt`: a result that names no plane, every cycle left out, said nothing). After its ninth review (8 Dec 2026): Network IO tells the turn and the place across the control tick gives the sections (`ImplementSectionHeading.PlacedRad`, `ImplementSectionsView.AtPlace`), not the host loop's turn it eases towards, and reads whether the option is in use from the settings as they are (a view still fresh said On with the option switched off); and the reason told is the newest fix's (`DecidesWhy`: a copy come late, older than the fix that gave the last reason, in the same drain or a later one, gives none). After its tenth review (8 Dec 2026): a fix of the board heard twice (a copy by a second link within the second the receiver's check of the fix before it does not reach) is in the mean once (`ImplementSectionFollower`: each instant taken once, the last `InstantsKept` remembered, forgotten with a receiver's clock set back); and a view published for another tool profile than the one in use is not following (`ImplementSectionsView.Tool`, `IsFor`: the tick places the model for it). After its eleventh review (8 Dec 2026): each turn carries the count of Forgets before it was set, read in the one object with it (`ImplementSectionHeading`'s `Turn.Forgotten`: read from a field of its own, a tick could take the next field's turn with the last field's count and the pin's step across the change as metres driven); the real GPS cycle is held to naming the plane its metres are in (`CycleInputsTests`); and the tick box is pressed in node (`Ticking_the_box_...`). Shown in Network IO (its tick
+box and a line: by its GPS and how far right or left of the model, going back to the model's place, or the model's and
+why; `implGpsSectionsLine` in `js/network.js`), from the Status frame's tail (u8: bit 0 in use, bit 1 by its GPS, bits 2 to 4 why not, bit 5 ticked; f32: the
+working centre against the model's, + right; `transport.js` reads them only when the frame has them), and logged when it
+starts and stops following (`[ImplementGps] Sections and painting by the implement's GPS ...`). The day's file is as
+before (its `across_cm` is the slip it follows). Tests: `ImplementSectionPlacementTests` (Models: the rule),
+`ImplementSectionFollowerTests` (Services: followed fix by fix, a copy come late, a clock set back), `ImplementSectionsControlTickTests` (Services: the place
+given to the sections, a stale turn against a fresh one over the same metre, another tool profile, a turn back at 0 then another profile, a tool made fixed in place, a stale view, the strip painted on the real services),
+`ImplementGpsSectionsTests` (ViewModels: followed and eased, the option off, a receiver not RTK fixed, not heard, past
+15°, standing, a receiver's noise standing, a jump, another field, switched off, not trailed and another implement, a
+measure taken as it comes into use, a board fix queued before it, the offset in what is told, a tractor fix of the last plane, a fix turned down, switched off and on again, the side the implement works, a fix in no plane,
+switched off with no fix coming, built without the tick's holder, a board fix heard before another field), `ImplementSectionsFrameTests`
+(RemoteServer: the tail, `transport.js` and the card in node).
+
 ### The ground left to paint and the time left
 The status bar's Stats page ("Done ... Left ...%") and the field data card's Remaining and Time left come from the
 host (fork only). `CoverageMapService.MeasureCoverage` counts the coverage map's 0.1 m cells inside the field's
@@ -606,7 +903,19 @@ the third corner each tap sends it (`area.select|e,n;...`, `FieldProgressService
 `FieldToolsState.AreaSelection` and drawn from the Scene's `AreaSelection` on every screen). It is counted with the
 field, kept to the field (`MeasureCoverage`'s clip: the boundary less its obstacles): its ground in the field, how
 much of that is still to paint and the time to paint it at the job's pace, in a panel in the field card's place,
-counted again every 3 s as the work goes on, until Close (`area.clear`) or the field closes. Not saved.
+counted again every 3 s as the work goes on, until Close (`area.clear`) or the field closes. Not saved. After Sourcery's review of
+fork #326, #327 and #329 (6 Dec 2026): a selection with no field open, or wider or taller than 20 km
+(`FieldProgressService.MaxSelectionSpanM`), is no selection (one that came as the field closed was drawn with no field;
+with no boundary a selection that size was counted row by row over all of it); a redraw keeps the area it replaces until
+Finish (Cancel, Escape or Undo below three corners put it back, `areaKept`; Close clears it), and is not started over
+another drawing on the map (a toast); Delete Applied Area puts the painted ground of the field and the selection at
+nothing on the card at once and drops a count running then (`AppliedAreaDeleted` moves the count's generation on); every
+`job.json` is read and written one at a time in the process (`JobJsonService`'s lock: the coverage autosave writes the
+job from its worker, the host loop when a job ends); the gauge and the pad are placed again when the bar's bottom moves
+the card (`placeHud` calls `placeCorner`) and only where they stay on the screen across (`underSideCard`). Tests:
+`FieldProgressTests` (`A_selection_with_no_field_open_or_larger_than_any_field_is_no_selection`,
+`The_applied_area_deleted_shows_nothing_painted_at_once_and_a_count_running_then_is_dropped`), `JobJsonServiceTests`
+(`JobJson_SavedFromTwoThreadsWhileRead_IsAlwaysOneWholeFile`).
 
 **A service of its own** (5 Dec 2026, the rules of *MainViewModel is the control brain* below): all of it is
 `FieldProgressService` (`Services/Fields`), which was the view model's part `MainViewModel.FieldProgress.cs` (10 fields,
@@ -663,6 +972,32 @@ new rows where it was 404 × 530. What a see-through card still covers (the roll
 (`js/skia-setup.js`, from `placeCorner`) marks it `fc-covered` and `body.fc-see .fc-covered` hides it until the card
 is closed, as a solid card hid it. Fork Extras › *Field card see-through and compact* (`fieldCardLook`, the page only) off: solid and spaced
 as official, the setting hidden (`data-fx`) and kept.
+**As wide as its rows** (the same extra; the tester, 12 Dec 2026: "the card is wide for the text in it"): the card and the
+area panel had a `min-width` of 230 px whatever they held, so at every UI size there was room left beside the numbers
+(1368 × 840: 252, 290, 327 and 377 px at 100, 115, 130 and 150 %). With the extra on they are as wide as their widest row
+(`min-width: 160px`, what the two buttons need side by side, in the card's own pixels, so it follows the UI size with the
+words), their rows 10 px apart across, the title asks no width (`#fc-name` in two spans, the field's and the job's name,
+`replaceChildren` and `textContent`; the job's goes on the next line when both do not fit, each cut with … when longer than
+the card) and Remaining reads whole per cent (`fmtLeftPct`, one decimal while it reads under 10: from 9.95 % it reads 10): 204, 234, 264 and 305 px.
+
+**The field card's Session row** (the trip block's first row, a fork row with Work time; the tester asked for a count of
+the area and the time worked that starts again each time the app is opened, 12 Dec 2026): "0.29 ha in 0:12", the ground
+painted for the first time and the work time since AgOpenWeb was opened, over every field and job
+(`FieldProgressService.Session`, `SessionWorkTotals`: one object put in place whole). Each 1 s sample of the job's pace
+adds what it added to the job (`JobPace.StepNewSqM`: the ground Actual grew by, working or not, no gap, no coverage
+loading; `JobPace.StepWorkSeconds`: Work time's seconds), and the area is kept within what the strips added
+(`JobPace.StepWorkedSqM`, `SessionWorkTotals.PaintedSqM`), as the card keeps Actual within Worked (a cell on the
+implement's edge counts before its strip: with no overlap the cells alone read some 3 % over), so for a job worked since
+the app opened it reads as Actual and Work time; a sample after another job or a field opened is that job's first and adds nothing, and a step down (the
+applied area deleted) takes nothing away. Kept nowhere: a new backend starts it from nothing, a field closing does not.
+It ends the Status frame's tail (`FieldDataDto.SessionPaintedSqM`, `SessionWorkSeconds`; NaN with no field). After
+Sourcery's review of fork #671 (12 Dec 2026): the area is kept within the strips job by job (`SessionWorkTotals.NextJob`,
+at each start of the job's pace: another job or field, a field closing, the applied area deleted), as one job's overlap let
+another job's edge cells past the limit when summed over the session; and the strips' total is read and written whole
+(`CoverageMapService.TotalWorkedArea`, `Volatile`: the host loop samples it while the cycle thread paints, and a double is
+not read in one piece on a 32-bit Android device). Tests: `JobPaceTests`, `FieldProgressTests` (`The_session_counts_...`,
+`The_applied_area_deleted_leaves_the_session_...`, `The_sessions_ground_is_kept_within_each_jobs_own_strips`),
+`SessionCountFrameTests` (RemoteServer: the frame, `transport.js` in node, the row and the card's width rules).
 
 ### Host ↔ client commands
 The client sends `id|arg` strings (`transport.send('track.select|0')`). `RemoteServerWiring`
@@ -676,6 +1011,35 @@ logged). It read into 1024 bytes and took each piece as a command of its own, so
 1024 bytes was cut there (the last number too, in the middle) and its other pieces were unknown
 commands: an outer boundary of 325 points sent as *Draw on map* sends it became 68 points, 1.36 ha
 for 13.24 (Couto da Ribeira, 21 Nov 2026). Tests: `WebSocketHubTests`.
+
+**A page left open over an update of the host** (fork only; Sourcery on fork #60): the host serves the page it was
+built with, but a tab left open while the host is updated (a restart with a new build, a tablet's browser on another
+machine's host) connects again with the old page, which reads a frame given a new field at the wrong places: a wrong
+field drawn, or every frame of that kind failing. The Hello frame ends with the host's build (`WireCodec.BuildId`: the
+module version id of `AgOpenWeb.RemoteServer`, which holds the page and the wire codec; the build is deterministic, so
+the same sources give the same id and a restart of the same build changes nothing), and `transport.js` keeps the build
+of the first Hello: a link that comes back to another build (or to a host from before the build was sent) says so in
+the host's log (`diag.page`), reads nothing more from that link and loads the page again (`reloadForBuild`). A page
+from before this does not do it, so the first update after it still needs a reload by hand. A field added to a frame
+still goes last, for that update. Tests: `HostBuildReloadTests` (the page's `transport.js` run in node on the frames
+`WireCodec` writes).
+
+### The Vehicle & Tool picker's lists
+The picker's lists (`fillHubList`, `refreshHub` in `js/wizards.js`) start on the profiles in use each time it opens, and
+go to the one in use again when it changes while it is open (a profiles frame: another screen, a hand test's setup, New, a
+rename); a name picked stays picked only while the profile in use is the one shown. *Configure Vehicle…* and *Configure
+Tool…* load the name picked (`profile.configureVehicle` / `profile.configureTool`, `ProfilePicker`), and a name picked on
+an earlier visit stayed picked: a hand test set up with the sprayer's boom was driven with the seed drill the app had
+started with (6 Dec 2026), and after New the list stayed on the profile before it. Every pair the picker loads is in the
+log (`[Profile] profile.configureTool: Puma 180 / Gaspardo Diretta loaded (was Puma 180 / Barra pulverizador)`), as the
+pair in use after it: a tool profile that does not read leaves the tool before it in use (the tool is read best-effort),
+and the log and the operator say so (Sourcery on fork #598), by the load's own answer (`IConfigurationService.LastToolProfileNotRead`:
+asked for the tool already in use, its name is the one asked for either way; Sourcery on fork #618); after a vehicle
+profile of the older combined kind (v1, AgOpenGPS XML), which sets the tool as it is read, they say the tool settings in
+use are that vehicle profile's (`LastToolSettingsFromVehicle`, `IVehicleProfileService.LastLoadCarriedTool`). The wiring's door is
+`RemoteServerWiring.ApplyProfileCommand`. Tests: `VehicleToolHubPageTests`, `ProfilePickerTests` (`A_pair_loaded_by_the_picker_...`,
+`A_tool_profile_that_does_not_read_...`, `The_tool_in_use_asked_for_again_...`),
+`ProfileCommandLogTests` (ViewModels: through the wiring). Fork only.
 
 ### A recorded path played back, on the map
 The way from the tractor to a recorded path being played (the Dubins approach, `State.RecordedPath.DubinsApproachPath`
@@ -829,6 +1193,49 @@ nudge, so a push before then (`SyncGuidanceStateToPipeline`, with `State.Guidanc
 track's own pair again, not the mirror's, and Swap A/B mirrors that pair: the line cycle button pushed twice and gave the
 next line the last one's pass and nudge (a tester's line opened 66 cm off, Couto da Ribeira, 5 Dec 2026). Tests: `TrackPassPositionTests`
 (Models), `TrackPassWidthTests`, `ToolProfilePassWidthsTests`, `GeoJsonFieldServiceTests` (`..._TheWidthATracksPassWasCountedIn_...`).
+After Sourcery's review of fork #478 (6 Dec 2026): the nudge is kept beside the number too (`Track.Nudge`, `nudge` in
+`field.geojson`, written with `passWidth`; `TrackPassPosition.Keep`, `Reset`, `Mirror`): one number cannot tell a nudge of
+half a pass or more (the half-pass nudge buttons, the snap to the tractor) from the nudge the other way on the next pass
+(pass 1 and +4 m with an 8 m boom is 12 m, as is pass 2 and -4 m), the same lines with that implement and lines 1 m apart
+with a 3 m drill; a number that is not a whole number of passes from the nudge kept (written without it) is read as
+before. A track copied to another field keeps `NoPassOffset` (`TrackCopierService`): left out, a boundary-follow curve's
+copy had its passes half a pass off its line (official develop the same). Tests: `TrackPassPositionTests`
+(`A_nudge_of_half_a_pass_or_more_...`), `GeoJsonFieldServiceTests` (`..._TheNudgeKeptBesideTheNumber_...`),
+`TrackCopierServiceTests` (`..._KeepsABoundaryFollowTrackOnItsLine_...`).
+After Sourcery's review of fork #615 (7 Dec 2026, the copy of official #1022's nudge commit): `Keep`, `Reset` and `Mirror`
+are pure (`TrackPassPosition.Kept`, the three set together by the view model); A and B swapped with no width mirror the
+distance (a width under `MinWidth` is none, as `Read` counts it) and keep no nudge; what a track keeps, `field.geojson`
+writes and it reads go by one rule (`TrackPassPosition.IsKeptWidth`: over 0.1 m and under 1000 m; `IsKeptNudge`: finite,
+under 1000 m either way; a nudge of a kilometre was written and dropped on reading), and a `nudge` is read only beside
+its `passWidth` (alone, `TrackFile.Load` gave it the width it works out: Sourcery on fork #619). The width Swap A/B
+mirrors in, `Mirror`'s own test and the width `CountedWidth` gives a track as its field loads go by the same rule (a
+track holding 1.5 km was mirrored in it, 1.5 km off and with no width kept; the next round of both reviews). A save between Reset
+nudge and the next cycle writes the old nudge back (it reads the cycle's copy), as for any nudge, and as official
+develop: not changed. Tests: `TrackPassPositionTests` (`..._with_no_width_...`, `The_helpers_...`,
+`What_is_kept_is_what_the_field_file_keeps`), `GeoJsonFieldServiceTests` (`..._OfAKilometreOrMore_...`,
+`Load_ANudgeWithoutItsPassWidth_...`), `TrackPassWidthTests` (`Swap_AB_of_a_track_with_a_width_not_kept_...`).
+After Sourcery's review of the copy of official #1043 (7 Dec 2026): the pipeline takes a track with its pass and nudge
+in one step, at the cycle's start (`GpsPipelineService._cycleTrack`, from `_pendingTrack` in `TakeHostChanges`). The
+track was set at once and its pass and nudge only at the next cycle's start, so a track pushed while a cycle ran was
+steered and reported in that cycle with the last track's pass and nudge, and the view model then took that pair as the
+new track's (official develop the same). Tests: `TrackPushedMidCycleTests`; `TrackPassWidthTests` mirror the cycle
+through `ApplyGpsCycleResult`, not by writing `State.Guidance`.
+**A line whose width is not known is asked about** (7 Dec 2026): where `CountedWidth` finds none (the tool profile that
+made the line is not in the data folder), the remainder is still read as a nudge, and the next save keeps it as the
+operator's. A tester copied his fields to a tablet with only the drill's profile: a line left 2 passes of his 8 m boom
+out (-16 m) opened with the 2.956 m drill 1.22 m off its passes, told only by a toast (Monte). `LineNudgeQuestionService`
+(`Services/Track`, host loop, given `FieldState` and `UIState`, registered in `BackendServices`, joined and started by
+`WebBackend.StartServices` after the per-implement service, so its headland offer goes first) watches the active track: a
+line with no width kept chosen with a nudge that shows (`NudgeNobodyMayHaveMade`: 5 mm or more) is asked about once the
+field is open (`UIState.IsBusy` off) and no dialog is shown (the view model has one at a time), on the confirmation
+dialog. As it is asked the line is given the width in use beside its number, as a save keeps it (its pass and nudge read
+the same): *Remove the nudge* runs the view model's `ResetNudgeCommand` (the AB line options' reset), *Keep it* (or a tap
+beside the dialog) leaves it as the operator's, not asked again whichever line is chosen before the save (the save
+writes the active line's width only). Nothing is asked or removed while AutoSteer is on: a toast says the line will be
+asked about, and it is at the first GPS cycle with AutoSteer off (`IGpsPipelineService.CycleCompleted`, a flag read on
+the cycle's thread). After Sourcery's review of fork #649 (7 Dec 2026): a line chosen with AutoSteer on was marked asked
+and never was. A safety fix: no Fork Extras switch. Official develop reads every line so (it keeps no width). Tests:
+`LineNudgeQuestionTests` (the service, and through the view model).
 
 **Single guidance service** (`TrackGuidanceService`) handles both Pure Pursuit and Stanley algorithms for all track types. This replaced 4 separate guidance services and reduced ~2,100 lines of duplicated code.
 
@@ -853,7 +1260,15 @@ opposite of the offset on the field's plane, the origin stays, and the offset go
 looks the same. What the GPS recorded (flags, recorded paths, contours, coverage) stays. The field is
 closed (saved), moved on disk and opened again with its job, the simulator put back where it was; refused
 with AutoSteer on, a boundary being recorded, or more than 50 m. The Offset Fix itself is not saved: a
-restart puts it back to 0.
+restart puts it back to 0. After Sourcery's review of fork #192 (6 Dec 2026): the field is saved first, still open,
+and one that can't be saved is not moved (the close logs a save that fails and goes on, and the field as it was on the
+disk was moved and opened again); refused also while a path is recorded (the close keeps the saved tracks only) and
+while a field is being saved or opened (`State.UI.IsBusy`: another move or an open ran into it), all asked again once
+the coverage question is answered (`WhyNotMoveField`); a field opened meanwhile is the operator's and is left alone;
+the files move all or nothing (`GeoJsonFieldService.PutInPlace`: `field.geojson`, `HeadlandSegments.json` and
+`PerImplement.json` written aside as `.moving`, then put in place, the ones before kept as `.before-move` and put back
+when one can't be); a field that does not open again with its boundary is told so, not as moved (the offset still moves
+with the drawing on the disk). Tests: `MoveFieldTests`, `FieldMoveAllOrNothingTests`.
 
 ### A headland along the passes
 Field Builder › Headland › Add › *Along the Passes* (`headland.alongPasses|ends,sides`,
@@ -897,8 +1312,20 @@ drawn per edge is kept with a toast. All of it is `PerImplementService` (`Servic
 `BackendServices`, joined and started by `WebBackend.StartServices`, stopped by `StopServices`; host loop, its class
 comment states the thread): the view model only reads the files again. `PerImplement.json` moves with the field (Offset
 Fix › *Move the field instead*) and is copied with its headland. A tool profile renamed or saved under another name is
-another implement. Tests: `PerImplementTests` (ViewModels: the whole chain), `PerImplementFileTests`,
-`HeadlandForImplementTests` (Models).
+another implement. After Sourcery's review of fork #480 and #481 (6 Dec 2026): a switch that fails part way (a file the
+disk refuses) puts back what the field's files held, the last write first (`PutInField`'s undo list), so the file's
+holder still holds them; one that can't be put back either is in the log and told ("the field's may be mixed"). An
+implement's own headland that does not read whole (segments or points not there or not read) is none of its own, kept
+anew from the field's files at the next switch (`PerImplementFile.Headland`: read as empty, it took the headland's
+place), and what this build does not read of it is kept when it is written (`SetHeadland`). The same headland is the
+same segments, points, headings and distance (`Same`: another distance read as the same). The extra switched with a field
+open (`OnExtrasChanged`): off, the files' are kept as their holder's and the file names no holder, so what is edited
+while it is off is the field's, not the last implement's; on, what the field holds is the implement's in use. An
+implement's own line renamed or deleted since is not put in (`LineInField`): the line in use is kept, the toast says so
+and the name is forgotten (the operator was told the drill's line was put in, and the view model kept the one in use). A
+field copied with its headland and its lines takes the line chosen (`ActiveTrack.txt`) with `PerImplement.json`, which
+names the implement whose line the field's file holds. Tests: `PerImplementTests` (ViewModels: the whole chain),
+`PerImplementFileTests`, `FieldCopyServiceTests`, `FieldMoveTests`, `HeadlandForImplementTests` (Models).
 
 ### Replacing a field's outer boundary
 The boundary menu's *Drive around field*, *Draw on map* and *Build from tracks* each give the field its outer
@@ -941,8 +1368,10 @@ implements over the rear tyres; these two are a tester's own machines, drawn fro
 (24 Nov 2026). A picture is also made for vehicle types (`vehicles` in its row): the drill and the sprayer for a
 tractor; a combine carries only its header, *Grain header* or *Maize header* (`grainHeaderPictureSk`,
 `maizeHeaderPictureSk`: drawn, not pictures, as wide as the tool and in the implement's colour, a row unit every 75 cm,
-a feeder house to the combine's body); an articulated tractor pulls big implements, the trailed disc harrow, the
-ploughs, the four-rotor rake, the air seeders and the trailed planter only so far.
+a feeder house to the combine's body; a header left in the default red is drawn in the combine's colour, `headerColour`,
+as makers paint their headers, and its colour list names that red *The combine's colour*: asked 6 Dec 2026);
+an articulated tractor pulls big implements, the trailed disc harrow, the ploughs, the four-rotor rake, the air seeders
+and the trailed planter only so far.
 Tests: `ToolPictureProfileTests`, `ImplementPictureListTests` (one row per `ToolPicture` value, RemoteServer).
 
 **Implements drawn from shapes** (fork only, 25 Nov 2026): a manure spreader, a centre-pivot mower conditioner, a quick
@@ -966,8 +1395,30 @@ counts after 10 m on it without leaving a quarter of the tool's width of its lin
 or at once when a U-turn lands on it; before any change on the track, the U-turn arrow's side; followed on every Tick, a
 picture shown or not, and started again on another track or field).
 During a U-turn the label names the pass it lands on, driven the other way, so the ploughs turn over (the disc plough's
-beam swings across) and the mower swings across as the turn starts (`implSideNow`, eased over about 3 s). Only the picture changes side: the painted strip stays
-where the tool settings put it.
+beam swings across) and the mower swings across as the turn starts (`implSideNow`, eased over about 3 s). **They paint
+where they work** (a tester, 6 Dec 2026: "the ploughs do not paint the area really worked"): the host follows the same
+side (`ImplementWorkSide` in `Services/Section`, once a GPS cycle after the guidance, from the pass the label names, the
+way it is driven, the passes counted and the next U-turn's side) and moves every section that way
+(`ISectionControlService.WorkSideShift`, + right of the tool, added in `GetSectionWorldPosition` and to the Scene's
+section spans): the coverage, the sections' on and off and the tool's corners go with it; the line, the steering, the
+U-turns and every check made from the passes do not. A plough's middle is half its width less 30 cm inside the rear tyre
+from the tractor's (its front body's land side); the mower conditioner swings 25° on its drawbar, but only as far as
+its strip still covers its own pass line by 30 cm (`MowerStripOverLineM`): the U-turns and the worked-pass checks read a
+pass as worked from the coverage on its line, and a strip over the next pass's line would make it look worked. The
+picture takes the host's side when the host moved the sections (`implHostWorkLeft`, so a page opened in the middle of a
+job agrees at once) and the mower its swing from the same reach (`implMowerReach`); the texture's tile moves with the
+strips (`coverageWorkShift`). Only with the picture drawn (its tool type, vehicle type and width) and Fork Extras › Map
+drawings on: off, the sections are where the tool settings put them, as official. After Sourcery's review of fork #579
+and #580 (6 Dec 2026): only the way between two fixes on the pass's line counts towards its 10 m, each a fix the app takes
+with the tractor moving (`ImplementWorkSide.Update`'s `travelCounts`: the way from a fix off the line, to or from a fix
+turned down and a receiver's noise while the tractor stands added up, the page the same with the Tick's speed); another
+field starts again (its plane, so a copy of a field with the same lines too); the tool offset is taken out of such an
+implement's shift (the same side every pass, while the implement changes side: the picture draws it from the tyre or
+the drawbar, so the sections had the offset on top; `implHostWorkLeft` reads the sections' middle as the side's own);
+one control update reads the shift once for every section (`SectionWorldPosition`); and the texture's way of each pass
+(`covWay`, `covShift`) is not taken in reverse and is let go with another field, line or pass width, which also makes the
+tile's frame again (`coverageWorkFrame`). Tests: `ImplementWorkSideTests`, `CoverageWorkWayTests` (RemoteServer: the
+page's functions run in node).
 
 **The vehicle's colour on the map** (Vehicle › *Machine brand*, `VehicleConfig.Color` 0xRRGGBB, `vehicle.color` as hex,
 saved with the vehicle profile, the Config frame's i32 after the IMU offset; fork only): the body picture of every vehicle
@@ -978,12 +1429,14 @@ than `VEH_TYRE_MAX` inside one of the picture's tyre boxes is left as drawn, as 
 the colour matrix used first painted the articulated tractor's tyres too (the tester, 24 Nov 2026). White, the default,
 leaves the picture as it is. The setting is a list of the makers' colours for the vehicle type chosen (`VEHICLE_COLOURS` in
 `js/settings-panels.js`, each with where its value comes from) and a picker for any other. A tester's three tractors are
-red and he asked for the makers' own colours (24 Nov 2026). Tests: `VehicleColorProfileTests`.
+red and he asked for the makers' own colours (24 Nov 2026). A maker that paints one vehicle type in another colour has a
+line of its own for that type: New Holland's tractors and articulated tractors are blue, its combines yellow (PMS 123 C,
+asked 6 Dec 2026). Tests: `VehicleColorProfileTests`.
 
 **Dual wheels on the map** (Vehicle › *Wheels*, `VehicleConfig.DualWheels` 0 single, 1 dual on the drive axle, 2 dual on
 both axles of a tractor; `vehicle.dualWheels`, saved with the vehicle profile, the Config frame's i32 after the colour;
 fork only): a second tyre is drawn outside each tyre of the axle, `DUAL_GAP` (8 cm) out with the soil showing between
-the two (`bodyDualsSk` in `js/map-draw.js`), joined to it by a spacer at the wheels' middle (`dualSpacerSk`: a bar only
+the two (`bodyDualsSk` in `js/map-draw.js`, drawn as the inner tyres are, below), joined to it by a spacer at the wheels' middle (`dualSpacerSk`: a bar only
 across the gap, drawn before the tyres so it never lies over one, the colour of the tractor picture's front axle tinted
 as the vehicle; the tester asked for all of it): a tractor's rear tyres, a combine's front ones and an articulated
 half's are in the body picture (`VEH_DUAL`: the left tyre's outer edge, the dual's width and rows in its 256 px), a
@@ -993,7 +1446,7 @@ always drawn without their outer tyres (`ART_SINGLE`, the columns kept) and get 
 The list offers what each type carries (tractor: rear, front and rear; combine: front; articulated: dual). Drawing only:
 the track width stays as set. A tester asked for it (25 Nov 2026). Tests: `VehicleWheelsProfileTests`.
 
-**A tractor's tyres at their size** (Vehicle › Wheels › *Tyres, as written on them*, Front and Rear: `VehicleConfig.FrontTyre`,
+**The tyres at their size** (Vehicle › Wheels › *Tyres, as written on them*, Front and Rear: `VehicleConfig.FrontTyre`,
 `RearTyre`, `vehicle.frontTyre` / `vehicle.rearTyre`, saved with the vehicle profile, the Config frame's two strings after
 the dual wheels; "" by default; fork only): the tractor picture drew its tyres the size the picture gives them whatever
 the tractor (on a 1.81 m track and a 2.7 m wheelbase the rear ones 0.69 m wide and 2.05 m tall, the front ones 0.34 by
@@ -1001,12 +1454,17 @@ the tractor (on a 1.81 m track and a 2.7 m wheelbase the rear ones 0.69 m wide a
 small beside them, 1 Dec 2026). A size is read as it is written on the tyre (`TyreSize` in `Models/Configuration`: width
 mm / side % R rim inches; a prefix such as IF and the load and speed after the rim are left out, a space may stand for
 the slash) and kept as `540/65R38`; anything else is refused with a message (`VehicleToolLimits.Check`) and the setting
-keeps what it had. The map (`tractorTyres`, `sizedRearTyresSk` in `js/map-draw.js`) draws each rear tyre that wide and
-that tall, centred half the track out on the rear axle, as the rolling tyres are drawn (the picture without its own),
-still while *Rolling Wheels* is off, and a dual tyre a `DUAL_GAP` beside it; the front wheel's picture is stretched so its
-tyre is that size. Empty, the picture's own, as before. A tractor only (the box is hidden for the other types); AgOpenGPS,
-an older profile and a new one have none. Drawing only. Tests: `TyreSizeTests` (Models), `VehicleWheelsProfileTests`,
-`TyreSizeConfigSetTests` (ViewModels: a value refused leaves the size kept).
+keeps what it had. The map (`vehTyreSizes`, `sizedAxleTyresSk` in `js/map-draw.js`) draws each tyre of a driven axle that
+wide and that tall, centred half the track out on the axle, as the other tyres are drawn (the picture without its own),
+and a dual tyre a `DUAL_GAP` beside it: a tractor's rear tyres, a combine's front (drive) ones, an articulated half's (Front
+the front half, Rear the rear one); a tractor's front wheel picture and a combine's rear steering wheel picture are
+stretched so their tyre is that size. Empty, the picture's own, as before. Each box shows a usual size for the vehicle
+type as its example (`TYRE_EXAMPLES` in `js/settings-panels.js`: the tester's Maxxum, a combine's 800/70R32 and
+600/65R28, an articulated tractor's 710/70R42); the boxes were shown on every type's page with the tractor's sizes and
+drew nothing on the others (`.vc-colourrow`'s `display: flex` beat `hidden`, so the cab roof's showed too; the tester,
+6 Dec 2026). AgOpenGPS, an older profile and a new one have none. Drawing only. Tests: `TyreSizeTests` (Models), `VehicleWheelsProfileTests`,
+`TyreSizeConfigSetTests` (ViewModels: a value refused leaves the size kept), `MapTyresPageTests` (RemoteServer: each
+type's sizes on its own wheels, the page's drawing run in node; Sourcery on fork #606).
 
 **A tractor's cab roof at its size** (Vehicle › *Cab roof*, Width, Length and Back edge ahead of the rear axle:
 `VehicleConfig.CabWidth`, `CabLength`, `CabBack`, metres, `vehicle.cabWidth` / `cabLength` / `cabBack`, saved with the vehicle
@@ -1025,18 +1483,25 @@ and a new one have none. Drawing only. Tests: `VehicleWheelsProfileTests`.
 
 **Rolling wheels on the map** (Screen & Alerts › *Rolling Wheels*, `DisplayConfig.RollingWheels`, `display.rollingWheels`,
 in AppSettings, on by default; the Display part of the Config frame ends with it; fork only): the tyres' tread moves as
-the wheels roll (`js/map-draw.js`). Each tyre is drawn under its picture as a cylinder seen from above
-(`rollingTyreSk`: one `drawVertices` mesh of 12 bands, the tread repeating along it, bunched and darker towards its
-ends) and the picture leaves its own tyres out (`vehicleTinted` with roll: the dark pixels in `VEH_TYRES` holes). The top of a tyre moves forward by the distance its wheel rolled (`rollDist`: each frame's
+the wheels roll (`js/map-draw.js`). With Fork Extras › *Map drawings* on, each tyre is drawn under its picture as a
+cylinder seen from above (`rollingTyreSk`: one `drawVertices` mesh of 12 bands, the tread repeating along it, bunched and
+darker towards its ends; `vehTyresDrawn`) and the picture leaves its own tyres out (`vehicleTinted` with roll: the dark
+pixels in `VEH_TYRES` holes), the setting on or off: it only says whether they roll (`vehRolling`; off, `rollMove` is
+`ROLL_STILL` and each tyre stays where it stopped). Off drew the picture's own tyres, which are not those (the tractor's
+lugs on its sides only and a dark block behind each mudguard, beside dual tyres drawn with their tread; the holes from
+row 134 took the bottom of the step on each mudguard, and the front wheel's to row 58 its mudguard's edge), so the tyres
+and the mudguards changed as it was switched (the tester, 6 Dec 2026). The top of a tyre moves forward by the distance its wheel rolled (`rollDist`: each frame's
 move taken at the wheel, so outer and steered wheels roll further in a turn, a jump of 5 m or 0.5 rad not rolled), and
 the tread is drawn at the tyre's width, so a big rear tyre's lugs pass slower than a front's. The big tyres use the
-articulated outer tyre's tread, the front wheels their own (`TREADS`); the combine's rear wheels stay as they are.
-A tester asked for it (25 Nov 2026). Tests: `RollingWheels_OnByDefault_AndForSettingsSavedBeforeIt`.
+articulated outer tyre's tread turned upside down (`flip`: a drive tyre's chevrons point the way it drives on top of the
+tyre, and that picture has them the other way; the tester, 6 Dec 2026), the front wheels their own (`TREADS`); the
+combine's rear wheels stay as they are. A tester asked for it (25 Nov 2026). Tests: `RollingWheels_OnByDefault_AndForSettingsSavedBeforeIt`,
+`MapTyresPageTests` (the same tyres on or off, still while off and no jump when on again, the seed drill's wheel too).
 
 **The tractor's tail lights and brake lights** (fork only, `js/map-draw.js`): the tractor picture has its red and amber
 lights on the tyre behind each mudguard, so from above they stood in the air behind it, and over a rolling tyre they
-floated (the tester, 26 Nov 2026). They are taken out of the picture (`VEH_LIGHTS`: left out with rolling wheels, else
-painted with the tyre round them) and drawn on the mudguards' rear ends (`tailLightsSk`, `TAIL_LIGHT` in the picture's
+floated (the tester, 26 Nov 2026). They are taken out of the picture (`VEH_LIGHTS`: left out where its tyres are drawn
+under it, else painted with the tyre round them) and drawn on the mudguards' rear ends (`tailLightsSk`, `TAIL_LIGHT` in the picture's
 pixels). The red ones are brake lights (`brakeSample` on every Tick's speed, smoothed; `brakeLightsLit`): lit, with a
 glow on the ground behind, while the tractor slows down (the speed falling and 0.1 m/s under the highest of the last
 0.5 s, held 1 s after, so one tap of the simulator's speed down shows), dark at a steady speed, off as soon as it
@@ -1054,7 +1519,7 @@ for links (the balls less than 0.35 m behind the axle) the tractor keeps its own
 handrail the whole width, its beacon at the centre and a GPS antenna on a plate at each top corner (*A GPS on a trailed
 implement*, above); the pictures are made by a generator kept with the tester's files, not in the repository.
 **The seed drill's own wheels** are 1.06 m from its middle (`DRILL_WHEEL`), inside its sides, not flush with them (the
-tester, 1 Dec 2026). With *Rolling Wheels* on they are drawn again over the picture as rolling tyres
+tester, 1 Dec 2026). They are drawn again over the picture as the tractor's tyres are (still with *Rolling Wheels* off)
 (`rollingTyreSk`, `implWheelRoll`: the distance the wheel's place on the ground moved along the drill's heading, from
 the frame before only, a jump of 5 m or 0.5 rad not rolled, as the tractor's; `rollFrame` counts every frame in
 `skFrame`, the map drawn or not, so the way driven under the card drawer is not rolled in one step), and
@@ -1099,7 +1564,7 @@ on SwiftShader the texture cost a fifth of the frame rate with the painted area 
 Tapada da Casa, the whole field the same), on a GPU it is two lookups a pixel. The texture is the tool's now, for the
 whole job (a job is one work). Asked by the tester (25 Nov 2026) after the ploughs' pictures. Tests:
 `ToolPictureProfileTests`, `ImplementPictureListTests` (every work a texture, every texture a work).
-**A sharp edge on the painted area** (`drawCoverageSharpSk` and the cut in `COV_WORK_SKSL`, `js/map-layers.js`; fork only): each
+**A sharp edge on the painted area** (`drawCoverageSharpSk` and the cut in `COV_WORK_SKSL`, `js/map-layers.js`; official since #1087 in a shader of its own, `COV_SHARP_SKSL`, the fork's cut kept in `COV_WORK_SKSL` at the sync of 15 Dec 2026, with official's fallback below): each
 cell of the coverage image holds the share of it painted as its alpha (`GetDisplayCellAlpha255`: an edge cell under 1, one
 75 % painted whole), and drawn with bilinear sampling the painted area faded out over one to two cells along every edge. The
 cell grows with the field (0.2 m and more past 25 ha, more on a tablet's quality), so every side of a pass had a blurred band
@@ -1109,7 +1574,8 @@ tester's drill in the simulator, 1 Dec 2026). The shader now cuts the painted ar
 in the texture, the colour with the pattern and the plain colour (mode 2, its own draw), live and in a job opened again. A
 screen that draws on the CPU keeps the bilinear fade (a shader over the painted area costs it frames). Sharp, the edge shows
 the small steps the map painted in a tight turn, which the fade hid. Both shader draws put the canvas back and delete their shaders in a
-`finally`, and `renderSkia` starts each frame from no saves (skFrame draws the next frame on the same canvas after a throw).
+`finally`, and a shader not made this frame or a draw that throws gives the bilinear image, said once (official #1087's
+fallback, `covShaderFailure`), and `renderSkia` starts each frame from no saves (skFrame draws the next frame on the same canvas after a throw).
 Tests: `PaintedAreaEdgeTests` (the page's cut is the host's half-painted alpha, and the page's own shader, run in SkiaSharp,
 cuts there in every look).
 **The frame rate test** (`js/fps-test.js`, started by `js/frame.js` only with `?fpstest` in the address, `http://<host>:5174/?fpstest`; fork only): a panel with Start; the camera is moved through seven views (top at 40, 12 and 4 px/m, the whole painted area, tilted 60° and 65°, zooming 2-60 px/m) and each is drawn in the three looks for 5 s, the frame cap off, then the table (fps and draw time per view and look, frames over 50 ms, texture against plain) on the screen, in the log as `[Browser] ... page: FPS test:` lines (`diag.page`, observers too) and as a text file. The look is changed on that page only (a copy of `config`), the camera put back; any screen, a tablet's browser on another machine's host too.
@@ -1299,18 +1765,169 @@ are built but switched off (`FeatureSwitches` in `AgOpenWeb.Models`, `Default` n
 the VT service (no terminal, no gateway browsing) and refuses `vt.*`, `webcard.*`, `agshare.*` and the
 `conn.agShare*` settings; the page starts with them hidden (`fs-no-*` classes on the body, `css/base.css`)
 and the Hello frame's feature byte shows the ones the host runs. Settings made for them are kept.
-`AGOPENWEB_FEATURES=vt,webcards,agshare` (or `all`) turns them on for development. An AgShare re-download keeps
-what the operator chose for a hole that is still where the field has one (`FieldFileWriter.SameHole`; AgShare stores
-outlines only, and a hole it brings new is drive-through; fork only). The ISOBUS task
+`AGOPENWEB_FEATURES=vt,webcards,agshare` (or `all`) turns them on for development. The U-turns are the search
+planner's (`Plans/UTURN_PLANNER_BUILD_PLAN.md`, Phase 2; official #1078, 12 Dec 2026); `oldturn` (not in `all`) goes back to
+the method before it, with its settings (turn style, Smoothing), until that code is removed (`SwitchedFeature.OldUTurn`,
+the Hello frame's bit 8: the page hides the old method's settings, `fs-oldturn`, unless it runs). An AgShare
+re-download keeps what the operator chose for a hole that is still where the field has one (`FieldFileWriter.SameHole`;
+AgShare stores outlines only, and a hole it brings new is drive-through; fork only). The ISOBUS task
 controller's section control (#312) is not hidden.
-**In this fork they are on** (`FeatureSwitches.Default` is `All`): the sprayer and seed drill modules' own
+**In this fork they are on** (`FeatureSwitches.Default` is `All`, which leaves `oldturn` off, as official): the sprayer and seed drill modules' own
 pages are web cards. At a sync keep the fork's default and its test.
+**The fork follows the official app: the planner makes the U-turns by definition** (Renato, 12 Dec 2026, when official #1078
+switched it on for everyone: "Sim, com volta atrás"). Fork Extras › *U-turns by the search planner* (`uTurnPlanner`,
+`ForkExtra.UTurnPlanner`, **on by default**, at the next start; its key and bit kept from when it was off by default, so a
+settings file that named it on keeps it on) switched off goes back to the method before it, as `oldturn` does, which also
+keeps it off. `BackendServices` registers `TurnPlannerService` always, as none (null) unless `UTurnPlannerAtStart` says so:
+decided once, when the pipeline is made after the settings are loaded (`ForkExtras.PlannerAtStart`: the extra on and no
+`oldturn` in `AGOPENWEB_FEATURES`, read afresh). `ForkExtrasService` takes the same planner and sets the Hello frame's
+old-method bit when there is none (`FeatureSwitches.Enabled`), so the page (`fs-no-planner`, `fs-no-oldturn`, official's
+lines in `js/core.js`) shows what the pipeline runs. At a sync keep the fork's registration in place of official's
+`if (FeatureSwitches.UTurnPlanner)`. The fork's U-turn settings that only the method before the planner reads (the headland
+gap, the dead end's way, U-turns planned for a front or trailed implement, the teardrop, U-turns near the crop) are hidden
+with it (`fs-oldturn` on their rows in the U-turn tab); joining a new line works with both and stays. **Two of the fork's
+AutoSteer guards read the planner's answer** (Renato's choice, 13 Dec 2026): the U-turn obstacle ahead with no turn before it
+and the line joined in the headland that runs out of the field. They judge the old method's turns and crop
+(`ObstacleAheadWithoutTurn`, `LineAheadLeavesField`), so from 7 Dec they stood aside with the planner (they stopped its own
+tests, `PlannedTurnTests`, G08 and Tapada da Casa), and the tractor came within 1 m of a soft obstacle with no way round
+with AutoSteer still on, and one engaged facing a hard fence was stopped only by the fence guard 3 m before it. With the planner and automatic U-turns on they now stop
+only where the planner says there is no turn (`GpsPipelineService.PlannerSaysNoTurn`: its end `NoTurn` or `FieldDone`, or the
+tractor past the end of its stretch or on no stretch), or where it has not answered after a short wait (below): the obstacle ahead is the first one not driven through that the
+planner's pass ahead comes within the rig's reach of, within the old guard's reach (`PlannerObstacleWithoutTurn`, 0.5 m at a
+time; the planner's place on it, `UTurnPlannerLink.Here`), and the line facing out of the field
+stops at once when the planner already has no turn, else it is watched (`_plannerFaceOutWatch`): AutoSteer goes off when the
+planner says no turn, or after twice the way the planner's answer time takes at the speed (at least 1 m,
+`SearchOptions.DrivenInAnswerTime`) with no turn planned; a turn laid out (its path: a turn the planner finds is laid out on
+the same fix, `PlannedDrive.Accept`) holds the wait at its start (dropped before it is driven, it is waited for again no
+longer than that), and a turn driven, a way onto a pass, another pass or the crop ends the watch. The stop before the fence on a line along the headland (`_headlandPassWatch`)
+is held to the same answer: a pass in the headland band the planner has a stretch on is turned at its end, as the planner
+plans. With automatic U-turns off (or the method before the planner) both guards work as before. A Go around obstacle
+reaches the planner as an obstacle (`PlannerInputsFromApp`: every inner boundary not driven through), and the planner drives
+round any obstacle on a pass itself (the stretch that ends at it is followed by the rest of the pass, `PassOrder`), so with
+automatic U-turns on no open pass is bent round it (*Going around obstacles*, *With the search planner*, below). After
+Sourcery's review of fork #678 (13 Dec 2026): the obstacle ahead is looked for along the way the tractor goes as segments,
+not points (`ObstacleNearSegment`: an end inside, an edge crossed, or an edge within what the rig keeps from it: half the
+implement and its offset, or half the track and 0.3 m if wider, from a hard one, `ObstacleDetour.KeepOutFor`; the wheels' half track
+and 0.3 m from a soft one; nothing allocated), so a strip narrower than a step and an obstacle beside the pass the wheels
+or the implement run into count; on no stretch it is looked for along the line steered (`SteeredLineNow`), else straight
+ahead. The wait for the planner's answer counts its time by the way driven over the speed (`PlannerAnswerWait`, at least
+0.2 m/s), so slowing down never puts it off. Facing out of the field, a watch whose planner goes (U-turns switched off, the
+planner let go) looks at the line again as without the planner at once (a stop, or the watch along the headland). Near the
+fence on a line along the headland, a planner still asking is given the same wait, after which AutoSteer goes off. After its
+second review: a fix with the tractor under 0.1 m/s adds nothing to the wait (`HardFenceGuard.MovingSpeed`: a receiver's
+noise while it stands is no way driven); the look past an open pass's end goes on straight along its last heading (the
+planner's line stops at its end). After its third review: the stretch ahead ending at an obstacle within the guard's reach
+while the planner has not yet answered for that end is given the same wait, after which AutoSteer goes off with the planner
+still asking (`PlannerObstacleStillAsked`); on a pass with no stretch the line steered is looked at past its end straight on,
+and a tractor more than 0.3 m off it has its way onto it looked at too (from the tractor to the line's point 3 times as far
+along, at least 4 m, `ObstacleAlongLine`); and facing out of the field the line is looked at again as it is before
+AutoSteer goes off (turned round on the pass, it no longer faces out). After its fourth review: before or past a stretch
+the way onto the pass is looked at too, as on a pass with no stretch (`ObstacleOnPassAhead`); and a new question, the
+planner made again after its inputs changed or the stretch ending at another place, is given its own answer time from where
+it is asked (`PlannerAnswerWait.Restart`), the waits since the first together never more than three answer times
+(`PlannerAnswerMostWaits`), so a planner made again and again is never waited for to the obstacle or the fence. After
+its fifth review: on a stretch that ends at an obstacle the pass is walked ahead as before or past one, not the obstacle
+named at the stretch's end (the planner ends a stretch where the tractor comes within the U-turn distance of an obstacle,
+or the implement over it as over a hard one: a low obstacle the implement passes over, or one beside the pass the rig keeps
+clear of, took AutoSteer off with the wheels' way clear), also once the planner's answer was waited for. After its sixth
+review: a turn laid out holds each wait at its start and keeps what was waited for before it (`PlannerAnswerWait.Hold`:
+started afresh each time a turn was laid out, a planner that kept laying out turns and dropping them was never waited for to
+the end); under 0.1 m/s the way is counted once it is 0.5 m from the last place counted (`PlannerCreepCountM`: a tractor
+creeping was never waited for), and a step is timed at 54 km/h at most and a speed that is no number as standing; the
+obstacle wait starts in the gap before a stretch ending at an obstacle too; the walk is held to 100 m
+(`PlannerObstacleMostReachM`: a speed read wrong made its pieces without end); and an obstacle whose box is nowhere near a
+piece is left out before its edges are looked at (`BoundaryPolygon.BoxOverlaps`). After its seventh review: the face-out
+and headland waits tell a new question by the end asked for too, not by the planner alone (`PlannerQuestion`: the planner
+and the end of the stretch ahead as a place along the pass, as the obstacle wait had it: the same planner asked for another
+end kept the time waited for the last one); and a position that is no number counts nothing and leaves the last place as it
+was (it made the way and the time waited no number, and the wait was never over). After its eighth review: a measure of the
+rig that is no number is none in the keep-outs (`PlannerKeepOuts`: a tool offset that was no number made them no number,
+and no obstacle was ever near); at a point of the line steered the walk takes the piece on either side more along the
+tractor's heading (at a sharp bend the piece behind was taken); a tractor past the line's end is looked ahead of from where
+it is, not from the end behind it; the pass ahead is looked at a run at a time, the pieces within 1 cm of one straight line
+(`RunAhead`: a big obstacle's outline was walked for every 0.5 m piece; a run that meets one is walked piece by piece, so
+the first along the pass is named); and leaving the headland lets the fence's wait go. After its ninth review: a stretch
+with no end is the same question at every fix (its end at infinity, and infinity less infinity is no number); of two
+obstacles a piece of the way meets, the one nearest where it starts is named (the first in the list was); and a place or a
+heading that is no number takes AutoSteer off, the first obstacle not driven through named (`FirstObstacleThatCounts`:
+every box test was false, so no obstacle was ever near). After its tenth review: backing up nothing is looked at, as the
+fence and hard obstacle guards look only going forward (a soft obstacle in front of a tractor backing away from it took
+AutoSteer off); on a pass with no stretch the line steered is looked at whatever the planner is doing (a manual turn asked
+and not answered, `ManualAsked`, took the look to the wait for an end such a pass never has, and AutoSteer stayed on into
+the obstacle); of several obstacles a piece of the way meets, the one it meets first is named (`FirstContact`,
+`CapsuleEntry`: where the piece first comes within the keep-out of an edge, not the nearest edge to its start); and two
+ends are one question only within a millimetre (`PlannerSameEndM`: within 0.5 m, a stretch ending 0.3 m further on
+kept the time waited for the last). After its twelfth review: on a lap (a closed track, bent round its obstacles whoever
+makes the turns) the obstacle ahead is looked for by this method's own guard, as laps always had (the planner's look walks
+open passes only: with no room either side of a lap and no turn before it, the tractor drove on into the obstacle with
+AutoSteer on); and a point of the planner's pass, or its heading where the look goes on past the line's end, that is no
+number takes AutoSteer off, the first obstacle that counts named (`IsFinitePoint`: every box test with it was false). After
+its thirteenth review: a line joined again on the same pass of the same track (a lateral move refused at the field's edge,
+the line's points replaced by an edit) keeps the watch running for it and its wait (joined again at every fix, the wait
+started afresh each time and was never over); the end of the planner's pass is where its point no longer moves
+(`PlannerPointStillM`), and only if the furthest point of the walk is there too: a step that came out short at a sharp
+bend or a hairpin was taken for the end, and the bend was looked past straight on; and a track width under 0 is none in the
+keep-outs (a profile file is not held to the screen's 0.2 to 20 m). After its fourteenth review: a line steered with no
+point that is a number, or one that is not ahead within the reach, and an obstacle with a corner that is not a number,
+take AutoSteer off rather than pass as clear (`BoundaryPolygon.IsFinite`: such an outline overlaps every box, the guard
+counts it as met, and no grid or inside index is built for it, as an infinite corner made the grid's loop run without
+end; the app's own inputs never give one); and on a pass with no stretch no turn is laid out (the planner asks an end only
+for a stretch, and refuses a manual turn there, the rig not fitting), so the line steered is still looked at. After its
+fifteenth review: a point of the line steered that is no number anywhere on it takes AutoSteer off (looked at only ahead
+within the reach, a gap behind the tractor let the nearest piece be one past it); the wait counts the way only once the
+tractor is half a metre from the last place counted, whatever the speed reads (over 0.1 m/s every step was counted, and a
+receiver's noise standing still with a speed read a little over it ended the wait), a turn laid out keeping what was
+driven since that place; and the planner makes the turns only once its place for the fix is found (`UTurnStep`: the
+planner, made on its worker between the place and the check, had no place to look from, and neither guard looked that
+fix). After its sixteenth review: the guards walk the pass with the planner the place was found with
+(`UTurnStep.HerePlanner`: read on either side of `Follow`, none for a fix where the service published another between, so a
+newer planner's pass is never walked from an older one's place); and past the end of the pass's line the look goes on for
+the reach less the way walked to the end, not one step more (an obstacle half a metre past the reach took AutoSteer off
+where the end lay on a point of the walk). After its seventeenth review: the wait times each fix's own way at its own
+speed (`PlannerAnswerWait`: what the fix gains on the furthest the tractor has been from the last place counted, kept until
+the half metre is counted; timed at the speed of the fix that completed it, a tractor slowing down or speeding up within it
+was waited for too long or not long enough); and a line steered whose points are all at one place names the first obstacle
+that counts, the way at a point of the line being to its next point at another place (`WayAlong`: a point repeated at the
+line's end gave no way, and nothing was looked at past it). After its eighteenth review: a question asked anew or a turn
+laid out part way through a half metre keeps the part of it driven before out of its own wait (it counts towards the
+waits together only), and the way not yet counted is looked at too, so a wait is over where it is (`PlannerAnswerWait`:
+the new question was waited for up to half a metre less than its answer time); and where the line steered crosses itself
+near the tractor, the branch walked is a piece clearly more along the tractor's heading, hardly further than the nearest
+(`ObstacleAlongLine`: the nearest piece, on the other branch, was walked, and an obstacle on the tractor's way missed).
+After its nineteenth review: backing up, the look laps keep (this method's own) is not made either, as the planner's
+(it looks along the way the tractor faces: on a lap a tractor backing away from an obstacle in front of it was stopped).
+Tests:
+`PlannedGuardsTests` (a soft obstacle with no turn, one the planner turns at, U-turns off; engaged facing the fence with no
+turn, while the planner still asks, where it has a turn, a planner that never answers, U-turns switched off while it asks; a
+pass in the headland band, U-turns off, the planner still asking near the fence; an obstacle beside the pass, a narrow strip
+across it; a soft obstacle ahead with a planner that never answers; the line looked at past its end and on the way onto it, before or past a stretch too; a new question's own
+answer time, the waits together bounded; a low obstacle beside the pass the implement passes over; a turn laid out and
+dropped again and again, a tractor creeping, a speed read wrong, the walk held to its most; a position that is no number,
+the same planner asked for another end; a measure that is no number, a sharp bend, past the line's end, a straight pass in
+one run; a stretch with no end, the nearer of two obstacles on one piece, a place that is no number; backing up with an
+obstacle in front, a pass with no stretch with a manual turn asked, the first met of two obstacles, two ends half a metre
+apart, the wait's length held; a point of the pass that is no number, the planner's answer taken before the wait is over;
+facing the fence and in the headland band with the line joined again at every fix, a pass bent sharply or a hairpin, a
+track width under 0; a line or an obstacle with a point that is no number, a manual turn refused on a pass with no stretch;
+a point that is no number behind the tractor or past the reach, a receiver's noise with a speed read over 0.1 m/s, a turn
+laid out at every other fix; a pass that ends on a point of the walk or between two, looked at no further than the reach;
+speeds that change within each half metre, a line with its points at one place or its end repeated; a question asked or
+a turn laid out part way through a half metre, a line that crosses itself at the tractor),
+`PointInPolygonTests` (`An_outline_with_a_corner_that_is_no_number_...`),
+`ClosedLapGoAroundTests` (`With_the_search_planner_making_the_turns_...`, `On_a_lap_backing_away_...`).
+Tests: `ForkExtrasTests`, `ForkExtrasServiceTests` (`The_U_turn_planner_changes_at_the_next_start_...`), `BackendServicesTests`.
 
 ## The Fork Extras page
 File / Application Menu › *Fork Extras* (`js/fork-extras.js`, `css/fork-extras.css`; fork only) switches some of the
 fork's extras off on this computer: off, the app runs the official way at that point. The list is `ForkExtras.All`
 (`Shared/AgOpenWeb.Models/ForkExtras.cs`, one `ForkExtra` bit and key each; the page's `FORK_EXTRAS` has the same keys and
-bits, `ForkExtrasPageTests`). Every extra is on by default but those marked `ForkExtraInfo.OffByDefault` (the official
+bits, in the same order, `ForkExtrasPageTests`). **The page shows them in groups** (Renato, 7 Dec 2026: the list of 27 had
+grown in no order, and a tablet showed six): `FX_GROUPS` in `js/fork-extras.js` (Steering, U-turns, Field, headland and
+obstacles, Field card, Map and screen, Simulator, Bug reports, logs and diagnostics, Cards and AgShare), each row naming its
+`group`, a group's rows together in the groups' order and `ForkExtras.All` in the same order (named in its comments). Each
+group is a header with how many of its extras are on (`fxGroupCount`: "all on", or "2 of 4 on" in orange), folded until
+tapped; all are folded when the page is opened from the menu, and a Config frame drawing the page again keeps the ones open.
+A new extra goes in the group it belongs to. The order changes nothing saved or sent: the bits and keys stay. Every extra is on by default but those marked `ForkExtraInfo.OffByDefault` (the official
 app's way until switched on, `ForkExtras.OffByDefault`); AppSettings names only the ones switched away from that
 (`ForkExtrasOff` and `ForkExtrasOn`, keys; `ForkExtras.FromSaved`, `ToSavedOff`, `ToSavedOn`), so an extra added later
 starts as by default and a key no extra has is left out; the page's rows carry `offByDefault` too, so `extraOn` answers
@@ -1378,15 +1995,23 @@ Wizard leaves out its Tune steering step (`TuneSteeringStepViewModel.ShouldSkip`
 and panel) and the sim bar's Bench, and `ForkExtras.OwnerOf` refuses `linetune.start`, `linetune.accept` and
 `sim.driveSteering` (stop and discard are still taken). Switched off, a line tune running stops and Bench goes off (the
 wiring's `extras.set`). Tests: `SteerTestsExtraTests` (ViewModels).
-*Map drawings: implement pictures, colours, texture, wheels and lights* (`mapDrawings`, the page only): off, the map is
+*Map drawings: implement pictures, colours, texture, wheels and lights* (`mapDrawings`, the page, and one door on the
+host for the green path): off, the map is
 drawn as official's: `implementPictureSk` draws no picture (the section bars and the hitch line, no links of its own),
 `vehicleTinted` gives the picture as it is (no colour, the tractor's own tail lights and links, so `tailLightsSk` draws
 no brake lights), `vehRolling` and `vehDualWheels` say none, `gpsAntennaPlaces` gives no antenna, `cabRoof` gives the picture's roof, an articulated half is drawn whole (`artHalfSk`) and the
 painted area has the plain colour (`coverageWork` in `js/map-layers.js`). Their settings are hidden and kept.
+The green path of a U-turn and of a way onto a pass is then drawn as planned, for the pivot, not where a front or a
+trailed implement goes (`SceneProjector.WhereTheToolGoes`, its door `PathsDrawnForTheTool`, which is in the scene's
+fingerprint too, so the switch draws a path already on the map again; drawing only: nothing steered or checked changes).
+It acted by itself with no way off (the audit of 5 Dec 2026, Renato's choice). Tests: `FrontToolPathOnMapTests` and
+`TrailedToolPathOnMapTests` (`Switched_off_...`).
 *Bug report: screenshot, field image, send to Renato* (`bugReport`, the page only): off, the bug report panel is
 official's: no Take Screenshot, the field's background image always in (`app.bugReport`'s third field 1), and Send Report
 to the official maintainers' service (`brToNow` in `js/app-menu.js`; the browser's choice of who it goes to is kept).
 `brShowTo` is first called by `js/fork-extras.js`, which loads after `app-menu.js`.
+*Whole day's logs kept, and sent with a report to Renato* (`dayLogs`, the door in `DayLogService.Pass` and the page's
+`br-submit`): off, nothing is written to `DayLogs/` and a report has the last 5 minutes, as official (*Debugging Tips*, 5).
 *SIM button on the map only while the simulator is on* (`simButton`, the page only): the sim bar's launcher chip
 (`#sim-launch`, shown while the bar is closed) is hidden while the simulator is off; the bar is opened from File /
 Application Menu › *Simulator*. With the simulator on it still shows (`applySimBarVisible` marks it `sim-on` on every
@@ -1413,6 +2038,9 @@ a bug report's `system_info.txt` names them. **AutoSteer, the section buttons (m
 button and File / Application Menu are never in the list**: what starts or stops the machine stays on the screen, and so
 does the way back to the page. Off, every button shows, as official, and the choice is kept. A tester asked for it
 (his tram lines, 1 Dec 2026).
+*U-turns by the search planner* (`uTurnPlanner`, on by default, at the next start): off, the U-turn method before the
+official search planner, with its settings and the U-turn tab's extras (*Features switched off*, above). Its row says when
+the host runs another choice than the page's (`runs`, from the Hello frame), as the virtual terminal's does.
 When the official app takes an extra, its switch goes at that sync. Tests: `ForkExtrasTests` (Models),
 `ForkExtrasServiceTests`, `GoAroundSpeedRigTests` (switched off: no warning, the same steering), `FrontToolCurveTests`
 and `SideStepPipelineTests` (switched off: the wheels of a rear implement on the same lap, and of a move where no S is
@@ -1421,6 +2049,21 @@ made), `UTurnSkipKeptPerFieldTests` and `SimulatorTimeLapseTests` (switched off:
 (`Switched_off_...`: the drive cycle by cycle that of the obstacle chosen U-turn, or hard), `ObstacleLevelTests` (`Switched_off_...`),
 and for the U-turn tab `TeardropTurnPlanTests`, `FrontToolTurnPlanTests`, `TrailedToolTurnPlanTests`, `HeadlandGapCrossingTests`,
 `LineEntryPipelineTests`, `NearestOpenPassEntryTests` and `HeadlandWayPipelineTests` (each `Switched_off_...`: the official app's).
+
+## The fork's name
+The app says it is Renato's fork (renatorgr/AgOpenWeb): once open, nothing in it told the fork's build from the official
+one, where About showed only the version and the commit (Renato, 9 Dec 2026). About has *Fork: renatorgr/AgOpenWeb
+(implements-extras)*, a link to the branch on GitHub (`#ab-forklink`, opened by `openExternal` in `js/app-menu.js` on the
+press, and on a click with no pointer, `detail` 0: Enter on the focused link, a screen reader; styled in
+`css/fork-extras.css`), and *With changes not in the official version*. Every title says
+`AgOpenWeb (fork)`: the page's `<title>` (a browser tab on another device), the desktop window's
+(`LauncherEntry.WindowTitle`), the desktop supervisor page's title and heading (`ConsolePage`), the Android app's name under
+its icon and in the recent apps (`MainActivity`'s `Label`; the Android csproj's `ApplicationTitle` is left as official's, as
+it sits on the line beside the version a release bumps, and the daily sync would conflict there), the Android host's
+notification and its channel (`BackendService`), the iOS app's name
+(`ApplicationTitle` in `AgOpenWeb.iOS.csproj`, two lines from its version) and the installed page's names
+(`manifest.webmanifest`, read as JSON by the test). It has no Fork Extras switch:
+it says which build this is, whatever is switched off. At a sync keep the fork's on those lines. Tests: `ForkNameTests`.
 
 ## ISOBUS virtual terminal (VT card)
 The VT cards show ISOBUS implements' own screens. `Shared/AgOpenWeb.VirtualTerminal`
@@ -1460,6 +2103,21 @@ the page out at 1/zoom of the card and scales it to fit, so a page shows more or
 done by the add-on. Where CSS zoom reaches a frame's page (Chromium) the frame is zoomed, not scaled
 by a transform: Chromium runs a page from another site in a process of its own and opened a scaled
 page's `<select>` lists where the control would be unscaled, off the card. Fork only. `WebCards` in `js/web-cards.js`; plan: `Plans/ADD_ON_CARDS_PLAN.md`.
+After Sourcery's review of fork #41, #42, #45, #49 and #183 (6 Dec 2026): an instance's TXT (its `path=`) is asked for
+until it comes, also once its host is known, and a goodbye (time to live 0) of its SRV, TXT or address takes that out
+(`MdnsHttpBrowser.Answers`); a module asked directly that answered is asked what its answer left out (the hosts not asked
+again are those that answered that question), from every network of the host's that holds its address; a socket or a
+send refused is in the log line (`; failed: ...`); a swept page is named by mDNS only with a page announced on its own
+address and port (`Unnamed`), and is listed once with the pages announced on its server, whatever their path
+(`WebPageScanner.Merge`; `Join` for two announced lists: the server in any case, the path as written); each address's
+answer, its page too, is given 3 s (`ProbeAsync`: a page kept open held the search to its end) and read up to the end of
+its title; the sweep's pages stay when the direct questions fail, a search with a half that failed ends `partial`, and
+only the last search started is shown (`ScanWebPagesAsync`'s `Show`). The page: Add is off while the page is being added
+(5 s, `searchAddState`) and at the host's 20 bookmarks, a page with no title is named by its address cut to 40
+characters, a tap on the zoom redraws only the zoom (`applyZoom`: the bookmark editor kept what was typed) and reads the
+zooms again before it writes them, another tab's zoom followed (`storage`). The sounds are unlocked by the first tap or
+key heard on its way down (capture), so a button that stops its event does not keep the first alert silent (`js/alerts.js`;
+official has the same). Tests: `MdnsHttpBrowserTests`, `WebPageScannerTests`, `WebCardSearchPageTests` (RemoteServer).
 
 **Card pane** (#456): Screen & Alerts › VT & Web Cards sets Floating (the default), Left or Right,
 per browser. In a split layout the open VT and web cards sit in a pane on that side, two to a
@@ -1481,6 +2139,12 @@ and `untrack`). The map's area is set by `setMapArea(l, r)`; what that means for
   it (a drag of the handle snaps on release, a tap toggles Closed); above 2 km/h it can't be
   pulled to Full; it appears Closed when the first card opens and never closes by itself. Full sets both map insets, so everything on the
   map is off-screen. Plan: `Plans/ADD_ON_CARDS_PLAN.md`.
+- A card's header wraps when the card is narrow (fork: its finger-sized buttons, fork #39), so a card's `fit` sets
+  the card's width first and reads the header's height after it (a VT card, whose width its mask sets, sizes the
+  mask again while the header comes out taller than it was sized for), and the buttons wrap within the header
+  rather than run off the card (`.card-btns` in `css/cards.css`; Sourcery on fork #39, 6 Dec 2026). Read before
+  the width, the header's old height was taken: the UI size set to 150 % with the drawer open and two web cards
+  stacked left the second one's bottom 107 px below the window, and on a window 800 px wide Close was cut off.
 
 ## Debugging Tips
 
@@ -1488,10 +2152,11 @@ and `untrack`). The map's area is set by `setMapArea(l, r)`; what that means for
 2. **iOS device**: `xcrun devicectl device process launch --console --terminate-existing com.agopenweb.ios` streams the app's console; its web server is reachable from the Mac over the USB link
 3. **Android**: Debug builds enable WebView debugging (`chrome://inspect`); `adb forward tcp:5599 tcp:5174` reaches the host
 4. **A client shows something a fresh connection doesn't**: compare the incremental stream with the full snapshot (coverage deltas vs `Snapshot()`)
-5. **Bug Report Dump** (main menu) zips settings, state, the device (`device_info.txt`: make and model, memory, disk, the network interfaces with an address, USB devices; on Android also the web view, power saving and how each network is carried; `DeviceReport`, a head's part in its `IDeviceInfoProvider`), the field (its background image only with *Include the field's background image* ticked, off by default; `field_background_left_out.txt` says it was left out), the active job's coverage tiles and the last 5 minutes of the GPS log (10 Hz; includes the sentence type, its pre-fusion heading and the receiver's differential age); with NTRIP in use, `ntrip_rtcm.txt` lists the RTCM messages the caster sent by type and `ntrip_session.txt` what the connection did and why it failed (no login in it; `system_info.txt` has an `NTRIP:` line with the same outcome). `system_info.txt` ends with each browser's GPU renderer, texture limit, canvas, frame rate, draw time and where the rest of a frame's time goes, for now and for the slowest stretch since the page loaded (`diag.client`, `ClientDiagnostics`; `js/alerts.js`), flagged `SOFTWARE RENDERING` when the renderer is the CPU (llvmpipe, SwiftShader): such a device will not draw the map smoothly whatever the app does. What the operator was told is in `logs.txt` as `[Screen]` lines (`OperatorMessageLog` in `Services/Logging`, set on `RemoteServerHost.OperatorLog` and `MainViewModel.OperatorLog`): each toast, alarm sound (not the section, lift and AutoSteer on/off clicks), module message (PGN 221) and dialog with the button pressed, the same line again within 30 s written once. `calibrations.txt` has every value the calibrations measured on the vehicle profile in use (*Every value a calibration measures is kept*). With *Implement GPS* on, `implement_gps_log.csv` has the last 5 minutes of its rows as the day's file has them, every one this run of the app heard (`ImplementGpsService.RecentCsv`, `ImplementGpsRecentRows`: the implement's real place, its angle to the tractor, its board's WORK input; up to 50 fixes a second, aged by the monotonic clock, not the time of day; not read from the file, which the host loop never waits for; the fixes heard since the host loop's last look taken first, and room for every fix the receiver can take in five minutes, its one-second windows, its queue and the fixes waiting for their tractor fix counted, `ImplementGpsRecentRows.MaxRows`, Sourcery on fork #521), and `configuration.json`'s Tool has the trailed implement's largest angle to the tractor and the work switch's settings: a tester's report of his drill drawn round to 107° and sprung back behind the tractor could say neither (3 Dec 2026). The background image, the `[Screen]` lines, `calibrations.txt` and `implement_gps_log.csv` are fork only
-   **Who it goes to** (fork only): *Send Report* queues the dump for the official bug report service (`BugReportOutbox.DefaultEndpoint`, `Tools/bugreport-worker`, `GITHUB_REPO` AgOpenGPS-Official/AgOpenWeb), so a report from this fork landed on the official tracker, its dump downloadable only by the official maintainers, about code only the fork has. The panel's send box asks who it is for (`#br-to`, `brShowTo` in `js/app-menu.js`, the choice in the browser's `localStorage` `agopenweb.bugReportTo`, Renato first): **Renato** sends with the same GitHub/email fields and Send Report to Renato's version's own service (`app.bugReport.sendFork`, `BugReportRemote.ForkEndpoint`, `AGOPENWEB_FORK_BUGREPORT_URL` for a test run; the outbox keeps each report's service, `BugReportOutbox.Entry.Endpoint`, so a retry after a restart goes there too; refused with Fork Extras › *Bug report* off, `ForkExtras.OwnerOf`), with no title or description needed (`brMissing`). That service is `Tools/bugreport-worker/src/fork-reports.js` (`wrangler.fork.toml`, deployed to Renato's Cloudflare account by `.github/workflows/fork-bugreport-deploy.yml`, the worker's README "Renato's version"): the issue on renatorgr/AgOpenWeb, the dump a file of the month's release in the private repository renatorgr/AgOpenWeb-Reports (R2 and Cloudflare Access ask for a payment method even on the free plan), never on the public issue. Below it, for a report that can't be sent (a build of one's own: the service takes only builds of commits on implements-extras), the panel hides Download (`.br-official`) and shows *Save the Report* (POST `/bugreports/notes?zip=&title=&client=` with the description as the body: `BugReportNotes` rewrites the dump's `user_notes.txt` the way Create writes it, the screen holding control only; then the download; refused while an attachment is being added or the report is on its way to the official service, both of which use the zip; pressed again with nothing changed it opens the download in the press, as a browser outside the app may refuse a download opened after a wait, `brNotesWritten`); the Telegram chat it was sent in before is gone (Renato, 4 Dec 2026). **Official maintainers** says that is not Renato and works as before. Attachments go into the zip either way. At a sync keep the fork's send box, its strings, `/bugreports/notes`, `app.bugReport.sendFork` and the outbox's `Endpoint`; the fork's worker files are its own (`fork-reports.js`, `wrangler.fork.toml`, `test/fork.test.js`) and use `reports.js`'s `cleanMeta` and `buildCommit` and `github.js`: a change to those is run by `test/fork.test.js`. Tests: `BugReportNotesTests`, `BugReportOutboxTests` (`OwnService_...`), `ForkExtrasTests`, `Tools/bugreport-worker/test/fork.test.js`.
+5. **Bug Report Dump** (main menu) zips settings, state, the device (`device_info.txt`: make and model, memory, disk, the network interfaces with an address, USB devices; on Android also the web view, power saving and how each network is carried; `DeviceReport`, a head's part in its `IDeviceInfoProvider`), the field (its background image only with *Include the field's background image* ticked, off by default; `field_background_left_out.txt` says it was left out; the image `field.geojson`'s background names is left out too, whatever its name, an AgOpenGPS `BackPic.png` for one: `DebugDumpService.BackgroundImageOf`, Sourcery on the copy of official #823; with a `field.geojson` that is not there or does not read every image of the folder is left out, and a name is matched as the disk matches it, `FileOnDisk`: Sourcery on fork #643), the active job's coverage tiles and the last 5 minutes of the GPS log (10 Hz; includes the sentence type, its pre-fusion heading and the receiver's differential age); with NTRIP in use, `ntrip_rtcm.txt` lists the RTCM messages the caster sent by type and `ntrip_session.txt` what the connection did and why it failed (no login in it; `system_info.txt` has an `NTRIP:` line with the same outcome). `system_info.txt` ends with each browser's GPU renderer, texture limit, canvas, frame rate, draw time and where the rest of a frame's time goes, for now and for the slowest stretch since the page loaded (`diag.client`, `ClientDiagnostics`; `js/alerts.js`), flagged `SOFTWARE RENDERING` when the renderer is the CPU (llvmpipe, SwiftShader): such a device will not draw the map smoothly whatever the app does. What the operator was told is in `logs.txt` as `[Screen]` lines (`OperatorMessageLog` in `Services/Logging`, set on `RemoteServerHost.OperatorLog` and `MainViewModel.OperatorLog`): each toast the host sends, alarm sound (not the section, lift and AutoSteer on/off clicks), module message (PGN 221) and host dialog with its title and the button pressed, the same line again within 30 s written once; a notice the page gives by itself and the menus' panels are not in it. After Sourcery's review of fork #282 and #310 (6 Dec 2026): one sent with no screen connected says so (`No screen connected:`, `RemoteServerHost.ScreenConnected`), the toast a screen without control is given is written (`RefusalFor`), the answer names its dialog and the caption the page showed (Yes and No when the dialog has none), a dialog already up when the log is joined is written then (the start-up recovery prompt, `RemoteServerWiring.LogDialogAlreadyUp`), writing is best-effort (a log or a listener that throws never stops the operator being told), and every control character is written as its escape (`OperatorMessageLog.OneLine`: ESC and the C1 controls too, which a terminal acts on). `calibrations.txt` has every value the calibrations measured on the vehicle profile in use (*Every value a calibration measures is kept*). With *Implement GPS* on, `implement_gps_log.csv` has the last 5 minutes of its rows as the day's file has them, every one this run of the app heard (`ImplementGpsService.RecentCsv`, `ImplementGpsRecentRows`: the implement's real place, its angle to the tractor, its board's WORK input; up to 50 fixes a second, aged by the monotonic clock, not the time of day; not read from the file, which the host loop never waits for; the fixes heard since the host loop's last look taken first, and room for every fix the receiver can take in five minutes, its one-second windows, its queue and the fixes waiting for their tractor fix counted, `ImplementGpsRecentRows.MaxRows`, Sourcery on fork #521), and `configuration.json`'s Tool has the trailed implement's largest angle to the tractor and the work switch's settings: a tester's report of his drill drawn round to 107° and sprung back behind the tractor could say neither (3 Dec 2026). The background image, the `[Screen]` lines, `calibrations.txt` and `implement_gps_log.csv` are fork only
+   **Who it goes to** (fork only): *Send Report* queues the dump for the official bug report service (`BugReportOutbox.DefaultEndpoint`, `Tools/bugreport-worker`, `GITHUB_REPO` AgOpenGPS-Official/AgOpenWeb), so a report from this fork landed on the official tracker, its dump downloadable only by the official maintainers, about code only the fork has. The panel's send box asks who it is for (`#br-to`, `brShowTo` in `js/app-menu.js`, the choice in the browser's `localStorage` `agopenweb.bugReportTo`, Renato first): **Renato** sends with the same GitHub/email fields and Send Report to Renato's version's own service (`app.bugReport.sendFork`, `BugReportRemote.ForkEndpoint`, `AGOPENWEB_FORK_BUGREPORT_URL` for a test run; the outbox keeps each report's service, `BugReportOutbox.Entry.Endpoint`, so a retry after a restart goes there too; refused with Fork Extras › *Bug report* off, `ForkExtras.OwnerOf`), with no title or description needed (`brMissing`). That service is `Tools/bugreport-worker/src/fork-reports.js` (`wrangler.fork.toml`, deployed to Renato's Cloudflare account by `.github/workflows/fork-bugreport-deploy.yml`, the worker's README "Renato's version"): the issue on renatorgr/AgOpenWeb, the dump a file of the month's release in the private repository renatorgr/AgOpenWeb-Reports (R2 and Cloudflare Access ask for a payment method even on the free plan), never on the public issue. The same zip sent again is the same report: its dump is not sent up again and the issue made for it, also one GitHub made without answering, is answered instead of a second one; a dump whose issue was not made stays up for the send again (it was taken back, and an issue made with its answer lost kept a dead link). An entry of the zip is inflated a piece at a time and given up past its limit, and a `meta` over 1 MB is not read (Sourcery on fork #510; the worker's README says what is not done). Below it, for a report that can't be sent (a build of one's own: the service takes only builds of commits on implements-extras), the panel hides Download (`.br-official`) and shows *Save the Report* (POST `/bugreports/notes?zip=&title=&client=` with the description as the body: `BugReportNotes` rewrites the dump's `user_notes.txt` the way Create writes it, the screen holding control only; then the download; refused while an attachment is being added or the report is on its way to the official service, both of which use the zip; pressed again with nothing changed it opens the download in the press, as a browser outside the app may refuse a download opened after a wait, `brNotesWritten`); the Telegram chat it was sent in before is gone (Renato, 4 Dec 2026). **Official maintainers** says that is not Renato and works as before. Attachments go into the zip either way. At a sync keep the fork's send box, its strings, `/bugreports/notes`, `app.bugReport.sendFork` and the outbox's `Endpoint`; the fork's worker files are its own (`fork-reports.js`, `wrangler.fork.toml`, `test/fork.test.js`) and use `reports.js`'s `cleanMeta` and `buildCommit` and `github.js`: a change to those is run by `test/fork.test.js`. Tests: `BugReportNotesTests`, `BugReportOutboxTests` (`OwnService_...`), `ForkExtrasTests`, `Tools/bugreport-worker/test/fork.test.js`.
+   **The whole day's logs** (fork only; Renato, 7 Dec 2026: he does not always make his report within 5 minutes, nor in every job, and a job is looked at whole afterwards): `DayLogService` (`Services/Logging`, registered in `BackendServices`, started last of the fork's services by `WebBackend.StartServices` and stopped last by `StopServices`; its writer task owns the files) writes every GPS cycle to `<data folder>/DayLogs/gps_yyyy-MM-dd.csv` (the columns and rows of `gps_data_log.csv`, `GpsDataRecorder.Header` / `AppendRow`) and every log line to `DayLogs/log_yyyy-MM-dd.txt` (as `logs.txt`, `LogEntry.AppendTo`, Debug lines too), a file of each a local day. Nothing is added to the GPS cycle: once a second the writer copies what is new from the recorder's ring and the log store (`GpsDataRecorder.CopySince`, `LogStore.CopySince`: under their locks, into its own array made once; what a ring passed over is counted), formats it into one reused builder and flushes. A day's file stops at 256 MB, the folder is kept under 2 GB by deleting whole days (never today's), nothing is written under 512 MB free; a day begun with other columns goes on in `..._2`, a line cut by a stop is ended first. A report for Renato (the panel's send box on Renato, Fork Extras › *Whole day's logs kept, and sent with a report to Renato*, `dayLogs`, on by default: the page's `app.bugReport` fourth field 1) gets `day_logs/` (`DayLogService.AddToReport`, through `DebugDumpService.WriteDump`'s `moreParts`): the GPS rows, the log lines and the implement's GPS (`ImplementGps/`) written since the last report sent, each up to its last whole line, the newest 48 MB of each (96 MB of GPS rows, some 14 hours; a full report is some 40 MB zipped, the service takes 50), with `ranges.txt` and a README; with none sent yet, today's. When the outbox has sent it (`BugReportRemote.ReportSent` → `DayLogService.MarkSent`) `DayLogs/sent.txt` moves on to where it ended, never back (a report that waited in the outbox), so the next report starts there. A report holding `day_logs/` is refused for the official service. The GPS rows end with `sats`, `hdop` and `rtk_hold_m` (the dump's too): a receiver with a long RTK timeout (Renato's UM982, 600 s) keeps fix 4 under trees on old corrections. Official develop has the same 5-minute ring and no day's file. After Sourcery's review of fork #645 (7 Dec 2026): any entry under `day_logs/` keeps a report from the official service, a copy that failed part way too, and one that can't be read is not sent there (`BugReportRemote.WhyNotOfficial`); the day's logs are measured in the zip as they go in (`moreParts` is told its size) and take it to 40 MB at most (`DefaultReportZipCap`, each kind's share by how it packs, the newest kept, the older left out for good, as a kind's room leaves it; whole lines only, never past the cap less `ZipTail` for the README, the ranges and the zip's directory: `Copy` flushes what it wrote into the zip and reads its size again whenever the next lines could take it past by `MostPacked`, the most they can take unpacked, so the lines that do not fit wait for the next report however they pack, the last read, a short part and a line longer than the room left too; `AddToReport` takes the zip's size always, Sourcery on fork #646), and an attachment that would take a report past 49 MB is refused (`BugReportAttachments.Refusal.ReportTooLarge`, near the limit by the size it packs to: the service refuses over 50 MB and the outbox drops it), and a report over 50 MB is refused before it is queued, for either service, measured again once the email is in it (`BugReportOutbox.MaxSentBytes`, the dump alone too: it went up whole and was turned away; official develop the same); a day's files go in the order they were written (`_10` after `_2`, `DayLogService.Place`); a file that can't be read ends its kind there and waits, with the ones after it, for the next report (skipped, a later one sent moved the mark past it); a writer starts only after the one before it on the same files has ended, from where that one got to (a stop waits 2 s, and one the disk held up longer went on beside the next backend's), and the first one in the process writes the cycles made before it was; a send under way when the backend stops still moves `sent.txt` on; the satellites and HDOP a sentence does not carry are empty (KSXT no HDOP, INSPVAX neither); every whole number of the row is written with the invariant culture (a pass left of the line took the language's minus sign; official develop the same). Two reports made before either is sent, and a stop between the service's answer and `MarkSent`, give the next report the same rows again, never fewer. A writer held up by the disk for good holds the next one back (a second writer on the same files would be held up too), and rows the disk refused are counted in the report's `Describe` line and not written again, by one writer or the next. After Sourcery's review of fork #646 (7 Dec 2026): a report queued for the official service is asked again before each try (`BugReportOutbox`'s `whyNotToOwnService`, `BugReportRemote.WhyNotOfficialAt`), so one with day logs that a build without the check had queued is taken out of the outbox, not sent; the lines in the writer's buffer when a write or its flush fails are counted as not written with it (one was), and what was not written is said in the app's log once a minute and as the writer ends (`[DayLog] N GPS rows not written to the day's file (...)`), so it outlasts a restart; a day's file is read only as far as its columns go (one filled with zeros by a power cut was read whole as its first line). Tests: `DayLogServiceTests`, `GpsDataRecorderTests`, `BugReportAttachmentsTests`, `DayLogsReportRefusalTests` (ViewModels).
 6. **iOS Release builds hang in CI**: Use Debug configuration (Release triggers AOT compilation that hangs on runners). Simulator builds run on the interpreter (`MtouchInterpreter=all` in the csproj), so they skip AOT altogether; device builds keep it
-7. **The line moved to another pass, or nudged**: a lateral move (the blue arrows under the U-turn buttons, *Pass >* in the line menu) is logged (`[Guidance] Lateral move right: pass 19R -> 18R`, also refused or ignored mid-turn) and told as a toast (`GpsCycleResult.PassNotice`); so is every nudge and its reset, with the nudge after it as the pass label shows it (`[Guidance] Nudge right 20 cm: 1.000 -> 1.200 m (+ right of A to B), pass 50L`, "Line nudged 20 cm right: now 120 cm>"; `GuidanceStep.TellNudge`, the snap to the tractor too), and a line chosen anew is logged with the pass and nudge it opens with, told only when it opens nudged (`GuidanceStep.TrackChosen`, named by `GpsPipelineService.SetActiveTrack` when the track is another object, not pushed again). A tester's line ran 1 m right all day (3 Dec 2026) and nothing said so: a nudge read with another implement's width (fixed by #478). The dump's `runtime_state.json` has the pass, its label, the nudge and the track's `NudgeDistance`. The log keeps its last 2000 Debug lines apart from up to 10000 of the others (`LogStore`, two rings merged in the order the lines came in): in one ring of 2000 the U-turn planner's Debug lines pushed the rest out, and that tester's dumps reached back 19 to 35 minutes. The AB line's debug heading is logged only when it changes. Fork only
+7. **The line moved to another pass, or nudged**: a lateral move (the blue arrows under the U-turn buttons, *Pass >* in the line menu) is logged (`[Guidance] Lateral move right: pass 19R -> 18R`, also refused or ignored mid-turn) and told as a toast (`GpsCycleResult.PassNotice`); so is every nudge and its reset, with the nudge after it as the pass label shows it (`[Guidance] Nudge right 20 cm: 1.000 -> 1.200 m (+ right of A to B), pass 50L`, "Line nudged 20 cm right: now 120 cm>"; `GuidanceStep.TellNudge`, the snap to the tractor too), and a line chosen anew is logged with the pass and nudge it opens with, told only when it opens nudged (`GuidanceStep.TrackChosen`, named by `GpsPipelineService.SetActiveTrack` when the track is another object, not pushed again). A tester's line ran 1 m right all day (3 Dec 2026) and nothing said so: a nudge read with another implement's width (fixed by #478). The dump's `runtime_state.json` has the pass, its label, the nudge and the track's `NudgeDistance`. The log keeps its last 2000 Debug lines apart from up to 10000 of the others (`LogStore`, two rings merged in the order the lines came in): in one ring of 2000 the U-turn planner's Debug lines pushed the rest out, and that tester's dumps reached back 19 to 35 minutes. The AB line's debug heading is logged only when it changes. After Sourcery's review of fork #479 (6 Dec 2026): every note of one cycle is told, joined in the order it came (`GuidanceStep.TellPassNotice`; one slot told only the last: a line chosen nudged and a lateral move, a nudge and a reset); a nudge in a note is the pass label's, from the driver's seat (the sides the other way round on a line driven B to A; a line chosen is worded when its notes are taken, with that cycle's way along it), in inches with the display imperial, rounded as the page rounds the float it is sent (`NudgeText`, `NudgeShown`); and `runtime_state.json`'s Guidance says the track its pass and nudge are for (`Track`: until the next fix, the line steered before `Field.ActiveTrack` was chosen). Fork only
 8. **A steering setting changed by itself**: every change of what goes to the steer module (PGN 251/252) and of Max Steer Angle is logged with the value before and after, whatever made it (`[Steer settings] Ackermann 90 -> 0`, `SteerSettingsLog`; a profile load too), and an AutoSteer card edit from a web screen says so just before (`[Config] From a web screen: autosteer.ackermann = 0`; a line break in it is written as `\n`, so a screen can't add lines of its own). A settings slider moves only by its thumb, the heading fusion slider too: a press on its bar changes nothing, and a release off the slider is heard (`guardSliderTap` in `js/cfg-controls.js`; one tap on the bar had set Ackermann 0 and Max Steer Angle 61 on a tractor), and Ackermann under 50 is asked first, and any lower value once under 50 (`cfgAskFirst`). Fork only
 9. **A steering runaway after good steering**: the runaway check (`SteerRunawayDetector`, official #767) takes AutoSteer off when
    the wheels move away from the steer angle while the motor drives, and told the operator to check Invert Motor and
@@ -1563,6 +2228,9 @@ CI also runs `Tools/i18n-extract.py --check` so `en.json` stays current, `Tools/
 
 ## U-Turn System
 
+The search planner makes the turns (`Services/YouTurn/Planner`, `PlannedDrive`; `Plans/UTURN_PLANNER_BUILD_PLAN.md`;
+official #1078). What follows is the method before it, which runs with Fork Extras › *U-turns by the search planner* off,
+with `AGOPENWEB_FEATURES=oldturn`, and for a manual turn with no field to plan in (*Features switched off*, above).
 U-turns are planned by `YouTurnStateMachine` (automatic turns at the turn line, and manual
 turns from the on-screen buttons) with paths built by `YouTurnCreationService`:
 - **The turn line, not the headland**, as AgOpenGPS (`CYouTurn` uses only `turnLine`, `CTurn.BuildTurnLines`): the fence moved in by the U-turn distance from boundary. The automatic turn's trigger, zones and landing checks read it (`GpsPipelineService`: `turnLine`, the turn area of the out-of-bounds test too), with a headland or without, on or off. The headland is for the sections, the hydraulic lift and the drawing, and for the "Headland too narrow" warning (`TickContext.WorkHeadlandLine`). A pass inside the headland band turns like any other (#694: a boundary curve's outer passes).
@@ -1572,11 +2240,11 @@ turns from the on-screen buttons) with paths built by `YouTurnCreationService`:
 - Manual: a Dubins path at the configured `UTurnRadius` from 4 m ahead of the tractor to the point abreast on the target pass (an omega when the radius exceeds half the pass offset), laid out along the track's local heading (the curve's heading at the nearest point); the path's first point is the tractor itself. Like AgOpenGPS `BuildManualYouTurn`.
 - Beside a hard outer boundary a manual turn keeps the implement the `UTurnDistanceFromBoundary` from the fence, unless the implement is already nearer than that at the press (a pass along the fence): then it only has to stay inside the fence, and one already across it may go no further across (`ManualTurnClearsHardBoundary`; the turn "from here" the app starts by itself keeps the whole distance, `startedByTheApp`). Before, a turn away from the fence was refused for where the implement already stood. Each corner of the implement is held to its own place at the press (`SweepKeepsToFence`): judged by the worst corner alone, one across the fence let another, inside then, cross it in the turn. AgOpenGPS's manual turn checks nothing. Fork only.
 - The state machine's `StatusMessage` is not sent to the web client. What the operator must see is marked `YouTurnEffects.TellOperator` and shown as a toast (`GpsCycleResult.YouTurnNotice` → `ReportFailure`): a manual U-turn that was refused (every way out of `TriggerManual` but a started turn; with no line to turn on, no track, contour or a recorded path, the pipeline answers: `YouTurnEffects.NoLineForManualTurn`), and a turn that can't be made or was missed, once, with its sound (`SoundMissed`, `SoundCreationFailed`).
-- The skip button's mode (Normal, Alternative, Ignore worked tracks) and the operator's row count are the field's own: `UTurnSkip.json` in the field folder (`UTurnSkipFileService`), written at each tap and when the field is saved (close, exit), read when it opens. A field without it opens in Normal with no rows skipped, so the last field's choice doesn't carry over. Fork Extras › *U-turn skip kept per field* switched off: no file read or written, the choice in memory only, as official.
+- The skip button's mode (Normal, Alternative, Ignore worked tracks) and the operator's row count are the field's own: `UTurnSkip.json` in the field folder (`UTurnSkipFileService`), written at each tap and when the field is saved (close, exit), read when it opens. A field without it opens in Normal with no rows skipped, so the last field's choice doesn't carry over. It is read as soon as the field is the active one (the open step after *active field*, `MainViewModel.FieldSession.cs`): read after the coverage, an opening that failed before it left the last field's choice in memory, and the close-save wrote it to this field (Sourcery on fork #195; `UTurnSkipKeptPerFieldTests`). Fork Extras › *U-turn skip kept per field* switched off: no file read or written, the choice in memory only, as official.
 - The turn hands back to line guidance with 4 m of arc remaining (`EarlyCompletionLookahead`).
 - While a turn is driven (`IsExecuting`) the pass shown is the one it lands on (`GpsPipelineService.TurnTargetPass`): the highlighted line, the tool's band, the guidelines and the pass label, as AgOpenGPS, which moves to the next pass when the turn starts (`CYouTurn.YouTurnTrigger`). The pass worked (`HowManyPathsAway`: the worked-pass mark, the snake order, a turn backed out of, #588) still moves on in `CompleteTurn`.
 - A turn that loops (the next pass closer than twice the radius) is moved in to stay inside the turn line, as AgOpenGPS; when the headland is narrower than the loop is deep it leaves its pass inside the headland line, still working, and the status says "Headland too narrow for this U-turn" with how far before the line (`TurnStartInsideHeadlandLine`).
-- Obstacles (inner boundaries) chosen as *U-turn* (`AtObstacle == Turn`) get a turn line of their own, the obstacle offset outward by `UTurnDistanceFromBoundary` (`YouTurnCreationService.Obstacles.cs`; the box round the obstacle grown by that distance when the outline cannot be grown, `GrownBox`), like AgOpenGPS with Drive thru = No, a hard one by the implement's reach (half its width, the sections' total `ActualToolWidth`, not the stored `Tool.Width`, plus its offset, `HardReach`) more, so the pass itself keeps the implement that distance from a wall or a ditch: the turn-area test returns -1 outside the outer turn line, 0 in the workable area, k inside obstacle turn line k. A turn at an obstacle has no simple fallback and is never "turned from here" when missed; a hard obstacle keeps the implement outside. *Drive through* obstacles are driven through. A planned turn is planned again when the obstacles change (`YouTurnCreationService.ObstacleStamp`: each one's choice, Hard and every corner, `BoundaryPolygon.OutlineStamp`), a manual turn that would cross a U-turn obstacle, or land within 20 m of one (`ExitReach`, as the automatic turn), is refused, as is the simple fallback (`FallbackResult`; `LeavesField` keeps it out of the obstacles themselves only), and with AutoSteer on, a U-turn obstacle within 10 m plus 2 s of travel ahead with no turn planned before it takes AutoSteer off with the alarm (`ObstacleAheadWithoutTurn`: a turn lost, missed or aborted there, or U-turn off); an obstacle changed under a turn being driven (another choice, Hard, added, moved), with the rest of the turn or the 20 m after it running into it, does the same (`ObstacleChangedUnderTurn`: a turn being driven is not planned again). A turn's 20 m of exit keep the tractor outside every turn line and the implement the safety margin off every hard fence (`ClearsTurnObstacles`). The generator seats its arc and slides it to the turn line by a test that also blocks the room round every Go around obstacle (`IsPointBlockedForTurn`), and an arc that slides on without touching the line (seated inside a bend, sliding along the bend's heading) is seated further back (`MoveTurnInsideTurnLine`'s bound), so a turn at an obstacle just past a tree the pass goes round is made before the tree, not 127 m away. A turn lands on a straight stretch of the next pass: one whose arc lands on a bend round a Go around obstacle is seated further back (`LandsOnBend`, 4 m steps), as is one whose legs or exit meet an obstacle, up to 60 m back (`MaxObstacleSetback`; the hard fence's own clearance keeps 30 m unless an obstacle seated it back first, and a turn seated more than 30 m back must still start ahead of the tractor). 30 m was the most, and a Go around tree 47 m from a hard fence beside the next pass left no turn at that end (a tester's field, the farm job harness: the job stopped there with 9.5 % sprayed). Seated back for an obstacle, the end of the pass before the turn is left to do, and the operator is told how much once, as a toast (`TurnPathResult.ObstacleSetback`, `YouTurnStateMachine.PassEndLeftMessage`: "U-turn made early to keep clear of Inner N: about M m of this pass is left to do at this end", the crop before the headland line along the pass, or before the obstacle the turn is made at when that comes first, `PassLeftAhead`, or with no headland the setback; in place of "Headland too narrow"; measured to the headland line through the obstacle, a turn 20 m before Inner 1 read "about 266 m", Couto da Ribeira, 27 Nov 2026). The notice is its own (`YouTurnEffects.PassEndNotice`), told only while that turn is still the one planned: a turn planned late is triggered in the same cycle. Tests: `TurnAtGoAroundBendTests` (`A_tree_near_the_end_of_the_next_pass_seats_the_turn_before_it`, `The_pass_left_before_an_obstacle_the_turn_is_made_at_ends_at_the_obstacle`). Fork only. **Judged where the arc lands** (fork only): a turn whose arc lands where the bend has not yet taken the next pass off the straight one (within 0.3 m of both the bent pass and the straight one) and whose smoothed path joins it there no tighter than half the turn radius (`LandsBeforeBend`, `JoinBendShare`, measured 4 m either side) is made where it is: its exit leg follows the bent pass round the tree, as the line is steered after the turn, its shape is judged with the bend's angle at its end (`endDeviation`), and the path from the landing on is held to the exit's rules along the bend (`ClearsTurnObstacles`' `exitAlong`), as is a turn whose exit leg ends on the straight stretch just before the bend (`BendJustPast`); the exit past any turn's end is looked at along the next pass as it is steered (`ExitLineFor`), not straight on into the tree. Judged by the end of its 20 m exit leg, a tree on the next pass 20 m before the turn line seated every turn onto it 8.5 m back and left 20 m of the pass to do, the headland strip included (a tester's field, Eucaliptal, 3 Dec 2026: a 3 m trailed drill, U-turn radius 8 m, four rows skipped); on the test field an 8 m front boom's turn was seated 8 to 37 m back for a tree 28 to 44 m before the turn line. After Sourcery's review (fork #472, 5 Dec 2026): the turn's own heading is added up only to where the arc lands (the bend after it is the pass's), a turn planned for a front implement is split there on the pivot's path (`PivotWhenToolIsAt`), the result says where (`TurnPathResult.ExitOnBendFrom`), and the exit past the path's end walks the bent pass from where the end lies on it and goes straight on past its end (`OnAlong`): held at the line's last point, the implement's sweep there pointed north and a tree 28 m before the turn line seated the turn 32 m back. Tests: `TurnLandsBeforeGoAroundBendTests`, `TurnAtGoAroundBendTests` (`A_tree_further_from_the_end_of_the_next_pass_lets_the_turn_land_before_its_bend`), each exit leg's headings and the exit's past its end held to the bent pass (`TurnExitHeadingTests`, `ExitLegHeadings`: a heading north there passed the tests of places, Sourcery on fork #518). In a turn a Go around obstacle gets a ditch's room (`GoAroundRoom`: half the track plus the larger of the Go around margin and the U-turn distance), the implement the U-turn distance off a hard one along the path and the safety margin while the rig settles on the next pass (8 m plus twice a trailed hitch). The entry leg before the arc is the pass itself, bent round its Go around obstacles with the Go around margin, and is not held to that room (`ClearsTurnObstacles`' `arcFrom`). A turn seated on a bend of its own pass (seated back from a hard fence near the end of a pass with a tree on it) starts at the bend's heading and lands on the next pass at that pass's heading (`ArcFromBend` in `YouTurnCreationService.GoAroundBend.cs`, `SagittaTurnGeometry.BuildToLine`: a counter-arc and the main arc, or, with the next pass further than two radii, an arc, a straight and a quarter circle), seated as far on as it fits; its shape is judged against 180° less the bend's angle to the pass, `LandsOnBend` is asked before the shape, and a turn on a bent pass that is still malformed is seated further back before it is refused. Built at the bend's heading, the arc ended up to 45° off the next pass and was refused as malformed: on a tester's field (a tree 33 m before a slanted hard fence, an 8 m front boom) every job stopped at its first turn with "U-turn blocked: implement would swing into a hard boundary". Near a hard fence a turn not built, or not of a U-turn's shape, now says "No U-turn fits inside the boundary at this end" (`TurnPathResult.NoTurnBuilt`), and the tractor at the turn line or past it "Too late for a U-turn at this end" (`TurnFailure.TooLate`); the swing message is the implement's clearance only. An obstacle added or moved onto the entry leg of a turn being driven (the bent pass, not held to a turn's room) stops it when the leg's pivot comes within what the bend keeps from it less its margin: half the implement and its offset, or half the track if wider (`EntryLegRunsInto`, `ObstacleDetour.KeepOutFor`). No crossing of the turn line ahead counts as too late only with the tractor within 3 m of it (`NoCrossingFailure`). The U-turn obstacle ahead of a turn (`ObstacleAhead`) is looked for once the pass has been in the workable area, as its end is: from outside the turn line at the start of a job it was not seen. Fork only. Tests: `TurnAtGoAroundBendTests`, `SagittaTurnToLineTests` (Models). New obstacles are Hard (`Boundary.AddNewObstacle`). An obstacle drawn on the map (*+ Polygon*, `RemoteAddObstacleFromMapPoints`) is kept to the field (`ObstacleDrawing.InField`, a Clipper2 intersection): wet ground at the end of the passes is drawn round from beyond the fence, not along it inside, and each part inside is an obstacle of its own, but a sliver under a tenth of the largest part (caught where the outline is drawn close to a fence that bends in and out) is left out and said; an outline that crosses itself is each loop it encloses (non-zero); one wholly outside, or drawn with no outer boundary, is refused (a tester's field, 24 Nov 2026; official #624 too). A field whose obstacles had no choice in its file (AgOpenGPS, or saved before) says once on opening how many now get a U-turn.
+- Obstacles (inner boundaries) chosen as *U-turn* (`AtObstacle == Turn`) get a turn line of their own, the obstacle offset outward by `UTurnDistanceFromBoundary` (`YouTurnCreationService.Obstacles.cs`; the box round the obstacle grown by that distance when the outline cannot be grown, `GrownBox`), like AgOpenGPS with Drive thru = No, a hard one by the implement's reach (half its width, the sections' total `ActualToolWidth`, not the stored `Tool.Width`, plus its offset, `HardReach`) more, so the pass itself keeps the implement that distance from a wall or a ditch: the turn-area test returns -1 outside the outer turn line, 0 in the workable area, k inside obstacle turn line k. A turn at an obstacle has no simple fallback and is never "turned from here" when missed; a hard obstacle keeps the implement outside. *Drive through* obstacles are driven through. A planned turn is planned again when the obstacles change (`YouTurnCreationService.ObstacleStamp`: each one's choice, Hard and every corner, `BoundaryPolygon.OutlineStamp`), a manual turn that would cross a U-turn obstacle, or land within 20 m of one (`ExitReach`, as the automatic turn), is refused, as is the simple fallback (`FallbackResult`; `LeavesField` keeps it out of the obstacles themselves only), and with AutoSteer on, a U-turn obstacle within 10 m plus 2 s of travel ahead with no turn planned before it takes AutoSteer off with the alarm (`ObstacleAheadWithoutTurn`: a turn lost, missed or aborted there, or U-turn off); an obstacle changed under a turn being driven (another choice, Hard, added, moved), with the rest of the turn or the 20 m after it running into it, does the same (`ObstacleChangedUnderTurn`: a turn being driven is not planned again). A turn's 20 m of exit keep the tractor outside every turn line and the implement the safety margin off every hard fence (`ClearsTurnObstacles`). The generator seats its arc and slides it to the turn line by a test that also blocks the room round every Go around obstacle (`IsPointBlockedForTurn`), and an arc that slides on without touching the line (seated inside a bend, sliding along the bend's heading) is seated further back (`MoveTurnInsideTurnLine`'s bound), so a turn at an obstacle just past a tree the pass goes round is made before the tree, not 127 m away. A turn lands on a straight stretch of the next pass: one whose arc lands on a bend round a Go around obstacle is seated further back (`LandsOnBend`, 4 m steps), as is one whose legs or exit meet an obstacle, up to 60 m back (`MaxObstacleSetback`; the hard fence's own clearance keeps 30 m unless an obstacle seated it back first, and a turn seated more than 30 m back must still start ahead of the tractor). 30 m was the most, and a Go around tree 47 m from a hard fence beside the next pass left no turn at that end (a tester's field, the farm job harness: the job stopped there with 9.5 % sprayed). Seated back for an obstacle, the end of the pass before the turn is left to do, and the operator is told how much once, as a toast (`TurnPathResult.ObstacleSetback`, `YouTurnStateMachine.PassEndLeftMessage`: "U-turn made early to keep clear of Inner N: about M m of this pass is left to do at this end", the crop before the headland line along the pass, or before the obstacle the turn is made at when that comes first, `PassLeftAhead`, or with no headland the setback; in place of "Headland too narrow"; measured to the headland line through the obstacle, a turn 20 m before Inner 1 read "about 266 m", Couto da Ribeira, 27 Nov 2026). The notice is its own (`YouTurnEffects.PassEndNotice`), told only while that turn is still the one planned: a turn planned late is triggered in the same cycle. Tests: `TurnAtGoAroundBendTests` (`A_tree_near_the_end_of_the_next_pass_seats_the_turn_before_it`, `The_pass_left_before_an_obstacle_the_turn_is_made_at_ends_at_the_obstacle`). Fork only. **Judged where the arc lands** (fork only): a turn whose arc lands where the bend has not yet taken the next pass off the straight one (within 0.3 m of both the bent pass and the straight one) and whose smoothed path joins it there no tighter than half the turn radius (`LandsBeforeBend`, `JoinBendShare`, measured 4 m either side) is made where it is: its exit leg follows the bent pass round the tree, as the line is steered after the turn, its shape is judged with the bend's angle at its end (`endDeviation`), and the path from the landing on is held to the exit's rules along the bend (`ClearsTurnObstacles`' `exitAlong`), as is a turn whose exit leg ends on the straight stretch just before the bend (`BendJustPast`); the exit past any turn's end is looked at along the next pass as it is steered (`ExitLineFor`), not straight on into the tree. Judged by the end of its 20 m exit leg, a tree on the next pass 20 m before the turn line seated every turn onto it 8.5 m back and left 20 m of the pass to do, the headland strip included (a tester's field, Eucaliptal, 3 Dec 2026: a 3 m trailed drill, U-turn radius 8 m, four rows skipped); on the test field an 8 m front boom's turn was seated 8 to 37 m back for a tree 28 to 44 m before the turn line. After Sourcery's review (fork #472, 5 Dec 2026): the turn's own heading is added up only to where the arc lands (the bend after it is the pass's), a turn planned for a front implement is split there on the pivot's path (`PivotWhenToolIsAt`), the result says where (`TurnPathResult.ExitOnBendFrom`), and the exit past the path's end walks the bent pass from where the end lies on it and goes straight on past its end (`OnAlong`): held at the line's last point, the implement's sweep there pointed north and a tree 28 m before the turn line seated the turn 32 m back. Tests: `TurnLandsBeforeGoAroundBendTests`, `TurnAtGoAroundBendTests` (`A_tree_further_from_the_end_of_the_next_pass_lets_the_turn_land_before_its_bend`), each exit leg's headings and the exit's past its end held to the bent pass (`TurnExitHeadingTests`, `ExitLegHeadings`: a heading north there passed the tests of places, Sourcery on fork #518). In a turn a Go around obstacle gets a ditch's room (`GoAroundRoom`: half the track plus the larger of the Go around margin and the U-turn distance), the implement the U-turn distance off a hard one along the path and the safety margin while the rig settles on the next pass (8 m plus twice a trailed hitch). The entry leg before the arc is the pass itself, bent round its Go around obstacles with the Go around margin, and is not held to that room (`ClearsTurnObstacles`' `arcFrom`). A turn seated on a bend of its own pass (seated back from a hard fence near the end of a pass with a tree on it) starts at the bend's heading and lands on the next pass at that pass's heading (`ArcFromBend` in `YouTurnCreationService.GoAroundBend.cs`, `SagittaTurnGeometry.BuildToLine`: a counter-arc and the main arc, or, with the next pass further than two radii, an arc, a straight and a quarter circle), seated as far on as it fits; its shape is judged against 180° less the bend's angle to the pass, `LandsOnBend` is asked before the shape, and a turn on a bent pass that is still malformed is seated further back before it is refused. Built at the bend's heading, the arc ended up to 45° off the next pass and was refused as malformed: on a tester's field (a tree 33 m before a slanted hard fence, an 8 m front boom) every job stopped at its first turn with "U-turn blocked: implement would swing into a hard boundary". Near a hard fence a turn not built, or not of a U-turn's shape, now says "No U-turn fits inside the boundary at this end" (`TurnPathResult.NoTurnBuilt`), and the tractor at the turn line or past it "Too late for a U-turn at this end" (`TurnFailure.TooLate`); the swing message is the implement's clearance only. An obstacle added or moved onto the entry leg of a turn being driven (the bent pass, not held to a turn's room) stops it when the leg's pivot comes within what the bend keeps from it less its margin: half the implement and its offset, or half the track if wider (`EntryLegRunsInto`, `ObstacleDetour.KeepOutFor`). No crossing of the turn line ahead counts as too late only with the tractor within 3 m of it (`NoCrossingFailure`). The U-turn obstacle ahead of a turn (`ObstacleAhead`) is looked for once the pass has been in the workable area, as its end is: from outside the turn line at the start of a job it was not seen. Fork only. Tests: `TurnAtGoAroundBendTests`, `SagittaTurnToLineTests` (Models). New obstacles are Hard (`Boundary.AddNewObstacle`). An obstacle drawn on the map (*+ Polygon*, `RemoteAddObstacleFromMapPoints`; the Boundary menu's *Draw obstacle*, official #1083, goes through it too) is kept to the field (`ObstacleDrawing.InField`, a Clipper2 intersection): wet ground at the end of the passes is drawn round from beyond the fence, not along it inside, and each part inside is an obstacle of its own, but a sliver under a tenth of the largest part (caught where the outline is drawn close to a fence that bends in and out) is left out and said; an outline that crosses itself is each loop it encloses (non-zero); one wholly outside, or drawn with no outer boundary, is refused (a tester's field, 24 Nov 2026; official #624 too). A field whose obstacles had no choice in its file (AgOpenGPS, or saved before) says once on opening how many now get a U-turn.
 - Obstacles chosen as *Go around* (`AtObstacle == GoRound`; a new circle's default) bend the pass round them (`ObstacleDetour`: the obstacle grown by half the implement plus the Safety margin, the offset limited to 45° and rounded to the Curve radius, both settings on the U-turn tab and in the tool profile). One `GoAroundPasses` singleton serves the pipeline (steering, display, light bar) and the U-turn planner (the current pass walked to the turn, the next pass the exit lands on), so a turn is never planned from a line the tractor does not drive; it pins the side of each obstacle while the tractor is beside it and over on that side, so a nudge or snap never rebuilds the bend across the tree (the pin is let go when the tractor gets to the other side, as a U-turn next to the tree does; once the obstacle is behind the tractor it holds the pass driven only, *A pin after its obstacle is passed* below). An obstacle with no room on the allowed side is promoted to a U-turn obstacle for that pass (toast "No room to go around Inner N on this pass: U-turn before it"); a turn keeps the tractor out of every Go around obstacle and the implement off a hard one; and with AutoSteer on, a Go around obstacle within 10 m plus 2 s straight ahead while the tractor is more than 1.5 m off the steered line takes AutoSteer off with the alarm. The margin is never under 0.3 m on a 6 m bend and more on a tighter one (`GoAroundPasses.MinMarginFor`), and the radius never under the tractor's minimum turning radius (`GoAroundPasses.Radius`), with a front implement h ahead never under √(r² + h²), the bend its pivot can keep the implement on (fork only: 5 m bends took a 4.5 m-ahead boom 1.35 m off the pass on a tester's field). A bend never moves the line more than two implement widths (never under 20 m) off the pass (`ObstacleDetour.MaxOffset`): a tree, or a row of trees, needing more is a U-turn obstacle for that pass. Design: `Plans/OBSTACLE_GO_AROUND_PLAN.md`; scenarios: `Tests/AgOpenWeb.Services.Tests/YouTurn/ObstacleScenarioTests.cs` (`GoAroundLegs`).
 - A pass that leaves the turn area and comes back within `UTurnCrossGap` metres (U-turn settings, "Drive across a headland gap up to"; 0 = off), across the headland only (inside the boundary, outside the headland line and every obstacle not driven through, and never through an obstacle's turn area, which is turned at as without the setting), is not turned at the gap: `GapCrossingEnd` in `YouTurnCreationService` walks on past it in both crossing searches, the turn is planned at the far end and the pass is driven through the gap with the sections off by headland section control (a narrow tip of the field, a notch in its edge). The next pass is taken from abreast of the gap's end (`gapResumeIndex`), since abreast of the tractor it can be outside the field. Since official #850 the tractor's own pass is driven through any stretch outside the turn line that stays inside the fence, whatever this setting (`PassEnds.Find`, *One end of a pass* below), but never into a U-turn obstacle's turn area; the setting still decides for the next pass (`FindCurveOutTurnPoint`). A setting that is no length (not a number, infinite, negative) is 0 (every "longer than the setting" test is false for one that is not a number), and `config.set` takes only finite numbers for every setting (`D` in `RemoteServerWiring.Helpers.cs`; fork only).
 - **One end of a pass** (`PassEnds.Find`): walking the pass from the tractor's point, the first point outside the turn line after the pass was inside, as AgOpenGPS (`CYouTurn.FindCurveTurnPoint`). The state machine's distance to the turn (`DistanceToHeadland`, measured along the pass, the pass and its end cached per pass: `DistanceToPassEnd`), the turn builder's arc start (`YouTurnCreationInput.TurnLineEndIndex`, set by `BuildCreationInput`), the retry with the turn line moved in and the fallback turn all use that end; the pass they walk is `YouTurnCreationService.PassForTurn` (the track offset, then extended). Not a straight ray along the heading (on a curve it left the field early on the outside of a bend, J10) and not the crossing driven in over at the start of a job. A stretch outside the turn line that stays inside the fence, the pass back inside the turn line after it, is driven through, not turned at: the end of a pass is the turn-line crossing that the fence's crossing follows (J19: pass -18 runs along a slanted edge 1.2–2.1 m inside the fence for 26 m with 180 m of field beyond; turned there, it landed 11 m short of the next pass's end and the job stopped; AgOpenGPS turns at the first point outside the turn line). The turn line is a margin for turning, not for driving along an edge. The next pass's end is found the same way (`FindCurveOutTurnPoint`, `PassEnds.IsDrivenThrough`, `YouTurnCreationInput.IsPointDrivenThrough`): taken to end at the first point outside the turn line, walking from abreast of the tractor, it "ended" where it runs past a bulge of the fence nearer than the U-turn distance, and the wide turn ran along the turn line all the way back to it (Tapada da Casa with an 8 m front boom, radius 5.4 m, 6.3 m from the boundary, one row skipped: 300 m round a corner, refused as malformed at pass -8 with 88.6 % sprayed; 94.3 % with both fixes and no turn refused; on a soft boundary the 200 m turn was driven). Test: `WideTurnNextPassEndTests`. Fork only. In this fork the turn line of a U-turn obstacle is never driven through that way: a point inside it is an end, as at the fence (fork only). Beside a hard fence the stretch is driven through only where the rig fits (`PassEnds.RigFits`, asked for each piece of the stretch, from the last point inside the turn line before it to the first one after it: the band from as far as the rig reaches on the left of the pass to as far as it reaches on the right, `PassEnds.RigSides`, lies inside the fence, its two edges and the bar across each end; on each side the further of the implement, half its width less the 0.5 m the hard fence guard lets an end go over a fence round its own line, and the tractor's wheels, half the track round the tractor's line, with the implement's offset between the two lines: the pass walked is the tool's own line where the end is watched and the tractor's where a turn is planned. A 6 m implement offset 3 m right with a 1.9 m track reaches 5.5 m right and 0.95 m left of the tractor's line; one band of the offset plus the half on both sides, as before, ended a pass early beside a tip of the fence on the side the implement is not, Chris's follow-up on official #996); where it does not, the pass ends, as where it leaves the fence, and the next pass of a turn is asked the same, walked against the way it will be driven, so its sides change places (`YouTurnCreationInput.RigFitsBetween`, `RigReach.Mirrored`). On a tester's field (Tapada da Casa, a 3 m no-till drill, 27 Nov 2026) pass 2 runs 0.7 m from the tip of a bay of the fence, 60 m from its north end and 500 m from its south end: its line stays inside, so it was driven through, and the hard fence guard took AutoSteer off 2 s before the tip, where the drill's end would be 0.8 m over the fence; every job with the drill ended on that pass (the farm job harness). A soft fence is judged by the pass's line alone, as before, and so is a stretch inside the turn line (an implement wider than twice the U-turn distance from boundary beside a spike: the guard's). Tests: `PassEndRigFitsTests`, `PassEndAtFenceTipPipelineTests`. Fork only. When no real turn fits, the simple fallback (a semicircle) is seated back along the pass until it keeps `UTurnDistanceFromBoundary` from the fence: to the headland crossing and up to 30 m into the field past it, starting ahead of the tractor (`SimpleFallback`, fork only: renatorgr/AgOpenWeb#130, #135). Only on a straight pass: the fallback runs straight from the tractor, so on a curve it is seated nowhere (as official) and built again as the tractor comes closer; seated to fit 190 m away on a boundary curve, it was never joined and the missed turn was made "from here". It is then used only if every point of it stays in the field, outside obstacles a turn may not drive through (`LeavesField`, #698); otherwise no turn, the creation-failed sound and "No U-turn fits inside the boundary at this end - take over manually". A hard boundary refuses a turn that would start under or behind the tractor.
@@ -1636,7 +2304,7 @@ turns from the on-screen buttons) with paths built by `YouTurnCreationService`:
   on. In `BuildTurnPath`, so the snake (*Ignore worked tracks*) goes on to another pass still to do. Beside a hard
   fence only: a soft one lets a turn land near the end of a short pass in a corner, as before (`WideTurnOnGraemesFieldTests`). Tests: `TurnLandsInPocketPipelineTests`.
 - Skip worked passes (the snake order): the order skips the rows the operator chose, as the other two modes (`SwathOrderingService.SkipAndFillFrom`, a step of the rows plus one, at least 2): the passes fall into lanes of every step-th pass, and the tractor's lane is worked from its pass to one end, each other lane end to end, out and back (at each end the lane whose first pass is nearest), then the rest of the tractor's lane; with 1 row it is the snake as before (0, 2, 4, 6, 8, 7, 5, 3, 1, turned to start on the tractor's pass). It was that snake whatever the count, so the row button did nothing in this mode and every tap planned the same turn again (a tester's field, 25 Nov 2026). Test: `SnakeSkipRowsTests`. Fork only. When the order's next pass has no room at this end, or its turn does not build, the turn goes onto the nearest pass still to do that has room, first on the side the order is going, then on the other side (one turn built per side; a pass at least the skip away before a nearer one; none further than twice the skip's step, else "N passes still to do, but no room on the next pass at this end" (`YouTurnStateMachine.SnakeNoRoomMessage`; "End of field reached" was read as the field done with 23 passes left; fork only) and the operator decides), never against the side the operator picked with the U-turn arrow, whichever way the order goes and when the end is tried again 1.5 s later (`TriedJustNow` gives the arrow back from `YouTurnWorkingState.HeldDirectionLeft`, in every mode; an arrow pointing the order's way was forgotten and the turn went to the other side, and in the normal mode the retry turned the default way; official #888, Chris's review) (`TurnOntoNearestOpenPass`; AgOpenGPS's `GetNextNotWorkedTrack` only steps outward on the turn's side past worked tracks, so the other side, passes nearer than the skip and the room and build checks are ours); the order is planned again from where it lands. After a turn the U-turn arrow sent to the other side (off the order), the order planned again goes on the way that turn went (`YouTurnWorkingState.SnakeOrderWay`, set on landing, used once; `SwathOrderingService.SkipAndFillFrom`'s `way`): planned the way with the shorter moves across the field, from the pass landed on it went back towards the side just turned away from, and the arrow had to be pressed at every end (a tester's field, Eucaliptal, 3 Dec 2026, four rows skipped: from 32L onto 25L, then back towards 30L). After Sourcery's review (fork #474, 5 Dec 2026): a turn counts as the arrow's only when it went to the arrow's side (`TurnStartsOnArrowSide`: an arrow refused leaves the planned turn), a pass landed on past the end of the range goes on from that end into the field, and the view model's copy of the turn (`YouTurnState`) keeps both only for the shape the two share (`YouTurnWorkingStateTests`), never given their values. Tests: `DirectionSwapTests` (`Snake_AfterASwappedTurn_TheNextTurnsGoOnTheWayTheArrowSentIt`, the turn started through the state machine; `Snake_AnArrowRefused_LeavesATurnThatIsNotTheArrows`, and landed off the order it sets no way, `Snake_AnArrowRefused_ThatLandsOffTheOrder_SetsNoWayForTheNextOrder`, Sourcery on fork #519), `SnakeSkipRowsTests` (`AWayAskedFor_...`). Fork only. The same nearest pass is tried first when the order's next pass still to do is further than twice the skip's step (`MaxFallbackStep`; the passes in between worked before), from any pass nearer than the order's, either side: the turn went from 17R to 7R along the headland, 80 m, with 16R and 14R open beside the tractor (a tester's field, simulator), and on 21R, with the order's 8R 13 passes over, 15R six over was never looked at and the turn onto 8R did not build, so there was no turn; with none of them taking a turn, the order's pass is turned onto as before. Fork only. With the operator's headland on and the sections off in it (`Tool.IsHeadlandSectionControl`), a pass the snake turns onto (the order's or a nearest one) must also have that room in the crop, inside the headland line (`SnakeLandable`; the U-turn arrow's swap too, official #887): the turn line is the fence moved in by the U-turn distance, so a pass lying in the headland band had room there and nothing to work, and unpainted it was still to do (a tester's field, simulator: 13L, 12 m of crop, and 15L, none, in a corner of the headland, before 12L). The order and its worked-pass test are then made for the crop too (`SnakeArea`): a pass lying only in the band is not in the order, since unpainted until the headland is worked it stayed "to do" for ever, and next in the order it hid the passes still to do beyond it ("End of field reached" with a pass 13 over left). Fork only. An end where no turn was made is remembered (`_failedEnd`) and tried again every 1.5 s (AgOpenGPS's wait before it builds again, `makeUTurnCounter`), silently, the operator having been told once, and at once when the pass, the direction of travel, the nudge, the order, the field or headland, the skip, the U-turn arrow or a turn setting changes. The normal and alternative modes remember such an end the same way (`TriedJustNow`, the field's stamp also counting the fence made hard or soft and the obstacles, the key the mode, the gap to drive across, the Go around settings and the track width; fork only): rebuilt on every cycle, a turn that could not be made (the tractor parked with AutoSteer on) filled a bug report's 2000 log lines in 13 s. It is forgotten when a turn is planned or driven, or after 1.5 s of not looking for one (off the line, out of the creation window); a shorter spell keeps it, so a heading flickering at the edge of the 20° the turn is looked for within does not build it every other cycle. Test: `FailedEndRetryTests`. The 1.5 s are 15 GPS cycles times the simulator's time-lapse (`TickContext.TimeLapse`), and the tractor must also have gone on a tenth of the way to the end, 2 m at least (`RetryAfterMoving`): turns are looked for from 2 km before the end, a try where none fits beside obstacles took 0.33 s on the mini PC, and tried every 15 cycles from 300 m out the simulator's 10x ran at 2.6x (Couto da Ribeira, 24 Nov 2026); parked, it is not tried again. What a try again writes in the log is held (`YouTurnLog`, the planner's three loggers) and left out when it makes no turn again, one line saying so ("Tried the end again 31 m on: still no turn"): each try wrote 140 lines, and the dump reached back 11 s. The zone line near an end with no turn is written when it changes or every 10 m. Fork only. The order is also planned again when the headland line or the outer boundary changes (`SnakeFieldStamp`: every point of each to the centimetre; four points of each were read, and a corner moved elsewhere kept the old order), and forgotten with what was found about each pass when the line moves or the passes are laid at another spacing (`ForgetPassStatus`: Reference Line Nudge, an end trimmed, the implement's width or the overlap changed; a turn planned but not yet driven is planned again; the moved line's pass N is another strip, and the old answers turned the snake past clean passes on Tapada da Casa). With the passes where they were but the implement reaching further to one side or less far (its offset changed, or its width and the overlap by the same amount: `YouTurnCreationService.HardReach`), only the turn planned but not yet driven is planned again: it was kept clear of a hard fence or a hard obstacle by the old reach. In the headland the snake looks for its next turn only heading out of the field (no cultivated ground ahead on the pass): a turn that ends in the headland leaves the tractor facing the field on its new pass, which is not the end of that pass. Fork only: a pass worked on the whole (half covered, `IsPassWorked`) is still to do at the end ahead when less than half of its 20 m inside the cultivated area next to that end is covered (`YouTurnPathingService.IsPassOpenAtThisEnd`, asked in `WorkedPasses` when a turn is planned, once per end): on a tester's field a pass 71 % covered, with its last 100 m at that end left, was turned past. Such a pass is turned onto only when the turn built gets to what is left: at least 5 m of unworked crop along the turn's last 20 m and 20 m on past it (`YouTurnPathingService.TurnReachesUnworkedGround`); otherwise the turn is dropped and the pass counts worked at this end (`TurnMissesOpenEnd`). A turn lands abreast of where it leaves the tractor's pass, and the next pass's end can lie beyond that (a slanting headland, a turn seated back from a fence or a tree): on a tester's field the turn from 1L onto 2R, seated back 12.5 m, drove the whole of 2R a second time and its end stayed as it was. Fork only: with the job's map, worked means the map (half covered), never `Track.WorkedPaths`, which a section on anywhere along the pass sets (the mark is used only with no map); and a pass still to do on the whole is worked at the end ahead when the piece a turn there lands on (from that end back until the pass leaves the cultivated area) is at least half covered (`IsPieceDoneAtThisEnd`): a bay cuts the pass and its short piece is done. On Baetas (official #815, the job harness) the short pieces below a bay marked their passes worked and the main pieces were never turned onto, "End of field reached" with 53 % undone; a pass with no bay is one piece, so one done only at this end is still turned onto here. A manual U-turn with *Ignore worked tracks* steps over the passes the same map test calls worked (`WorkedPasses` into `ComputeNextTrack`), not the mark: it stepped over a pass with only a short piece done. Fork only. A turn the snake builds that lands where a turn landed before in the job (the same pass, going the same way, its end within 30 m) on ground already worked (`TurnReachesUnworkedGround`) is not made, and that pass counts worked at this end (`TurnRepeatsLanding`, the last 8 landings, forgotten with the track, a moved line or another field): those tests judge a pass from its end to the headland line, through an obstacle the pass turns at, so a pass whose piece before the obstacle was done still looked to do, and the beta robot's snake went back and forth between two passes for the rest of the job (simulator: 280 turns between 4R and 6R, 689 between 8R and 10R). Ground left unpainted (sections off) is turned onto again, but not a third time in a row on the same unworked ground: each landing keeps where the unworked crop the turn reached lies (`YouTurnPathingService.UnworkedPointsReached`, a point a metre), and after two landings there with not a point of it worked between and no other unworked ground reached (5 m more than 2 m from it: `FruitlessLandingsAllowed`, `NoneOfItWorked`, judged point by point, not by the metres left) the pass counts worked at this end; the landings are forgotten when the outer boundary, the obstacles or the line where the crop ends change (`ForgetLandingsOfAnotherField`). The turn at the far end of a short piece, made early for an obstacle, left the same 15 m unworked each time, a turn onto the piece always reached it, and the farm job harness's snake made 1080 turns between two passes (Casa, the front boom, 27 Nov 2026). Test: `SnakeRepeatLandingTests`. Fork only. These end tests (`IsPassOpenAtThisEnd`, `IsPieceDoneAtThisEnd`, `YouTurnPathingService.EndStretch`; a curve with long bare stretches, drawn with a few taps, is walked a metre at a time) cut a pass at a U-turn obstacle's turn line as at the headland line (`TurnObstacleCuts`: the obstacle grown by the distance from boundary, and the implement's reach for a hard one), so the piece between an obstacle and the headland is judged on its own: judged through the obstacle, six such pieces done looked to do at both ends, and the beta robot's snake turned round them for the rest of the job (simulator, about 150 turns, landings more than 30 m apart). Test: `SnakeObstaclePieceTests`. Fork only. With the operator's headland on, a snake turn at the field's edge (not at an obstacle) that drives more than 10 m over the crop of the passes between the two it joins (inside the headland line, more than a pass from both: `YouTurnPathingService.CropCrossed`, `MaxCropCrossed`) is not made (`TurnCrossesCrop`): the next pass still to do is looked at, else the no-room message and the operator turns by hand. The omega, square to the passes and touching the turn line at one point, runs into the crop where the turn line bends away beside it: out of a pocket under a spike of the fence, onto a pass 13 over (the wide turn did not build, that pass meeting a U-turn obstacle's turn line first), it crossed 40-57 m of worked crop and landed in the middle of the pass (the beta robot, simulator). Test: `SnakeTurnAcrossCropTests`. Fork only. Nor is a snake turn made that ends on a piece of a pass with no crop to drive to (`TurnLandsOffTheCrop`: driven on from the turn's last point, the pass leaves the fence before it comes into the area the snake works, `YouTurnPathingService.LandingLength`'s `landsAt`): the room on a pass is asked before its turn is built, where a turn of that step is taken to land, and for a step of more than twice the radius that is where a wide turn lands, on the next pass's first piece ahead of the tractor; a wide turn of no U-turn's shape is replaced by the omega, which lands abreast of the end, where nobody had asked. On Couto da Ribeira (the farm job harness and the cloud, 28 Nov 2026) passes 15 to 21 run on through a neck 21 m wide into the plot west of the path, which the headland line (one ring) leaves out, and the passes beside them have a second piece there, cut off from their first by ground outside the fence: at the plot's end of pass 21 the snake turned onto pass 25, the omega landed on its piece in the plot, and the job ended there with 18 % sown (37 % with the Maxxum, from 19 onto 23). The next pass still to do is looked at instead, as for a turn across the crop. Test: `SnakeTurnLandsOffCropTests`. Fork only. Nor is a snake turn made onto a pass still to do whose piece there is worked (`TurnLandsOnWorkedPiece`): from where the turn built ends to where the tractor would next turn on that pass (`YouTurnPathingService.PieceAheadOfTurn`, a metre at a time along the pass as it is steered after the turn, its run-on past each end with it, `YouTurnCreationService.LastDestinationPass`: to the fence, a U-turn obstacle's turn line, or the same line before a Go around obstacle with no room to go round on that pass, the crop from there to the obstacle left out, `PieceCover.Setback`) at least half of the crop is covered, as on a pass worked on the whole, and so are the 20 m where the turn lands, as far as the pass stays in the crop (`PieceCover.IsWorked`, `IsOpenAtLanding`), or the turn lands with no crop ahead but what lies before that obstacle; the pass counts worked at this end and the next one still to do is looked at. The crop is the end tests' (`TickContext.WorkEndLine`). It is `IsPieceDoneAtThisEnd`'s rule asked of the turn as built: that test judges a pass from its end at the headland and cuts it only at the obstacles chosen as U-turn, and `TurnRepeatsLanding` keeps the last 8 landings. On Couto da Ribeira (the farm job harness in the cloud, 28 Nov 2026, the job going on past the plot with the fix above) the ditch, a Go around obstacle 166 m long across the passes, leaves 40 to 60 m of crop before the north headland: with that piece sown and each pass's 300 m south of the ditch still to do, every turn from inside it landed inside it, and going round ten passes the same landing came back after nine others: 988 turns until the time ran out, 44.5 % sown (126 turns and 92 % with the rule). With every pass of the order worked at this end but crop left elsewhere, the snake says "N passes still to do, but no room on the next pass at this end" (`PassesWithCropLeft`, `YouTurnPathingService.HasCropLeft`), not "Field complete — all tracks worked", which was also said with a pass's piece beyond a bay still to do. Test: `SnakeWorkedPieceTests`. Fork only.
-- **The snake's search in a live cycle** (fork only): the snake builds a turn onto each pass it tries (the order's, the nearest still to do on each side, the next one when a turn is dropped), inside the GPS cycle and before the cycle steers. Near obstacles and a hard fence a build took 0.1 to 0.5 s on a tester's Surface Pro 4 and one search built eight: cycles of 1.0 to 1.24 s took AutoSteer off with "no GPS/guidance update for over 1 s" (#169) four times in 16 minutes (Couto da Ribeira, 23 Nov 2026). A live cycle (`GpsPipelineService.ProcessCycle`'s `live`: a receiver, or the simulator at 1x) gives the search `YouTurnStateMachine.LiveCyclePlanningBudget` (250 ms, `TickContext.PlanningBudget`): once it has built one turn and used that time it stops before the next build and goes on in the next cycle where it stopped (`StartSearch`, `GoOnNextCycle`; the passes built onto give the same answer, `_searchNotBuilt`, `_searchCrossesCrop`), nothing said or sounded and no next line drawn until it ends. A search not gone on with in the very next cycle starts again. Tests' synchronous cycles and the time-lapse have no budget: the whole search in one call, as before. Test: `SnakeSearchOverCyclesTests`.
+- **The snake's search in a live cycle** (fork only): the snake builds a turn onto each pass it tries (the order's, the nearest still to do on each side, the next one when a turn is dropped), inside the GPS cycle and before the cycle steers. Near obstacles and a hard fence a build took 0.1 to 0.5 s on a tester's Surface Pro 4 and one search built eight: cycles of 1.0 to 1.24 s took AutoSteer off with "no GPS/guidance update for over 1 s" (#169) four times in 16 minutes (Couto da Ribeira, 23 Nov 2026). A live cycle (`GpsPipelineService.ProcessCycle`'s `live`: a receiver, or the simulator at 1x) gives the search `YouTurnStateMachine.LiveCyclePlanningBudget` (250 ms, `TickContext.PlanningBudget`): once it has built one turn and used that time it stops before the next build and goes on in the next cycle where it stopped (`StartSearch`, `GoOnNextCycle`; the passes built onto give the same answer, `_searchNotBuilt`, `_searchCrossesCrop`), nothing said or sounded and no next line drawn until it ends. A search not gone on with in the very next cycle starts again. A GPS cycle with no U-turn tick (AutoSteer off, U-turns off, no line, a way onto a pass driven) is a cycle too (`UTurnStep` calls `YouTurnStateMachine.CycleWithoutTick`): counted by the tick alone, a search stopped before AutoSteer went off went on with what it had found when it came on again, wherever the tractor had been driven since (Sourcery on fork #324). Tests' synchronous cycles and the time-lapse have no budget: the whole search in one call, as before (`GpsPipelineService.LastCyclePlanningBudget`, `LiveCyclePlanningBudgetTests`). Test: `SnakeSearchOverCyclesTests` (a gap after each cycle of a search, AutoSteer off between two, the U-turn arrow kept over cycles).
   **One build over cycles too** (1 Dec 2026): one build is many tries (a front implement's centre, then the pivot, each
   seated back a few metres at a time, along the pass, the teardrop), and the first turn after AutoSteer went on at Couto
   da Ribeira's 28R before Inner 1 (the Puma's 8 m front boom planned for, the snake) took 1.7 s in one cycle in the cloud
@@ -1685,12 +2353,14 @@ turns from the on-screen buttons) with paths built by `YouTurnCreationService`:
   closed track does, remembered (`TurnYouTurnsOffForClosedTrack`), so the way back by the same button gives them back
   too (it turned them off as a plain track change, the closed track found them off, and they stayed off: hand test 55,
   25 Nov 2026). They stayed off: on Eucaliptal (22 Nov 2026) the AB
-  line chosen again after the Boundary Curve stopped AutoSteer twice at the end of the pass. Tests:
-  `YouTurnSwitchLogTests`, `CycleTracksTests`. Fork only.
+  line chosen again after the Boundary Curve stopped AutoSteer twice at the end of the pass. After Sourcery's review of
+  fork #297 (6 Dec 2026): switched off, the pipeline is told before the screens (a screen's handler of the toast that
+  threw left the pipeline turning), and the toast is said only with AutoSteer on a pass of an open track (in contour, or
+  with no track, there is no end of a pass to turn at). Tests: `YouTurnSwitchLogTests`, `CycleTracksTests`. Fork only.
 - A turn planned for the end the tractor was heading to is dropped when the tractor turns round on the pass (by hand, or the simulator's turn-around), and the turn at the end ahead is planned (TURNED ROUND in `YouTurnStateMachine.Tick`, `_plannedSameWay`; AgOpenGPS drops a created turn once the pivot leaves the turn area without it, `ResetCreatedYouTurn`). Kept, the headland stop and the fence guard below took it for a turn planned at the other end and left AutoSteer on (Tapada da Casa, simulator). Fork only.
-- Only a turn keeps the implement off a hard outer boundary. With none driven, AutoSteer on, going forward, the tractor inside the fence, an end of the implement (half `ActualToolWidth` either side of its centre, the offset across from the tool's point, as the sections are laid; half the width plus the offset either side put an offset implement's end on the side it is not, and stopped a pass driven past a tip of the fence there) heading out across the fence, more than 0.5 m out and further than now within 2 s of travel, takes AutoSteer off with the alarm (`HardFenceGuard`, step 5b'''' in `GpsPipelineService`; fork only). With a turn planned ahead the 2 s stop at its start (`HardFenceGuard.AheadOf`), which the turn keeps clear: the guard ran only with no turn planned, so it was off for every pass with its turn planned at the far end, and a pass driven through a stretch outside the turn line took a 12 m boom's end 1.1 m over a spike of the fence (the beta robot on Quinta Torta, simulator; `HardFenceGuardTurnAheadTests`); such a stretch is now the end of the pass where the implement does not fit (`PassEnds.RigFits`, *One end of a pass* below), and the guard is what is left beside a pass that stays inside the turn line. AutoSteer joining a line from a corner with the line moved five passes swung an 8 m front boom 0.9 m over the fence. The 2 s are along the curve steered, not straight ahead: the implement's ends turn with the tractor about its turning centre, from the last cycle's steer angle (the one the line asked for when AutoSteer has just gone on; a cycle with no line steered before it waits for the next). Straight ahead leaves a bend: on a boundary curve's first lap (the boom's end on the fence) it took AutoSteer off at a bend with the tractor on the line (`HardFenceGuardPipelineTests`). Joining a line sideways beside the fence is an S that keeps the implement inside (*Stepping onto a line beside a hard fence*). Driving along the fence a little over it, back in, or below walking pace (`MinLookAhead`) does not count. Every guard here works with the tractor inside the fence, so AutoSteer on with the pivot and the implement's centre (its side offset too) both more than 1 m outside a hard fence goes off with the alarm unless the line ahead comes into the field within 30 m (`YouTurnPathingService.PassComesIntoFieldAhead`, `OutsideFenceReach`; engaged just outside and steered in, as the farm job harness starts 12 m out, is left alone; the line as steered, with the nudge, the implement's side shift, a Go around bend and a front implement's move, walked a metre at a time on a curve too, against the field's own fence, not an open curve's end opening; the bent or moved line is last cycle's and is walked only for the pass it was made for, `SteeredLineNow`, as the end-of-pass stop and the line facing out of the field walk it): "AutoSteer off: the tractor is outside the field and the line does not lead into it. Drive into the field by hand." (`GpsPipelineService.OutsideFenceReason`). The beta robot on Baetas (simulator) rolled 2 m past the fence where the field's edge slants across the passes and engaged there: AutoSteer drove up pass 12R, outside the field all the way, until it was 34 m from the fence. Test: `AutoSteerOutsideHardFenceTests`. Fork only.
-- Beside a hard obstacle chosen as *U-turn* the turn before it keeps the implement out of it, on the pass. Two ways round that turn take AutoSteer off with the alarm (fork only). **Off the line** (more than 1.5 m: engaged off it, moved a pass, another track), going forward with no turn driven, a point of the implement (every metre along it, half `ActualToolWidth` plus the offset either side) heading more than 0.3 m into a hard obstacle not driven through, and further in than now, within 2 s of travel along the curve steered: "AutoSteer off: the implement is heading into Inner N. Steer by hand." (`HardFenceGuard.HeadingIn`, `GpsPipelineService.HardObstacleReason`, step 5b''''). The line moved a pass over beside a hard obstacle took the end of a 12 m boom 4.5 m ahead of the pivot 1.2 m into it, the tractor crossing 50° off the passes and going by the obstacle itself (the beta robot, simulator). On the line the look-ahead would see a tree before the pass bends round it, so there the pass and its turn keep the implement out. **With a turn planned**, `ObstacleAheadWithoutTurn` took the turn to be before the obstacle; with the tractor already inside the obstacle's turn line and the obstacle itself straight ahead it is not (a turn keeps the tractor outside every turn line), and AutoSteer engaged on the pass 7 m short of a hard obstacle, the turn at the far end planned, drove through it (`TurnObstacleAhead`'s `insideOnly`). **On the line too, for a hard obstacle the pass turns at** (chosen as U-turn, or with no room to go round on this pass): the same look-ahead, stopped where a turn planned ahead starts, and an implement already more than 0.3 m in it, "AutoSteer off: the implement is in Inner N. Steer by hand." (`HardFenceGuard.In`, `HardObstacleInReason`). AutoSteer engaged inside the obstacle's turn line on a pass that goes by beside it has no turn there and nothing ahead of the tractor: a 6 m implement was driven 50 m with its end 2 m inside a hard obstacle a metre beside the pass (the beta robot on Quinta Torta, simulator). A Go around obstacle is still left to its bend on the line. **Off the line** an implement already more than 0.3 m in a hard obstacle counts whatever was chosen at it, and a tractor moving (over 0.1 m/s) looks at least 1 m ahead (`HardFenceGuard.MinLookAhead`, `MovingSpeed`): two seconds of travel at 1 km/h are 0.56 m, under the least the look-ahead looked at, so pulling away nothing was looked at. Put by hand beside a hard Go around obstacle 4.5 m off the line and engaged at 0.28 m/s, a 12 m implement was 1.2 m in it with AutoSteer on for 7 s (the beta robot on Casa, simulator). **Wherever the tractor is from the line**, an implement already more than 0.3 m in a hard obstacle takes AutoSteer off, a Go around one too: its bend gives the implement the safety margin, "off the line" starts at 1.5 m, and between the two nothing looked. Engaged 0.45 m off the pass at 1 km/h and heading away from it, the tractor got 1.3 m off before it came back and a 12 m implement was 0.4 m in a hard Go around obstacle (margin 0.5 m) with AutoSteer on (the beta robot on Olival, simulator). The look-ahead is still not used for a Go around obstacle on the line. Tests: `HardObstacleGuardPipelineTests`, `HardFenceGuardTests`, `ObstacleUTurnTests`.
-- Joining a new line in the headland (U-turn settings, `GuidanceConfig.LineEntryMode`: Nearest point, the default and AgOpenGPS's; Ask; Start of the pass; `uturn.entryMode`, `uturn.entryStraight`, saved with the tool profile; fork only): when AutoSteer is engaged, the line moved a pass or another track chosen, with the tractor in the headland (inside the field, outside the headland line), going forward, on an open track, `GpsPipelineService.UpdateLineEntry` asks `YouTurnCreationService.PlanLineEntry` for the way to the start of the pass: where the pass, driven either way, enters the cultivated area nearest the tractor (not behind it, no more than 100° from where it faces, 150 m at most; with none there, the tractor faces out of the field and the way turns it round, if it fits), reached by the shortest Dubins path at the U-turn radius from 3 m ahead (`DubinsPathService.GeneratePaths`) that keeps the pivot in the headland until it is on the pass `LineEntryStraight` (plus a front implement's reach) before the headland line, inside the field, the implement off a hard fence (`ManualTurnClearsHardBoundary`) and clear of turn obstacles (`ClearsTurnObstacles`). Start of the pass drives it like a turn (`FollowLineEntry`, the auto U-turn waits; it ends on the pass a little inside the crop, where the line takes over); Ask offers it (`GpsCycleResult.LineEntryOfferPass`, the scene's `entryOffer` and dashed `entryPath`, the approach sound, `youturn.entryTake` / `youturn.entryKeep`, 30 s) while the nearest point is steered, and plans it again from where the tractor is when taken. No way through says so once (`LineEntryNotice`, a toast) and the nearest point is used. A way or an offer is dropped by AutoSteer off, a pass, nudge or track change (the track's points replaced by an edit too), a manual U-turn or reverse; an answer counts only for the offer that was on the screen when it was given, not for one made in the same cycle. The way starts with a point every step over its first 3 m, so the tractor is steered onto it from where it stands. In any mode, AutoSteer joining a line in the headland facing out of the field (the line, driven the way the tractor faces, reaches a hard outer boundary before any crop, within `YouTurnPathingService.FaceFieldReach`, 50 m: `YouTurnStateMachine.LineAheadLeavesField`) with no way driven or offered goes off at once with the alarm, "AutoSteer off: the line ahead runs out of the field. Turn the tractor to face the field." (step 5b'''' in `GpsPipelineService`); it steered the tractor to the fence (Tapada da Casa). With the fence further ahead (up to 300 m) the line runs along the headland and is driven: AutoSteer goes off with the alarm when the fence is `HeadlandPassStopReach` (20 m) ahead on it, "AutoSteer off: the fence is near ahead on this line. Turn by hand." (`_headlandPassWatch`; not while a U-turn, a way onto a pass or an S is planned or driven; ended by another pass or 10 m in the crop), and a sliver of crop on it is not taken for the end of a pass. Refused at any distance, pass 13L on Tapada da Casa (23 Nov 2026), in the headland band along the west fence with the north fence 155 m ahead, could not be sprayed with AutoSteer. Tests: `LineEntryPipelineTests` (`A_line_along_the_headland_...`). With Ask, an offer answered with *keep*, left unanswered for its 30 s, or that cannot be planned again when taken leaves the nearest point steered, so the same look is made then (`_lineEntryOfferUntaken`). Tests: `LineEntryPlannerTests`, `LineEntryPipelineTests`. With the skip mode *Ignore worked tracks*, AutoSteer engaged in the headland joins the nearest pass still to do (the snake's tests, `YouTurnStateMachine.IsPassToJoin`: not worked on the whole, and its piece from the end the way enters it at not done, a bay cutting the pass) that the way reaches straight, whatever the mode (Ask offers it), a toast naming it (`NearestOpenPassEntry`: the pass under the tractor, then one either side and so on up to 8, of two the shorter way; one the way can't reach is passed over); a lateral move or another track is left alone. Tests: `NearestOpenPassEntryTests`.
+- Only a turn keeps the implement off a hard outer boundary. With none driven, AutoSteer on, going forward, the tractor inside the fence, an end of the implement (half `ActualToolWidth` either side of its centre, the offset across from the tool's point, as the sections are laid; half the width plus the offset either side put an offset implement's end on the side it is not, and stopped a pass driven past a tip of the fence there) heading out across the fence, more than 0.5 m out and further than now within 2 s of travel, takes AutoSteer off with the alarm (`HardFenceGuard`, step 5b'''' in `GpsPipelineService`; fork only). With a turn planned ahead the 2 s stop at its start (`HardFenceGuard.AheadOf`), which the turn keeps clear: the guard ran only with no turn planned, so it was off for every pass with its turn planned at the far end, and a pass driven through a stretch outside the turn line took a 12 m boom's end 1.1 m over a spike of the fence (the beta robot on Quinta Torta, simulator; `HardFenceGuardTurnAheadTests`); such a stretch is now the end of the pass where the implement does not fit (`PassEnds.RigFits`, *One end of a pass* below), and the guard is what is left beside a pass that stays inside the turn line. The look stops at a turn's start only while the tractor can join that turn (`GpsPipelineService.LookToTurnToJoin`: going the way the turn sets off, within 45° (`JoinWithinDeg`: further round, its way crosses the turn's way in and runs on past it), the pivot before the turn's start along its way in and the start ahead, and the pivot within 1.5 m of the turn's way in, the line through its start the way it sets off: a turn is joined only within 1.5 m of its path and leaves its pass along it, so a start further beside the tractor is on another pass; the start as near the tractor's way ahead, the line along its heading, so a tractor going away from the turn's way in leaves the look whole; never stopped under the guards' least look, 1 m, while the whole look reaches it; the turn alone is asked, as it is this cycle, never a line kept from the last cycle, which another pass, nudge, way along it, radius or an edit can make out of date before the guards run; the hard obstacle guard's look on the line the same): with the search planner a turn driven wide (wheels slower than it asks) was handed back up to 17 m off the next pass, or facing back the way the tractor came, the planner laid the next turn out at once, and the look stopped at that turn's start, behind the tractor or far beside it, looked nowhere; the tractor was steered back towards its pass, or along it the wrong way, across the fence, the implement up to 3.9 m over it before the tractor was outside (the beta robot on 7ed828ed, 13 Dec 2026, 71 cases; `PlannedTurnFenceTests`, the corpus rig's wheels held to 10 or 15°/s). AutoSteer joining a line from a corner with the line moved five passes swung an 8 m front boom 0.9 m over the fence. The 2 s are along the curve steered, not straight ahead: the implement's ends turn with the tractor about its turning centre, from the last cycle's steer angle (the one the line asked for when AutoSteer has just gone on; a cycle with no line steered before it waits for the next). Straight ahead leaves a bend: on a boundary curve's first lap (the boom's end on the fence) it took AutoSteer off at a bend with the tractor on the line (`HardFenceGuardPipelineTests`). Joining a line sideways beside the fence is an S that keeps the implement inside (*Stepping onto a line beside a hard fence*). Driving along the fence a little over it, back in, or below walking pace (`MinLookAhead`) does not count. **While a U-turn is driven** the guard is off (the turn was planned to keep the implement inside), so a turn driven wide of its path had nothing to stop it: an implement more than the 0.5 m margin further over a hard fence than it was when the turn started (with AutoSteer on) takes AutoSteer off with the alarm, "AutoSteer off: the U-turn is taking the implement over the hard boundary. Steer by hand." (`FenceInTurnWatch`: `HardFenceGuard.OverEach`, a point every 0.25 m across the implement as `In` for an obstacle, each point held to how far over it was itself when the turn started, so an end inside may not cross by more than the margin whatever the other end did, and a turn started with one end over may go on as long as no point goes further out; nothing looked at ahead, as the hard obstacle check in a turn; `GpsPipelineService.FenceInTurnReason`; not measured while reversing, the start kept). The margin is the fence guard's own: a place measured moves a few centimetres from fix to fix. The start is measured afresh when the fence changes (its `OutlineStamp`: another outline, or another list of points put in its place; an outline in use is replaced, never moved point by point), when the implement's width changes (a width with as many points too: each point is somewhere else across it), and each time AutoSteer comes on in a turn: the pipeline counts the times it comes on (`_engagements`, off to on in `SetAutoSteerEngaged`, never the same state pushed again), so a switch off and on between two cycles counts, by a screen or by another guard of the cycle (which writes the field, so no reset is pending) with a screen switching it on before the next cycle. A fence corner, a place or a heading that is no number, or a tool offset that is not a finite number (taken as 0 before: the implement was measured where an offset of 0 puts it), takes AutoSteer off too, "AutoSteer off: the implement's place against the hard boundary can't be read in this U-turn. Steer by hand." (`FenceInTurnUnreadReason`; read as inside, it was never stopped), and so does a width that is no number, under 0 or wider than any implement the settings take (`HardFenceGuard.MostReach`, half of 64 sections of 50 m: looked at its centre alone it passed, at a point every 25 cm it stalled the cycle); a width of 0 is its centre. With no tool position yet (before the tool's first update) nothing is measured, as by every guard here. AutoSteer switched off and on again by a screen while the cycle runs (after the cycle took its state, before the check switches it off) is not switched off for the time it was on before: the count is looked at and AutoSteer switched off in one step under the pipeline's lock, and the new engagement is measured from its own start by the next cycle (a place that can't be read stops it whatever the count). The implement's place and heading are read from one update of the tool's position (`IToolPositionService.Pose`, `ToolPose`): read one after the other, a place of one update with the heading of the next put every point elsewhere. The cycle reads it once, at its tool step, and every check of the cycle goes by that one read (whether there is a position too: read apart, a check could find a position and then read a pose of none). The pose is the 100 Hz control loop's (the one writer, as official): no working state of the cycle holds it. The points are measured 32 at a time (`HardFenceGuard.OverEach`, `BlockPoints`, the watch's own `OverScratch`, nothing allocated per cycle): the outline is walked once from the block's middle, and each point outside is measured only against the edges that can be its nearest (within the middle's nearest distance and the block's length together), each to the last bit the distance it has measured alone against the whole outline; walked for every point outside, the widest implement across a fence of 2 000 corners measured some 20 million edges in one cycle. A reach wider than any implement the settings take is no number in `HardFenceGuard` itself (`MostReach`), so `Over` never gives the distance of two points far apart for it. A setting that places the implement on the tractor changed in a turn (its offset, its hitch) moves every point at once, and that move is not the turn's: each pose carries the stamp of the settings it was worked out with (`ToolPose.Rig`: `RigGeometry.Stamp` read as the update starts and again after it, so a setting changed while the control loop works out a place gives a stamp of its own), the watch is given that stamp with the tool's offset the pipeline adds as it looks, and the start is measured afresh from the first place worked out with the new settings, however many cycles the control loop is late with it (stamped from the settings at the look, the stamp changed before the place did, and a place of the old settings three cycles late became the new start). A fence that can't be measured (a corner that is no number) is said only while it is the fence whose stamp the look read: replaced since by one that can be, the look gives nothing and the next measures the new one. A fence replaced while a look measures it (its stamp read before and after the measure, and not the same) gives nothing from that look and a new start at the next: held to the old fence's start, or kept as a start under the new fence's stamp, the end of a boom that had not moved read a metre further over. The alarm is played best-effort (`GpsPipelineService.PlayStopAlarm`): the audio service raises the sound to its listeners on the cycle's thread, and one that threw ended the cycle before its result reached the screens, AutoSteer off in the pipeline and on on every screen. A stop whose result the host loop applies after a screen switched AutoSteer on again switches that engagement off with the reason given, as every stop of the cycle does (the official ones too): kept as it is. AutoSteer switched off by a screen while the cycle runs, and not on again, is the operator's own stop: nothing is said for it, no reason and no alarm (the check stops only an engagement still on). A fence of more corners than one look measures (`HardFenceGuard.MostEdgesPerLook`, 4 million edges; the widest implement across a fence of 2 000 corners measures under a million) leaves the points it did not measure no number, so the look can't be read and AutoSteer goes off; a fence of more corners than the whole limit is not walked at all, nor its room made (`OverEach` turns it away first). The points are 0.25 m apart and a point's distance outside the fence changes by no more than the way it moves, so a point between two looked at is at most half a step (0.125 m) further over than the nearer of them: the stop comes at most a step past the margin, and a notch of the fence narrower than a step puts no point more than 0.125 m over. The fence's stamp takes each corner to the centimetre: a corner moved by less keeps the start, and moves no point's distance by more than 1.5 cm, under a thirtieth of the margin. After Sourcery's reviews of fork #686 (16 Dec 2026). The beta robot (Tapada da Casa, simulator, 15 Dec 2026, an 8 m front boom) had a planner turn driven wide take the boom 2.3 m over the fence with AutoSteer on, until the turn was handed back and the guard stopped it; in the test rig the same turn with the wheels turning 45 % of the angle asked went 1.74 m over and is now stopped at 0.53 m (`HardObstacleGuardPipelineTests`, `A_U_turn_driven_wide_over_a_hard_fence_...`, `AutoSteer_off_and_on_again_between_two_cycles_...`, `AutoSteer_off_by_a_guard_of_the_cycle_and_on_again_...`, `AutoSteer_off_and_on_again_while_the_cycle_runs_...`, `An_alarm_that_cannot_be_played_...`, `AutoSteer_switched_off_by_a_screen_while_the_cycle_runs_...`, `A_setting_that_places_the_implement_changed_in_the_turn_...`, `A_setting_changed_in_the_turn_is_measured_from_the_first_place_...`, `A_tool_offset_that_is_not_a_finite_number_in_a_turn_...`; `FenceInTurnWatchTests` (`A_fence_moved_by_less_than_a_centimetre_...`); `HardFenceGuardTests`: `OverEach_gives_each_point_...`, `A_point_whose_nearest_edge_is_far_...` (each also against a distance worked out by hand, apart from `HardFenceGuard`), `OverEach_does_not_walk_...`, `A_fence_of_more_corners_than_one_look_measures_...` (both), `A_notch_of_the_fence_between_two_points_looked_at_...`; `ToolPositionServiceConcurrencyTests`: `Pose_...`). Every guard here works with the tractor inside the fence, so AutoSteer on with the pivot and the implement's centre (its side offset too) both more than 1 m outside a hard fence goes off with the alarm unless the line ahead comes into the field within 30 m (`YouTurnPathingService.PassComesIntoFieldAhead`, `OutsideFenceReach`; engaged just outside and steered in, as the farm job harness starts 12 m out, is left alone; the line as steered, with the nudge, the implement's side shift, a Go around bend and a front implement's move, walked a metre at a time on a curve too, against the field's own fence, not an open curve's end opening; the bent or moved line is last cycle's and is walked only for the pass it was made for, `SteeredLineNow`, as the end-of-pass stop and the line facing out of the field walk it): "AutoSteer off: the tractor is outside the field and the line does not lead into it. Drive into the field by hand." (`GpsPipelineService.OutsideFenceReason`). The beta robot on Baetas (simulator) rolled 2 m past the fence where the field's edge slants across the passes and engaged there: AutoSteer drove up pass 12R, outside the field all the way, until it was 34 m from the fence. Test: `AutoSteerOutsideHardFenceTests`. Fork only.
+- Beside a hard obstacle chosen as *U-turn* the turn before it keeps the implement out of it, on the pass. Two ways round that turn take AutoSteer off with the alarm (fork only). **Off the line** (more than 1.5 m: engaged off it, moved a pass, another track), going forward with no turn driven, a point of the implement (every 0.25 m along it, half `ActualToolWidth` plus the offset either side) heading more than 0.3 m into a hard obstacle not driven through, and further in than now, within 2 s of travel along the curve steered: "AutoSteer off: the implement is heading into Inner N. Steer by hand." (`HardFenceGuard.HeadingIn`, `GpsPipelineService.HardObstacleReason`, step 5b''''). The line moved a pass over beside a hard obstacle took the end of a 12 m boom 4.5 m ahead of the pivot 1.2 m into it, the tractor crossing 50° off the passes and going by the obstacle itself (the beta robot, simulator). On the line the look-ahead would see a tree before the pass bends round it, so there the pass and its turn keep the implement out. **With a turn planned**, `ObstacleAheadWithoutTurn` took the turn to be before the obstacle; with the tractor already inside the obstacle's turn line and the obstacle itself straight ahead it is not (a turn keeps the tractor outside every turn line), and AutoSteer engaged on the pass 7 m short of a hard obstacle, the turn at the far end planned, drove through it (`TurnObstacleAhead`'s `insideOnly`). **On the line too, for a hard obstacle the pass turns at** (chosen as U-turn, or with no room to go round on this pass): the same look-ahead, stopped where a turn planned ahead starts, and an implement already more than 0.3 m in it, "AutoSteer off: the implement is in Inner N. Steer by hand." (`HardFenceGuard.In`, `HardObstacleInReason`). AutoSteer engaged inside the obstacle's turn line on a pass that goes by beside it has no turn there and nothing ahead of the tractor: a 6 m implement was driven 50 m with its end 2 m inside a hard obstacle a metre beside the pass (the beta robot on Quinta Torta, simulator). A Go around obstacle is still left to its bend on the line. **Off the line** an implement already more than 0.3 m in a hard obstacle counts whatever was chosen at it, and a tractor moving (over 0.1 m/s) looks at least 1 m ahead (`HardFenceGuard.MinLookAhead`, `MovingSpeed`): two seconds of travel at 1 km/h are 0.56 m, under the least the look-ahead looked at, so pulling away nothing was looked at. Put by hand beside a hard Go around obstacle 4.5 m off the line and engaged at 0.28 m/s, a 12 m implement was 1.2 m in it with AutoSteer on for 7 s (the beta robot on Casa, simulator). **Wherever the tractor is from the line**, an implement already more than 0.3 m in a hard obstacle takes AutoSteer off, a Go around one too: its bend gives the implement the safety margin, "off the line" starts at 1.5 m, and between the two nothing looked. Engaged 0.45 m off the pass at 1 km/h and heading away from it, the tractor got 1.3 m off before it came back and a 12 m implement was 0.4 m in a hard Go around obstacle (margin 0.5 m) with AutoSteer on (the beta robot on Olival, simulator). The look-ahead is still not used for a Go around obstacle on the line. **In a U-turn too**, an implement already more than 0.3 m in a hard obstacle takes AutoSteer off (nothing is looked at ahead: the turn was planned to keep it out): the guard ran only with no turn driven, and a turn driven wide (the wheels turning 45 % of the angle asked) took a 12 m front boom 0.9 m into a hard obstacle beside it with AutoSteer on. The implement is looked at every 0.25 m, across it and along the look-ahead (`HardFenceGuard.ObstacleStep`; a box round each obstacle leaves out the places far from it): a metre apart, a hard strip 0.6 to 1.6 m across, or a narrow obstacle across the way, could lie between two points with neither 0.3 m in it. A trailed or TBT implement is pulled along the curve steered (`HardFenceGuard.Trail`: the tool position's model, the implement following its pin a tenth of a metre at a time, the drawbar's largest angle held), in this guard and the fence guard: turned with the tractor as one piece, its working line was 1.3 to 2.8 m from where it goes after 2 s on a 6 m bend. Off the line the look is not stopped at a planned turn's start: the turn is joined only within 1.5 m of its path (`YouTurnStateMachine.OnPathLateralMeters`), so off the line it is made again from where the tractor is, or missed. After Sourcery's review of fork #317, #308, #315 and #291 (6 Dec 2026). **In a U-turn too** an implement already more than 0.3 m in a hard obstacle takes AutoSteer off (nothing is looked at ahead there: the turn was planned to keep it out); a turn driven wide (the wheels turning 45 % of the angle asked) took an 8 m boom 0.97 m into a hard obstacle beside it with AutoSteer on (Sourcery on fork #317). The implement is looked at every 0.25 m across it and along the look-ahead (`HardFenceGuard.ObstacleStep`, a box round each obstacle skipping the far ones): a metre apart, a hard strip under 1.6 m across could lie between two points with neither 0.3 m in it (Sourcery on fork #291, #308, #317). A trailed or TBT implement is pulled along the curve in the look-ahead (`HardFenceGuard.Trail`, `RigSweep`: the pin, the wheels, a TBT's tank), in this guard and the hard fence guard: turned with the tractor, a drill in a hard turn was looked at swung away from a tree it went on into (Sourcery on fork #291). Off the line the look-ahead still goes past where a planned turn starts: a turn takes over only with the tractor within 1.5 m of its path. Tests: `HardObstacleGuardPipelineTests`, `HardFenceGuardTests`, `ObstacleUTurnTests`.
+- Joining a new line in the headland (U-turn settings, `GuidanceConfig.LineEntryMode`: Nearest point, the default and AgOpenGPS's; Ask; Start of the pass; `uturn.entryMode`, `uturn.entryStraight`, saved with the tool profile; fork only): when AutoSteer is engaged, the line moved a pass or another track chosen, with the tractor in the headland (inside the field, outside the headland line), going forward, on an open track, `GpsPipelineService.UpdateLineEntry` asks `YouTurnCreationService.PlanLineEntry` for the way to the start of the pass: where the pass, driven either way, enters the cultivated area nearest the tractor (not behind it, no more than 100° from where it faces, 150 m at most; with none there, the tractor faces out of the field and the way turns it round, if it fits), reached by the shortest Dubins path at the U-turn radius from 3 m ahead (`DubinsPathService.GeneratePaths`) that keeps the pivot in the headland until it is on the pass `LineEntryStraight` (plus a front implement's reach) before the headland line, inside the field, the implement off a hard fence (`ManualTurnClearsHardBoundary`) and clear of turn obstacles (`ClearsTurnObstacles`). Start of the pass drives it like a turn (`FollowLineEntry`, the auto U-turn waits; it ends on the pass a little inside the crop, where the line takes over); Ask offers it (`GpsCycleResult.LineEntryOfferPass`, the scene's `entryOffer` and dashed `entryPath`, the approach sound, `youturn.entryTake` / `youturn.entryKeep`, 30 s) while the nearest point is steered, and plans it again from where the tractor is when taken. No way through says so once (`LineEntryNotice`, a toast) and the nearest point is used. A way or an offer is dropped by AutoSteer off, a pass, nudge or track change (the track's points replaced by an edit too), a manual U-turn or reverse; an answer counts only for the offer that was on the screen when it was given, not for one made in the same cycle. The way starts with a point every step over its first 3 m, so the tractor is steered onto it from where it stands. In any mode, AutoSteer joining a line in the headland facing out of the field (the line, driven the way the tractor faces, reaches a hard outer boundary before any crop, within `YouTurnPathingService.FaceFieldReach`, 50 m: `YouTurnStateMachine.LineAheadLeavesField`) with no way driven or offered goes off at once with the alarm, "AutoSteer off: the line ahead runs out of the field. Turn the tractor to face the field." (step 5b'''' in `GpsPipelineService`); it steered the tractor to the fence (Tapada da Casa). With the fence further ahead (up to 300 m) the line runs along the headland and is driven: AutoSteer goes off with the alarm when the fence is `HeadlandPassStopReach` (20 m) ahead on it, "AutoSteer off: the fence is near ahead on this line. Turn by hand." (`_headlandPassWatch`; not while a U-turn, a way onto a pass or an S is planned or driven; ended by another pass or 10 m in the crop), and a sliver of crop on it is not taken for the end of a pass. Refused at any distance, pass 13L on Tapada da Casa (23 Nov 2026), in the headland band along the west fence with the north fence 155 m ahead, could not be sprayed with AutoSteer. Tests: `LineEntryPipelineTests` (`A_line_along_the_headland_...`). With Ask, an offer answered with *keep*, left unanswered for its 30 s, or that cannot be planned again when taken leaves the nearest point steered, so the same look is made then (`_lineEntryOfferUntaken`). Tests: `LineEntryPlannerTests`, `LineEntryPipelineTests`. With the skip mode *Ignore worked tracks*, AutoSteer engaged in the headland joins the nearest pass still to do (the snake's tests, `YouTurnStateMachine.IsPassToJoin`: not worked on the whole, and its piece from the end the way enters it at not done, a bay cutting the pass) that the way reaches straight, whatever the mode (Ask offers it), a toast naming it (`NearestOpenPassEntry`: the pass under the tractor, then one either side and so on up to 8, of two the shorter way; one the way can't reach is passed over); a lateral move or another track is left alone. So is the pass the tractor is lined up on (`LinedUpOnPass`, `YouTurnCreationService.IsLinedUpOn`: within a pass width of the line shown, heading within 45° of it, the crop ahead within 150 m), worked or not: the rest goes on as without the skip mode. Lined up 23 to 36° off the next pass, 6 to 10 m before the crop, no way in fitted at the 8 m radius and AutoSteer joined a pass 1 to 6 over; the operator steered back and engaged again, several times (Tapada da Casa, 15 Dec 2026). Tests: `NearestOpenPassEntryTests` (`Lined_up_at_an_angle_...`, `Lined_up_on_a_worked_pass_...`, `More_than_45_degrees_...`). A pass that never enters the crop within reach (one in the headland band along a fence) is kept when the tractor is on it heading along it (`PlanLineEntry` looks for that before it says `NoStart`, and says `NotNeeded`; not on an open curve's run-on past the end of the line guidance steers (the curve run on 200 m, as `GuidanceStep` extends it), `passRunOn`, where AutoSteer would go off, nor far before the line's start; a start of the pass on that run-on is not taken either): lined up on such a pass, AutoSteer engaged and jumped four passes over to the nearest one entering the crop, 12 m across (Couto da Ribeira, 10 Dec 2026); it is then driven as any line along the headland, and goes off before the fence. Tests: `NearestOpenPassEntryTests` (`Lined_up_on_a_pass_in_the_headland_band_...`), `LineEntryPlannerTests` (`On_a_pass_in_the_headland_band_...`, `Past_an_open_curves_end_...`, `Before_an_open_curves_line_...`, `A_start_on_the_run_on_...`).
 - An open curve whose ends face each other (a boundary curve made the long way round, A and B with an opening between them): A and B are the line's ends, no run-on past them, and the opening is a virtual boundary (`CurveEndOpening`, a strip of twice the U-turn radius plus the distance from boundary past A and B): the U-turn turns there into the next pass as at the field's edge. A turn that would hand over past the end of the next pass's line (the inner passes, whose two ends meet in a V, with a skip) is not made (`TurnLanding.PastLineEnd`). Past an open curve's end with no turn to take over, AutoSteer goes off ("past end of curve", AgOpenGPS `CABCurve`) instead of steering back (#694).
 - **The teardrop U-turn at an obstacle** (U-turn tab › *Teardrop U-turn at obstacles*, `GuidanceConfig.UTurnTeardrop`,
   `uturn.teardrop`, saved with the tool profile as `youTurn.teardrop` (off in an AgOpenGPS profile read in), the Config
@@ -1861,7 +2531,8 @@ pass gradually. His drill (wheels 4.15 m behind the pin, discs 1.6 m ahead of th
 rear axle): 1.1 m inside a 6 m turn. The scene's fingerprint holds the hitch, the tool's and the tank's lengths and
 the offset. An implement fixed behind the tractor is drawn as planned. Only the drawing: the turn is planned for the
 tractor, unless its exit is swung for the implement (*The U-turn's exit swung wide for a trailed implement*, below).
-Tests: `TrailedToolPathOnMapTests` (RemoteServer).
+Tests: `TrailedToolPathOnMapTests` (RemoteServer). Fork Extras › *Map drawings* off: both are drawn as planned, for the
+pivot, as official (*The Fork Extras page*, above).
 **A trailed implement's largest angle to the tractor** (Tool › Hitch › *Largest angle to the tractor*, shown with a
 trailing or TBT tool; `ToolConfig.TrailingMaxAngle`, degrees, `tool.trailingMaxAngle`, saved with the tool profile as
 `trailingMaxAngle`, the Config frame's f64 after *Passes over low obstacles*; 0, the default, is no limit, as before,
@@ -2127,7 +2798,14 @@ wheelbase), once per line, obstacle, way and half km/h. N is the fastest whole k
 from 2 km/h up: "Slow right down ... (raise the margin)". What cuts a bend is the look-ahead, which grows with
 the speed and with Steer Response: on the obstacle rig a 5 m bend lost 0.2 m of its margin from 4 to 12 km/h
 with Steer Response 3 and twice that with 4, while wheels turning at 15, 25 or 35°/s changed it by under a
-centimetre. Stanley is not looked at. Tests: `GoAroundSpeedTests`, `GoAroundSpeedRigTests` (its explicit `Table`
+centimetre. Stanley is not looked at. After Sourcery's review of fork #321 (6 Dec 2026): off the line the model
+takes the look-ahead the pipeline would (`GoalLookAheadDistance.Of`: the hold times the Acquire Factor from 0.4 m off),
+but only a factor above 1, which lengthens it and cuts the bend more; one under 1 (0.9 by definition) would tell a faster
+speed, and with it the obstacle rig's 8 m front boom was told 11 km/h for a 5 m bend and kept 4 mm less than allowed.
+The safe speed is looked for from the tractor's speed (from that less the tolerance a speed was missed), never from
+over `GoAroundSpeed.FastestKmh` (60 km/h: a speed read wrong ran the model once for every km/h under it); on a lap the place along
+it goes on across its seam (`GoAroundSpeed.Nearest`, `IsClosed`); an obstacle driven past is forgotten both ways, so
+coming back the other way it is told again. Tests: `GoAroundSpeedTests`, `GoAroundSpeedRigTests` (its explicit `Table`
 compares the speed told with the rig's own clearance by radius, margin, Steer Response and implement).
 
 **Slowing down before a U-turn** (fork only; Fork Extras › *Slow down before a U-turn*, `ForkExtra.UTurnSlowDownWarning`).
@@ -2146,7 +2824,7 @@ measured, taken as 15°/s, the log says so), saved by Tune steering's *Use these
 Config frame's f64 after `SideMinExtra`. The model is a little wider than the rig (0.1 to 0.3 m past the turn), so it
 warns a little early; with wheels at 24-25°/s (the tester's tractors) it says nothing at any speed AutoSteer steers at.
 After Sourcery's review (3 Dec 2026): nothing is driven under 2 km/h (`UTurnSpeed.LowestKmh`: the model's time grows as
-the speed falls) nor for a K-turn (it backs up; the model drives forward); the safe speed is looked for from the speed
+the speed falls) nor for a K-turn (it backs up; the model drives forward; a turn the search planner made has no style, whatever the profile still holds, `UTurnSpeed.TractorOf`'s `plannerTurn`: with a K-turn kept in the profile a planner turn was never looked at, Sourcery on fork #675); the safe speed is looked for from the speed
 itself (from the speed less the tolerance, 10.4 km/h was told 9 with 10 driven well); the drives are made again when
 the look-ahead's settings change (`Tractor.LookAhead`); a turn planned again at an end already told is told again only
 when it asks for a slower speed; a bend and a U-turn told in one cycle are both told (`GuidanceStep.JoinNotices`); a
@@ -2169,7 +2847,9 @@ hard Go around obstacles. A lap steered is bent as a loop (`ObstacleDetour.Compu
 (the obstacle is blocked). The piece of a lap shown beside a neck (`FitPieceShown`) is bent as an open line
 (`Lap.Piece`); the U-turn planner asks with `Lap.None` and gets no bend, as before (laps have no U-turns). A front
 implement's line on a bent lap is the implement's pull round the loop (`FrontToolLine.TowedLoop`: the lap three
-times, the middle one kept). The neck check (`PassUnfit`) is made on the unbent lap. An obstacle with no room
+times, the middle one kept), not steered when it bends tighter than the tractor turns anywhere round the lap, its seam
+too (`FrontToolLine.TightestBendRound`: closed at its first point, the 2 m either side of it were not measured;
+Sourcery on fork #318). The neck check (`PassUnfit`) is made on the unbent lap. An obstacle with no room
 either side on a lap is a blocked obstacle: AutoSteer goes off 10 m plus 2 s before it, with the toast "No room
 to go around Inner N on this lap: steer round by hand". Tests: `ClosedLapGoAroundTests`, `ObstacleDetourTests`
 (`A_lap_is_bent_as_a_loop...`), `GoAroundPassesTests`.
@@ -2209,6 +2889,59 @@ it was never told; the warning now keeps a bend told only while the line has the
 (`GoAroundSpeedWarning.ForgetToldOfOtherZones`, its grown outline compared point by point), and the test of the tool's
 line holds every stretch of the bend past the spike to the rig's fit. Tests: `FenceCornersTests`
 (`A_corner_that_takes_the_number_of_one_told_about_is_told_too`, `From_the_implements_own_line_...`).
+
+**With the search planner** (fork only; 13 Dec 2026, after official #1078 made the planner the U-turn method). The planner
+drives round an obstacle on a pass itself, whatever its choice (`PassOrder.Next`: a stretch whose end ahead is an obstacle is
+followed by the rest of the same pass), and its way round hands back to the pass beyond it; the bend round a Go around
+obstacle was the line steered after that hand-back, the guidance aimed at the bend on the obstacle's other side, 7.8 to
+19.8 m off, and the wheels went to full lock (40°), and with a 12 m wide tree the bend had moved the tractor 0.41 m off the
+pass before the way round began. So with the planner making the turns and automatic U-turns on
+(`GoAroundPasses.ByThePlanner`, set by the pipeline every cycle) no open pass is bent, neither round a Go around obstacle nor
+round a corner of a hard fence (the planner turns at a fence tip the implement does not fit past, `PassTable.Cut`, and the
+rest of the pass is a stretch of its own); a boundary curve's laps are still bent (they have no U-turns), and with automatic
+U-turns off every pass is bent, as before. U-turns switched on while the tractor is going round an obstacle keep the bend
+until that obstacle is passed (`GoAroundPasses.SteeringRoundAnObstacle`: a pin not yet passed), so the line under the tractor
+never jumps back onto the pass beside the tree. After Sourcery's review of fork #677 (13 Dec 2026): only while the planner
+can make the turn, as `UTurnStep` hands it the cycle's turns (it has its inputs and is made, not still being made after an
+edit or refused, and there is a turn line), or while a turn of the planner is driven; with no planner made the pass is bent
+as with U-turns off (with neither a bend nor a planner's turn, the tractor was steered straight on into a soft obstacle).
+After its second review: set again from what the U-turn step did once it has ticked (`UTurnStep.PlannerMakesTheTurns`, the
+planner read once before its drive ticks), as the tick starts the planner again after an edit and the fix's guidance left
+the pass straight; and a pin of an obstacle no longer in the field as it was holds nothing
+(`SteeringRoundAnObstacle(boundary)` lets it go first). After its third review: only on a track the planner turns on,
+and only a turn path the planner's drive left is stamped (`UTurnStep.TurnsByTheDrive`: a turn of the method before it, the
+planner's link there, stamps its own as it is built). A
+hard Go around obstacle on an open pass is then one the pass turns at for
+the hard obstacle guard (`turnedAt` in the guard's loop): the guard looks ahead along the pass for it, so where no way round
+fits (the planner says "No turn fits") AutoSteer goes off before the implement is in it, not once it is; the obstacle ahead
+with no turn (*Features switched off*, above), which reads the planner's answer, takes it off first, 10 m plus 2 s before it,
+for a soft one too. **A turn of the
+planner is stamped with the obstacles as it is planned** (`YouTurnStateMachine.PlannerTurnPlanned`, from the pipeline the
+cycle its path is first seen): the fork's check for an obstacle changed under a turn (5b''', `ObstacleChangedUnderTurn`)
+compared the obstacles with a stamp only the method before the planner set, so with any hard obstacle in the field AutoSteer
+went off with "Inner 1 changed under the turn" as the planner's first way round began; stamped as it started (the first
+fix), an obstacle edited after the turn was planned and before it started was taken as one it was made with (Sourcery on
+fork #677), where now the rest of the turn is held to the obstacles as they are when it starts. Only the obstacles changed since, and those with no room to go round on the pass, are judged then (`YouTurnCreationService.ChangedObstacles`, each obstacle's own stamp kept with the turn, `ObstacleStamps`; 16 Dec 2026, the sync of official #1090): its way round a hard obstacle has no loop and keeps near it, so judged by this method's rules the obstacle being driven round was named when one was added elsewhere. **The fix a turn of the
+planner ends on is the planner's** (13 Dec 2026, the farm jobs after fork #678): its link finds no place for that fix (a
+turn was being driven as it began), so it counted as a fix with no planner, the pass was bent round the Go around obstacles
+for it, and the pin of the bend round the next one kept it bent until that one was passed (`SetGoAroundByThePlanner`): the
+tractor was steered along the bend while the planner turned at the end of its stretch, the planner's next turn was passed
+by ("past the end of this pass, at an obstacle"), and the net under a bend (a Go around obstacle straight ahead with the
+tractor 1.5 m off the line) took AutoSteer off just after a way round (Couto da Ribeira's drill job ended at 39.8 %).
+`UTurnStep.PlannerMakesTheTurns` counts that fix for the planner that made the turn (`turnEndedHere`), and the net is not
+used with the planner's look (`plannersLook`: no bend to be off). Tests:
+`PlannedGoAroundTests` (the same drive with the tree chosen Go around or U-turn, U-turns off, switched on beside the tree,
+too near for a way round, a hard tree driven round, an obstacle changed under the planner's turn or added before it starts,
+the planner being made again, six trees driven through several turns), `GoAroundPassesTests` (`With_the_search_planner_no_open_pass_is_bent_and_a_closed_lap_still_is`),
+`FenceCornersTests` (`With_the_search_planner_a_corner_of_the_fence_is_not_gone_round`).
+
+**Round obstacles in the boundary menu** (*+ Circles*, *Move*, *Round*, the diameter box; `js/hud-tools.js`,
+`MainViewModel.ObstacleCircles.Remote.cs`, `ObstacleCircle`; fork only). A command names its obstacle by its row in the
+list, and an obstacle deleted shifts the rows after it. A *Move* armed for a circle ends when the list no longer has as
+many rows, or another row is selected (`bmStillTheCircle`): its tap moved the obstacle that took the row's number. The
+diameter box is for the circle it held when it got the focus (`bmCircEditing`), and lets go of the focus when another
+row is selected (a tap on the map leaves it the focus): typed, then another circle selected, the size went to that one
+(Sourcery on fork #60). Tests: `ObstacleCirclePageTests` (RemoteServer, the page's functions run in node).
 
 ## Low obstacles (a ditch)
 An obstacle has a level (`BoundaryPolygon.Level`, `ObstacleLevel`; fork only): soft, low or hard, set in the boundary
@@ -2306,7 +3039,7 @@ guard keeps running on the S. Tests: `SideStepTests`, `SideStepPipelineTests`. F
 U-turn tab › *Dead end: no U-turn fits* (`GuidanceConfig.DeadEndWay`, `DeadEndWayMode`: Off, Ask, Drive without asking;
 `uturn.deadEndWay`, saved with the tool profile as `youTurn.deadEndWay`, the Config frame's byte after the trailed
 implement's; **Ask by definition**; fork only). Where no U-turn is made at the end of the pass ahead
-(`YouTurnStateMachine.NoTurnAtThisEnd`: every shape refused, the snake's passes with no room, a landing too short) the
+(`YouTurnStateMachine.NoTurnMadeAtThisEnd`: every shape refused, the snake's passes with no room, a landing too short) the
 operator turned by hand: AutoSteer went off a metre into the headland. Now, from `HeadlandWaySearchFrom` (80 m) before
 the crop's end on the pass, a forward-only way is looked for (`HeadlandWayStep` in `Services/Pipeline/Cycle`, run by
 `GpsPipelineService.UpdateHeadlandWay` after the U-turn step): on along the pass past the crop's end, through the
@@ -2498,7 +3231,8 @@ still or at walking pace (not above 6 km/h to start, 10 km/h stops it; wheels wi
   (`SteerTuneMath.SpeedAtPwm`).
 - **Never above the operator's Max Limit**, in any part of the run nor in the result (`PwmCap`; the app can't
   know what a valve's coil or a motor takes): the first-movement search stops there, the speed levels stop there,
-  and a result held there says so.
+  and a result held there says so. A Max Limit under 50 refuses the start (`ModuleLowestMaxPwm`): PGN 252 sends 50
+  whatever it is set to, and the run measured under a cap the module never drove at (Sourcery on fork #275).
 - **Proportional Gain**: 4° turns up a ladder of gains; the lowest gain that settles as fast as the best one
   without swinging, then checked with an 8° turn.
 
@@ -2527,9 +3261,42 @@ that side's Minimum To Move; renatorgr/Boards' AiO_WEB (30 Nov 2026, `AutosteerP
 unread. The step finds both (`SteerTuneMath.Balance`: the median over the Max Limit levels of each side's speed for
 each PWM above that side's first movement, a balance only past 10 %; `SideExtraFor`: the difference of the two first
 movements, from 3 PWM and 5 % of the lower), judges the Max Limit by the slower side, and before using them checks the
-module takes each of them (`CheckSidesAsync`: a drive each way with the balance, the speeds' ratio must move half the
-way expected, with no extra; and a hold 0.5° to the side with the extra, with no balance, its PWM must show it). One not taken: both
-stay 0, the result says to update the module's firmware (`OldFirmwareText`), and the gain search runs as before; a
+module takes each of them (`CheckSidesAsync`, each by the PWM the module reports in PGN 253: a drive each way with the
+balance and no extra, each side's PWM the highest read at least twice (`SteerTuneMath.DrivenPwm`), the faster side driven no
+higher than halfway between the slower side's PWM and its share above Minimum To Move, `JudgeBalance`; and a hold 0.75° to
+the side with the extra at gain 2 and no balance, under what moves that side so the wheels stay still, gain × error taken
+off each PWM read, which leaves the Minimum To Move the module drove with, `SteerTuneMath.MinToMoveSeen`, `JudgeMinExtra`).
+Until 8 Dec 2026 the wheels' speeds judged the balance and the extra was read with the set point half a degree ahead of
+wheels that moved on towards it: with a valve that answers late a short run's speed is read low, the faster run's the
+most, and a tester's Maxxum (7 Dec 2026, its firmware taking both) and the emulated module with 60 to 100 ms of dead time
+and lag (four runs of five) were told to update the firmware. After Sourcery's review of fork #652 (8 Dec 2026): each
+check gives a verdict (`SideCheck`): Taken, NotTaken, Other (driven otherwise than AiO_WEB of 30 Nov drives: the faster
+side lowered by more than half as much again as the balance asks, or not above Minimum To Move; the side driven with
+a Minimum To Move more than one and a half times the extra above the setting; the other way round: the slower side
+lowered, the extra taken off its side, or, not taken on its side, found on the other side by a second hold there
+(`SideCheckOtherSideDeg`, 2°: that side moves at less than the extra adds, so the wheels go towards the set point while
+it is read); the faster side read at PWM 0 twice with the slower side driven (`DrivenPwm` is -1 when no value is read
+twice, so a side not read is told from a side not driven); `OtherFirmwareText`)
+or NotChecked (`NotCheckedText`: the values kept as found, never "update the firmware"). A PGN 253 counts once (its
+arrival: the data and the time it came read as one, `IAutoSteerService.LastSteerReading`, written and read under the
+service's lock, no default in the interface, `ReadModule`; read one after the other, a PGN 253 between the two paired
+one reading's PWM with the next one's time; each socket has a receive loop of its own, so one that came off its socket
+before the one kept is dropped whole, not written into the vehicle state, given to Smart WAS nor judged by the runaway
+detector either, and is not the module heard for the settings sent again after a silence, `UdpDataReceivedEventArgs.ReceivedTicks`, its time when it came, not when it was handled; its age is
+judged by that monotonic stamp, never the time of day, which a clock set back made look just come), only once it came after the
+set point (after
+150 ms for the hold), and a run with under 3 such readings is not checked: the module's last reading read again and
+again, its data stopped, was judged before. A change the module's PWM display cannot show is not checked either: half
+the PWM the balance takes off, or half the extra, within half a PWM, or within the steps of a Danfoss valve's display
+(`DanfossEnabled`: |display - 128| × 4, the drive within 3 of it: 6 for the balance's two readings, 3 for the extra).
+Each value is checked whatever the other's verdict and kept or left out by its own (`SidesNotes`): NotTaken or Other, that
+value stays 0 and the other is kept (`PartlyTakenText`); both left out, the result says why (`OldFirmwareText` when
+neither was taken); the gain search runs as before. The record says whether values were found and what they were
+(`sidesFound`, `sideBalanceMeasured`, `sideMinExtraMeasured`, written as soon as they are found, so a run stopped after
+it says them too: the extra with each side's first movement before the Max Limit is measured, the balance after it) and whether each was taken only where its check could tell (`sideCheckTaken`, `sideCheckMinTaken`, and
+`sidesTaken` by `SidesTaken`: false when one was refused, true when every one checked was taken, left out when none was
+found or a check could not tell: not checked is no refusal; each check's verdict is its `sideCheck...Verdict`); a check
+stopped part way keeps what it read until then (`sideCheckStopped`, `KeepBalanceReadingsSoFar`, `KeepHoldReadingsSoFar`). A
 balance not taken also has the Max Limit judged again by the mean of the two sides, as with no balance
 (`MaxLimitWithoutBalance`, the levels measured and the run's rules, `MaxLimitFrom`): judged by the slower side, the module
 drove the faster one half as fast again as wanted (Sourcery on fork #407). A balance held to 50 says how much faster
@@ -2547,11 +3314,17 @@ deleted profile's file under the new name too, the disk's refusal is thrown with
 (it read as a name taken), and a rename that can't be put back is followed (the active pointer and the calibration
 history to the new name, the message saying where the AutoSteer file stayed). Tests:
 `SteerWizardTuneTests` (`A_single_rod_cylinder...`, `A_side_that_starts_later...`, `An_older_firmware...`,
-`A_balance_the_module_does_not_take...`, `A_module_that_takes_the_balance_and_not...`,
-`Leaving_the_step_puts_the_operators_values_back_at_once`), `SteerSideBalanceTests` (Models),
+`A_late_valve_is_judged_by_what_the_module_drives`, `The_balance_is_taken_when...`, `The_minimum_to_move_the_module_drove_with...`,
+`The_extra_minimum_to_move_is_taken_from_halfway...`, `The_pwm_a_run_drove_at...`, `A_module_whose_data_stops_coming...`,
+`A_balance_the_module_does_not_take...`, `A_module_that_takes_the_balance_and_not...` (each keeps the one it takes), `A_module_that_reads_the_left_right_values_the_other_way_round...`,
+`The_notes_say_which_left_right_value_is_left_out...`, `A_sample_reads_the_modules_data_and_the_time_it_came_as_one`,
+`Leaving_the_step_puts_the_operators_values_back_at_once`, `A_run_stopped_in_the_left_right_check_keeps_what_it_had_read`, `A_run_stopped_while_the_Max_Limit_is_measured_keeps_the_sides_extra_minimum_to_move`, `A_check_that_could_not_tell_is_not_recorded_as_a_value_refused`),
+`SteerSideBalanceTests` (Models),
 `SteerConfigSideBalanceTests`, `SteerSidesConfigFrameTests` (RemoteServer: each pair of values its own Config frame
-fingerprint), `ProfileRenameDeleteTests` (`RenameVehicleProfile_TakesItsAutoSteerSettingsWithIt`); `FakeSteering` and
-`EmulatedSteerModule` (`TakesSides`) follow the firmware's rule.
+fingerprint), `ProfileRenameDeleteTests` (`RenameVehicleProfile_TakesItsAutoSteerSettingsWithIt`),
+`AutoSteerSteerSwitchChainTests` (`A_pgn253_handed_over_after_a_later_one_is_not_kept_as_the_last`),
+`AutoSteerConfigEmitTests` (`A_pgn253_older_than_the_one_kept_neither_sends_the_settings_nor_puts_them_off`); `FakeSteering` and
+`EmulatedSteerModule` (`TakesSides`; `FakeSteering.SidesReversed`, the sides the other way round) follow the firmware's rule.
 
 **What the tests found goes to the log** (`SwitchGatedWizardStep.Log` / `LogLines`, wired by
 `MainViewModel.NewSteerWizard`; fork only): the three steps that move the wheels (motor test, maximum steering
@@ -2561,7 +3334,10 @@ tried) are in a Bug Report Dump. Tune steering also logs its start (wheel angle,
 the stop the tractor has) and, when a run is stopped, what it had measured by then; the max angle test logs the
 start angle with the two pushes. Before this a dump showed only `[Steer settings]` changes, and reading a tractor
 run (18 Nov 2026) needed a screenshot of each result and the tester's typed readings. A new result text of these
-steps needs nothing more: it is logged when `PhaseResult` changes.
+steps needs nothing more: it is logged when `PhaseResult` changes. After Sourcery's review of fork #287 (6 Dec 2026): the log is
+best-effort (`LogLines` catches a log that throws, line by line: the stop check's start, logged before its `try`, left the
+step running), a push the wrong way writes the readings found so far before the step returns, and the maximum angle's
+result and its refusals are written with a point whatever the computer's language (`CultureInfo.InvariantCulture`).
 
 ## Steer wizard: wheels that stop short of a lock
 The *Maximum Steering Angle* step (`MaxSteeringAngleStepViewModel`) takes no reading under 20° either side as the
@@ -2586,7 +3362,12 @@ lock either (wheels that stopped just before the time ran out, too few steady re
 the approach alone is still in the last second; official #882, Sourcery): the result
 says which side ran out of time (`StillTurningNote`) and the setting is kept. The left push starts from the right lock,
 so a steering slower than 12°/s over 36° locks read the left side short, and 90 % of that was saved (36° right, 25° left
-at 10°/s: 22). Every amber result of this step leaves Max Steer Angle as it was. Tests: `MaxSteeringAngleStepTests`. Fork only.
+at 10°/s: 22). Every amber result of this step leaves Max Steer Angle as it was. After Sourcery's review of fork #279
+and #285 (6 Dec 2026): a plateau's five readings must also move under 1°/s across them (`PlateauMostMoveDeg`), and wheels
+still moving 1°/s at the time's end are still turning, whatever the plateau's 0.2° a reading says (wheels crawling to the
+lock at 1 to 2°/s read as stopped a degree from the centre); each run starts with nothing found (a run again after one
+that set the angle left that angle to be saved on leaving, the page saying "not changed"); its numbers are written with
+a point in any language (they go to the calibration history too). Tests: `MaxSteeringAngleStepTests`. Fork only.
 
 ## Steer wizard: closed by the host
 When the screen in control goes away (its link quiet for the deadman's 1.5 s, its socket dropped) the host closes
@@ -2620,7 +3401,9 @@ wheels (57 standing, 48 at walking pace on that tractor), and the refusal says t
 Leaving the step mid-ramp puts the operator's gain and minimum PWM back at once (`RestoreOperatorSettings`): Cancel
 or a lost screen leaves the step and saves the profile straight away (`EndRemoteSteerWizard`), and the ramp's
 finally runs only on the host loop's next turn, so the ramp's own values (gain 5 to 200, minimum PWM 5) were saved
-(official #881, Sourcery). Tests: `AutoMotorCalKpRampTests`. Fork only.
+(official #881, Sourcery). A reading saved that was taken under 1 km/h (`StandingStillKmh`, from the vehicle state)
+says so and to run the test again at walking pace, and the speed is kept with the reading (`speedKmh`; Sourcery on fork
+#286). Tests: `AutoMotorCalKpRampTests`. Fork only.
 
 ## Tuning on the line
 The AutoSteer page's *Tune on Line* panel (Full view, beside Smart WAS; `LineTuneViewModel` over
@@ -2644,17 +3427,24 @@ quicker than the operator's own (`RescueFor`). The override is for the line only
 with the operator's gains. State rides the Status frame (`LineTuneDto`, `statusBar.lineTune`), commands
 `linetune.start|stop|accept|discard`, client in `js/config-panels.js`. Tests: `LineTuneRunTests` on a simulated
 tractor with the real `TrackGuidanceService` and a steering with dead time, rate limit and lag (`LineTuneSim`).
+After Sourcery's review of the copy of official #805 (7 Dec 2026): the dead zones (heading and delay), the tool's
+offset, width and overlap and another tool profile in use end a run too, and drop a result waiting; closing the panel
+(✕, Back, another panel) stops a run measuring or joining (`lnStopLineTune` in `js/left-nav.js`: hidden, it went on
+moving the line 30 cm); `Measurements` is a list made at each value's end, never one being added to while the web
+server reads it. Tests: `LineTuneViewModelTests` (`A_dead_zone_or_a_tool_change_...`), `LineTunePanelPageTests`.
 
 Rules from the first runs on tractors (17 and 18 Nov 2026, 3.3 to 6 km/h; keep them at any change):
 - **No value starts while the tractor is on its way to the line**, however early Start was pressed: further
   than `JoinNearM` (0.5 m) the run only waits, with no time limit; near the line it waits for the operator's own
-  values to hold it for `JoinHoldS`. If they never do within `JoinTimeoutS` the value starts all the same (it is a
+  values to hold it for `JoinHoldS`. If they never do within `JoinTimeoutS` at the line (a tractor that goes further
+  than `JoinNearM` from it starts that count anew when back: Sourcery on fork #284) the value starts all the same (it is a
   value to measure); if they keep swinging the tractor across the line (`JoinSwingM` out on one side, then the
   other, `JoinSwingTurns` times running), the calm value steers first. Once across is a tractor joining at an
   angle (one went 1.95 m past, engaged in a turn): it is left alone, and a change of pass starts the wait anew.
   A value put in while AutoSteer was still joining the line was blamed for the join.
-- **Every wait is as long in metres at any speed** (`TimeFactor` = `FullSpeedKmh` 8 / the speed, never under 1):
-  the guidance takes about as far, not as long, to come onto a line. The run measures at the speed driven, the
+- **Every wait for the guidance is as long in metres at any speed** (`TimeFactor` = `FullSpeedKmh` 8 / the speed, never
+  under 1): the guidance takes about as far, not as long, to come onto a line. The 3 s after a turn (`AfterTurnS`) are
+  not one: they are for the pass to change, and the join wait after them is stretched. The run measures at the speed driven, the
   panel says to drive at the speed worked at, and the result names the speed it was found at.
 - **The speed is a mean of `SpeedMeanS`** (1 s): a receiver at a steady 6 km/h reads 5.0 to 7.3 from one reading
   to the next, and one reading out of the band dropped a value.
@@ -2662,10 +3452,14 @@ Rules from the first runs on tractors (17 and 18 Nov 2026, 3.3 to 6 km/h; keep t
   before a move. The quick way to settle is unchanged (back within the band of where it was); when the time is up
   and the tractor rests steady within `SteadyMaxM` of where it was, the move counts, measured again against where
   it rests (`MeasureAgainst`). Never take a steady stretch earlier than that for a rest: the turning point of a
-  slow swing looks like one.
+  slow swing looks like one. A rest is seen, not guessed: readings more than `MaxReadingGapS` (1 s) apart start a
+  move's hold again, and a rest the time-up looks at has no such gap (a gap as long as the hold left one reading, taken
+  for a rest; Sourcery on fork #284, 6 Dec 2026).
 - **No clean value is still an answer**: when none is good, the value that came back both ways and went past the
-  line the least is proposed (`LineTuneLevel.CameBack`), and the result says that a calmer value does not cure it
-  (slack, Minimum To Move). The calm value after a cut has only to calm the tractor, anywhere beside the line.
+  line the least is proposed (`LineTuneLevel.CameBack`), and the result says it may be slack (play, Minimum To Move)
+  or wheels that answer late (`LineTuneRun.NotCleanAdvice`: the run sees that every value went past the line, not why).
+  With Stanley that value is tried with more Overshoot Reduction too, as a good one is, and a trial that goes clearly
+  less far past the line (`LeastPastSlackM`) is taken. The calm value after a cut has only to calm the tractor, anywhere beside the line.
 - **What the run did goes to the log** (`LineTuneRun.Log`, `[Line tune] ...` lines): one line per value and move,
   with the numbers, so a bug report tells what happened without reading the positions.
 - `LineTuneSim` with the steering a Steer Wizard measured (24 deg/s, 0.19 s late) matches a tractor at 3 to 4 km/h
@@ -2706,6 +3500,119 @@ byte (`!!u8()`: Stanley whatever the way); it is now the tail's byte, and a page
 comparison, as with one way. Tests: `LineTuneBothModesTests` (the wait between the two ways, reached with the wheels held
 straight on the first way's last value), `LineTuneViewModelTests`, `LineTuneFrameTests` (RemoteServer), `LineEntryPipelineTests`
 (`A_tuning_run_that_swaps_its_gains_part_way_through_a_cycle_...`).
+
+## Smart WAS: only where the tractor drives straight
+The AutoSteer page's Smart WAS (`SmartWasCalibrationService`, `SmartWasViewModel`) learns the wheel angle sensor's zero
+from the angle the wheels hold with AutoSteer on the line. Fork only (official develop has the same code without these
+rules). On a tester's Maxxum (7 Dec 2026) it was applied four times in 17 s on short runs on a slope with the seed drill
+lifted (WAS offset 3 -> 210, 1.5°), and sowing the next day the tractor ran 9 to 10 cm left of its line both ways,
+steering +1.4°: each Apply shifted the samples it had by the offset and offered Apply again at once, and the samples
+included the way back onto the line. Now:
+- **A sample counts only where the tractor drives straight**: it waits until 10 m have been driven past it
+  (`StraightHalfM`) and is kept only if the pivot's path from 10 m before it to 10 m after it stays within 5 cm of the
+  chord (`StraightToleranceM`), the chord at least 0.9 of the 20 m (reversing folds it). The path is every fix of the
+  GPS cycle (`AddPosition`, from `AutoSteerService.ProcessSimulatedPosition`, points 0.25 m apart in a ring of 512);
+  a step over 1 m between two fixes (`PathGapM`: fixes lost, a jump; 36 km/h at 10 Hz; between two fixes 1 m apart a
+  tractor at its tightest that left their chord and came back on it was at most 1.25 cm off it, at 2 m the whole 5 cm), or more than a second between
+  them (`PathGapS`, the monotonic clock: fixes lost while the tractor turned and came back near the last one), starts it
+  again and drops the samples waiting, as the path between is not seen. So does a fix the cycle's fix checks turned down
+  for its quality or HDOP (the cycle goes on and steers with it), one the RTK hold moves (more than 5 mm) or the first
+  after the Offset Fix changed (every place moved by its step, `_pathDriftE`), and no sample is taken until a fix that is
+  none of them (`ProcessSimulatedPosition`'s `measuredBy`, Sourcery on fork #657). A fix turned down only for its
+  corrections' age (older than Max differential age, its quality and HDOP passing and 4 satellites or more, as a fix is
+  valid by: `GpsFixQualityValidator.TurnedDownOnlyForCorrectionsAge`, which allocates no message on the cycle, the rule
+  the implement's GPS takes the tractor's fix by too) is measured by (9 Dec 2026: a tester's tablet lost the internet
+  11 s before AutoSteer went on, every fix of the next 90 s was RTK fixed on corrections 13 to 103 s old, and every
+  reading was left out; replayed, about half were straight). Curves, U-turns, the way onto the line, a lateral move and
+  Tune on Line's 30 cm moves are left out; how many is told (`NotStraight`, the panel's *Left out, not straight*: the
+  readings dropped at a gap or by a full queue too, and those that came with no path seen, told at the next fix; Apply's
+  record counts the readings still waiting, which it lets go). Those left out for a fix the checks turned down itself
+  (waiting at such a fix, or come while the last fix was one: `ProcessSimulatedPosition`'s `poorFix`) are counted apart
+  (`NoFix`, the panel's *Left out, poor GPS fix*, hidden with a host from before it; `leftOutNoFix` in Apply's record), so
+  the operator sees why none counts; at a place the RTK hold or the Offset Fix moved they are not straight (Sourcery on
+  fork #660: those were told as a poor fix too).
+- **Apply starts again with no samples** (`TakeForApply`, in place of official's `ApplyOffsetCorrection`: the
+  calibration handed over and the samples let go in one step, so a second press finds nothing), so Apply is offered
+  again only after 200 samples taken with the new zero; the path starts again too, so a reading of the first 10 m after
+  it, which the module may have measured with the zero before, is never kept.
+- **One steering set-up**: the samples are of the vehicle and tool profiles (their names and files), WAS offset, counts
+  per degree, Ackermann and Invert WAS in use when they were taken (`Setup`); another one (a profile loaded, another file
+  under the same name, the WAS zero set by hand or by the wizard) starts again with nothing at once, on the thread that
+  made the change (the store's and the AutoSteer settings' PropertyChanged, `SetupChanged`: with no fix or reading coming,
+  Apply was still offered), and Apply refuses a calibration of another set-up; the one it takes is turned into counts by
+  its own set-up's counts per degree (`SmartWasSnapshot.CountsPerDegree`). Every change is counted as it is made
+  (`_setupChanges`, in the stamp each reading, fix and Apply compares), so one changed and put back between two looks
+  starts again too, with the readings taken meanwhile.
+- **The record keeps what the samples were taken in**: the share with a section on (`sectionOnShare`, from
+  `ISectionControlService.IsAnySectionOn` at each sample; the panel's *With a section on*), the mean speed
+  (`meanSpeedKmh`), the samples left out (`leftOutNotStraight`) and the tool profile in use (a note): the angle the
+  wheels need to go straight changes with the implement's load. The panel says to do it while working, on long straight
+  passes.
+Threads: `AddSample` on the PGN 253 receive thread (under the AutoSteer service's lock), `AddPosition` on the GPS
+cycle's, the commands on the host loop; all its state under `_dataLock` (whether it collects also read without it, a
+volatile field, as a quick look made again under the lock); a second Start while it collects changes nothing; a snapshot carries a version that only grows
+(`SmartWasSnapshot.Version`), and the view model leaves one older than the one it shows (each is published outside the
+lock, from three threads: a late one brought back Apply on the samples let go); Start and Stop publish one at once, as
+do a gap and a full queue that leave readings out; each subscriber is told on its own and one that throws is written to
+the log, never reaching the GPS cycle or the receive thread (`Publish`). Sourcery on fork #657. The three numbers end the
+Status frame's tail (f32, i32, i32). Replayed on the tester's day logs: 5 Dec (zero 3, sowing) gave about 0; 7 Dec's short runs gave 48 samples,
+no Apply; 8 Dec gave -1.45°, back near the zero of 5 Dec. Tests: `SmartWasCalibrationServiceTests`,
+`SmartWasPathFromCycleTests`, `SmartWasApplyTests` (ViewModels), `SmartWasFrameTests` (RemoteServer).
+
+## Each implement's own steer angle in work
+Tool › Switches › *Steer angle in work* (`ToolConfig.SteerTrimInWork`, `tool.steerTrimInWork`, degrees, ±5, saved with
+the tool profile, 0 in a new one, one saved before it and an AgOpenGPS one; fork only; Fork Extras › *Each implement's own
+steer angle in work*, `steerTrim`, on, switched with AutoSteer off). A no-till drill in work pulls the tractor's rear to one
+side: on a tester's Maxxum the wheels went straight at 0.15° lifted and at 1.4° sowing (Monte, 9 Dec 2026; replayed from
+his day logs), so a WAS zero learned either way left the tractor about 9 cm beside its line the other way. The WAS zero
+stays the tractor's own (set with the implement lifted); each tool profile keeps the angle it needs in work, added to the
+guidance's while the work switch says in work.
+- **The rule** is `SteerTrim` (`Models/Tool`, pure): the work switch must say the other thing for 0.5 s before the state
+  changes (the same drill's sensor dropped to lifted for a tenth of a second five times in a few seconds at 5.5 km/h), the
+  angle then moves to its new value at 1°/s (a step over 0.5 s, a host loop held up, is taken as 0.5 s), and for 5 s after
+  a change a Smart WAS reading is neither lifted nor in work (`SteerWork.Settling`: the pull is still changing). With the
+  extra off or the tool's work switch off it is "not told apart" at once and the angle eases out. After Sourcery's review
+  of fork #662 (9 Dec 2026) a reading is also neither while the work switch says the other thing and is held, while the
+  angle added moves (a setting changed, or easing out with the extra off: then left out even when not told apart), and
+  while the work switch is not heard; one not heard is not in work (as `ImplementWorkSwitch` reads the board's), so the
+  angle eases out, and heard again it settles as a change does. `Reset` puts it back to nothing.
+- **`SteerTrimService`** (`Services/AutoSteer`, registered in `BackendServices` with `ISteerTrimState`, started and stopped
+  by `WebBackend`; its class comment states its thread): on the host loop, its own 10 Hz timer steps the rule from the work
+  switch's level the view model sets at each GPS cycle (`IModuleCommunicationService.WorkSwitchHigh`, from PGN 253 or the
+  implement's own GPS board) read as Tool › Switches reads it (in work = level != active low), and hands the angle to
+  `IAutoSteerService.SetSteerTrim`. Whether the work switch is heard: the board's input
+  (`ImplementGpsService.WorkInputHeard`) when the board owns the switch, else a new PGN 253 in the last 2 s
+  (`LastSteerReading.ReceivedTicks`, timed by the service's clock): with no steer module the level stays where it was,
+  which read active low is in work. `AutoSteerService.UpdateGuidanceResults` adds it (GPS cycle thread) while AutoSteer is
+  on, not paused and not reversing, and not to a result with no line (`PgnBuilder.NoLineDistance`: the cycle switching
+  AutoSteer off), the sum held to Vehicle › Max Steer Angle, before the deadzone; the runaway check and the chart compare
+  the wheels with the angle sent. Engaged in work it is added at once, not eased in: driven by hand the wheels already hold
+  it to go straight. The simulator follows the guidance's own angle (`GuidanceStep.SimulatorSteerAngle`, before it: it
+  has no load to pull it), Free Drive is not touched. The service's stop puts it back to 0 and resets the rule.
+- **Smart WAS learns both** (`SmartWasCalibrationService`, given `ISteerTrimState`): each reading is kept with what the
+  work switch said at its moment, lifted to the tractor's samples (the WAS zero), in work to the implement's
+  (`_workHistory`: `SmartWasSnapshot.WorkSampleCount`, `WorkMedian`, `RecommendedTrim` = the median in work less the lifted
+  median, shown against the zero in use until the lifted ones give one; `HasValidTrim` only with the lifted ones valid
+  too, confidence over 40 (its size scored against the setting's ±5°) and within ±5°), settling left out and counted
+  (`Settling`). The angle in work is a difference of two medians taken with one zero, so a later WAS zero leaves it alone;
+  taken alone against a zero only assumed right, a later Apply of the zero left it off by as much (Sourcery on fork #662),
+  so it is never applied alone. Whether they are told apart, and how the work switch is read (active low, the board's
+  input or the module's), is part of the steering set-up (`Setup.Splits`, `WorkActiveLow`, `WorkFromBoard`): changed, it
+  starts again. Apply (`SmartWasViewModel`) takes the WAS offset from the lifted ones and, when valid too,
+  `SteerTrimInWork` rounded to 0.01° into the tool profile in use, both saved, and the record keeps both (`wasZeroApplied`, `trimApplied`,
+  `workSamples`, `recommendedTrimDeg`, `trimBeforeDeg`, `trimDeg`, `leftOutSettling`). Off, or with no work switch, every
+  reading is the tractor's, as before.
+- **The page**: the setting under Tool › Switches with the work switch (`data-fx="steerTrim"`), and in Smart WAS a card
+  *Implement in work* (now lifted, in work or just changed; its samples, angle, confidence, left out; the angle set and
+  the angle added now), the statistics titled *Tractor (implement lifted)* and the advice for driving both, shown while
+  they are told apart. The Status frame's tail ends with it (`SteerTrimDto`: u8 bits told apart / valid, i32 samples in
+  work, f32 angle, f32 confidence, i32 left out settling, u8 the work state now, f32 the angle added now;
+  `SceneProjector.SteerTrimProvider`, wired from the service), the Config frame's tail with the tool's setting (f64);
+  `transport.js` reads each only when the frame has it.
+Tests: `SteerTrimTests` (Models), `SteerTrimServiceTests` (the angle in PGN 254, lifted, in work, reverse, paused, no
+line, the lock, off, a steer module not heard, started again),
+`SmartWasSplitByWorkTests`, `SteerTrimProfileTests`, `SmartWasApplyTests` (ViewModels), `SteerTrimFrameTests`
+(RemoteServer).
 
 ## Every value a calibration measures is kept
 Renato's rule (30 Nov 2026; fork only): a calibration keeps every value it measures, with the date, on the vehicle
@@ -2779,7 +3686,30 @@ only, version 2 with a test's `setup`; refused whole with the reason when anythi
 refused by this one). One window over the map (`#ht-win`, `js/hand-tests.js`): the list, then the test
 being done step by step (Do, Should, As Expected / Not as Expected, a note, Passed / Failed / Stop Test), then the list
 again; not a menu panel, so a tap on the map or a menu leaves it; a failed test offers a bug report with the steps
-written in. `HandTestService` (`Services/HandTests`, registered in `BackendServices`, started in
+written in, and Bug Report opened from the menu while a test is being done is written for that test at its step (a
+report made from the window's words is cleared once no test is being done; words the tester typed are left alone:
+`onBugReportOpened` in `js/hand-tests.js`; test 62's dump was named as test 61, 6 Dec 2026; after Sourcery's review of
+fork #602: the note typed is saved first and is in the report, the report follows a step that reaches the page after the
+panel opened until Create is pressed, a report counts as made only once the host says `Saved:` after the press, and the
+same words written again keep that; after Sourcery's review of fork #618: the note in the report is the host's (one line,
+`MaxNote`), a sentence the tester added after the description is kept there as the report follows the step
+(`addedByOperator`), Create pressed while a step, mark or note is on its way waits for its frame, a second at most
+(`holdCreate`, capture phase), and a report is made only by the host's `Saved:` naming its own zip, each press on its own
+(`savedAs`, the slug `app.bugReport` gives the title); after Sourcery's second review of fork #618: a hold with no frame
+in its second sends nothing and asks to press again (`giveUpHold`), a failed test's report nobody asked for is cleared
+too, the sentence of a report asked for and not made goes on with the next step (`sent`, kept apart from the window's
+`desc`), the zip's name is matched with any one unit for a character outside ASCII (`slugPattern`: .NET's lower case is
+not JavaScript's) and a `_2` after a second report of one name in the same second (`DebugDumpService.WriteDump` makes
+each dump a file of its own, `NewZip`: the second wrote over the first; official develop the same), and a tab in the
+note is a space; after its third: only a command the host takes is waited for, by what tells its frame from the test
+before (a mark that moves the test on is its next step, `takesStep`), every frame is looked at as it comes, a press after
+a hold given up waits for the command still, which is no longer waited for 10 s after it was sent (`WAIT_MS`), and
+`NewZip` tries every name taken; after its fourth: a wait is for what its command changes in the test it was sent in, a
+later command for the same thing taking its place (a frame carries only the last state; a mark already there ends the
+wait too, and a note is sent when it is not the one last sent, `forget`, `pendingNote`), a frame of another test ends
+the waits of the test before and gives up a held Create, the note is trimmed as .NET trims (U+0085) and never cut
+inside a pair of UTF-16 units, and a failed test's report keeps the sentence added to that test's step report;
+`HandTestsPageTests` runs the script in node). `HandTestService` (`Services/HandTests`, registered in `BackendServices`, started in
 `WebBackend.StartServices`, owned by the host loop, not the view model) keeps the pack and `results.jsonl` in
 `<data folder>/HandTests/`, writes `[HandTest]` log lines and a bug report's `hand_tests.txt`, and publishes its state
 as one JSON snapshot that `MapBroadcaster` sends as the HandTests frame (type 100, kept clear of the official numbers)

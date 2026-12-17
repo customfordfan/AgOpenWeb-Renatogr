@@ -66,6 +66,14 @@ public record GuidanceSnapshot
     public bool HasGuidance { get; init; }
 
     /// <summary>
+    /// True when <see cref="CrossTrackError"/> is the pivot's distance to the pass <see cref="HowManyPathsAway"/>: the
+    /// track's own guidance on the line, or the light bar's with AutoSteer off. False for a U-turn, a way onto a line,
+    /// contour and a recorded route, whose distance is to their own path (fork only: the implement GPS's file writes
+    /// the pass beside the distance only then, Sourcery on fork #477).
+    /// </summary>
+    public bool XteToPass { get; init; }
+
+    /// <summary>
     /// The offset track the tractor is following (i.e., the visible magenta
     /// line on the map): the reference moved to the pass (Track.PassGeometry). Equal to
     /// <see cref="ActiveTrack"/> only when that offset is zero (a boundary-follow track on

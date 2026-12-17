@@ -57,6 +57,7 @@ public sealed class PerImplementService
     private string? _dir;          // the open field's folder
     private string _tool = "";     // the tool profile last seen in use
     private bool _offerPending;    // the implement has no headland of its own here: offered once the field is loaded
+    private bool _wasOn;           // the extra as last seen
     private bool _started;
 
     public PerImplementService(IFieldService fields, ConfigurationStore store, IGpsPipelineService pipeline,
@@ -90,8 +91,10 @@ public sealed class PerImplementService
         if (_started) return;
         _started = true;
         _tool = _store.ActiveToolProfileName ?? "";
+        _wasOn = IsOn;
         _fields.ActiveFieldChanged += OnActiveFieldChanged;
         _store.PropertyChanged += OnStoreChanged;
+        _store.ForkExtras.PropertyChanged += OnExtrasChanged;
     }
 
     public void Stop()
@@ -100,6 +103,7 @@ public sealed class PerImplementService
         _started = false;
         _fields.ActiveFieldChanged -= OnActiveFieldChanged;
         _store.PropertyChanged -= OnStoreChanged;
+        _store.ForkExtras.PropertyChanged -= OnExtrasChanged;
     }
 
     /// <summary>The field is loaded (the view model's last open step): an implement with no headland of its own in
@@ -147,6 +151,23 @@ public sealed class PerImplementService
         }
     }
 
+    // The extra switched with a field open (Sourcery on fork #480). Off: the files' are kept as their holder's and the
+    // file names no holder, as the field's files are then every implement's (edited by whoever is in use). On: nothing in
+    // the field changes under the operator, and what it holds is kept as the implement's in use, its own from now. Left
+    // to the next switch, edits made with the extra off were kept as the implement named before it went off.
+    private void OnExtrasChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (null or nameof(ForkExtrasConfig.Off))) return;
+        bool on = IsOn;
+        if (on == _wasOn) return;
+        OwnerThread.Assert(_host, "The headland, skip and line kept per implement, switched on or off");
+        _wasOn = on;
+        _offerPending = false;
+        if (_dir == null) return;
+        if (on) TakeAsInUse(_dir, _store.ActiveToolProfileName ?? "");
+        else KeepForHolder(_dir, _tool, forget: true);
+    }
+
     // What the field's files hold now.
     private sealed record InField(ImplementHeadland Headland, UTurnSkipFileService.Choice? Skip, string? Line);
 
@@ -186,47 +207,76 @@ public sealed class PerImplementService
 
             var told = new List<string>();
             bool changed = false;
-            var own = PerImplementFile.Headland(root, tool);
-            if (own != null)
+            // What puts back what the files held when a write fails part way (Sourcery on fork #480): left half written,
+            // the next switch kept the mix as the holder's, which the file still names.
+            var undo = new List<Action>();
+            try
             {
-                if (!Same(own, now.Headland))
+                var own = PerImplementFile.Headland(root, tool);
+                if (own != null)
                 {
-                    WriteField(dir, own);
-                    changed = true;
-                    told.Add($"headland {Describe(own)}");
+                    if (!Same(own, now.Headland))
+                    {
+                        undo.Add(() => WriteField(dir, now.Headland));
+                        WriteField(dir, own);
+                        changed = true;
+                        told.Add($"headland {Describe(own)}");
+                    }
                 }
-            }
-            else if (!now.Headland.IsNone)
-            {
-                _offerPending = true; // it keeps the one in use, and is offered its own
-                _logger.LogInformation("[Headland] {Tool} has no headland of its own in this field: it keeps {Holder}'s ({What})",
-                    tool, holder ?? "the field's", Describe(now.Headland));
-            }
+                else if (!now.Headland.IsNone)
+                {
+                    _offerPending = true; // it keeps the one in use, and is offered its own
+                    _logger.LogInformation("[Headland] {Tool} has no headland of its own in this field: it keeps {Holder}'s ({What})",
+                        tool, holder ?? "the field's", Describe(now.Headland));
+                }
 
-            if (now.Skip is { } skipNow && PerImplementFile.Skip(root, tool) is { } ownSkip && ownSkip != skipNow)
-            {
-                if (UTurnSkipFileService.Save(dir, ownSkip))
+                if (now.Skip is { } skipNow && PerImplementFile.Skip(root, tool) is { } ownSkip && ownSkip != skipNow)
                 {
-                    changed = true;
-                    told.Add($"U-turn skip {DescribeSkip(ownSkip)}");
+                    if (UTurnSkipFileService.Save(dir, ownSkip))
+                    {
+                        undo.Add(() => UTurnSkipFileService.Save(dir, skipNow));
+                        changed = true;
+                        told.Add($"U-turn skip {DescribeSkip(ownSkip)}");
+                    }
+                    else _logger.LogWarning("[Implement] Could not write {Tool}'s U-turn skip in {Dir}", tool, dir);
                 }
-                else _logger.LogWarning("[Implement] Could not write {Tool}'s U-turn skip in {Dir}", tool, dir);
-            }
 
-            if (PerImplementFile.Line(root, tool) is { } ownLine && !string.Equals(ownLine, now.Line, StringComparison.Ordinal))
+                if (PerImplementFile.Line(root, tool) is { } ownLine && !string.Equals(ownLine, now.Line, StringComparison.Ordinal))
+                {
+                    if (!LineInField(dir, ownLine))
+                    {
+                        // Renamed or deleted since it was this implement's (Sourcery on fork #481): the view model would find
+                        // no such line and keep the one in use while the operator was told the implement's was put in. The line
+                        // in use is kept, as for an implement with none of its own, and the name is forgotten.
+                        PerImplementFile.SetLine(root, tool, null);
+                        told.Add($"line {now.Line ?? "none"} kept (its own, {ownLine}, is no longer in the field)");
+                    }
+                    else if (!opening && _pipeline.IsAutoSteerEngaged)
+                    {
+                        // The line under the tractor is never changed by a profile loaded while AutoSteer steers: the one
+                        // in use becomes this implement's at the next switch.
+                        told.Add($"line {now.Line ?? "none"} kept while AutoSteer is on (its own: {ownLine})");
+                    }
+                    else
+                    {
+                        undo.Add(() => WriteLine(dir, now.Line));
+                        WriteLine(dir, ownLine);
+                        changed = true;
+                        told.Add($"line {ownLine}");
+                    }
+                }
+
+                // A field with nothing of its own and nothing kept is left without the file.
+                if (own != null || holder != null || !now.Headland.IsNone || PerImplementFile.Exists(dir))
+                {
+                    PerImplementFile.SetHolder(root, tool);
+                    PerImplementFile.Save(dir, root);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (!opening && _pipeline.IsAutoSteerEngaged)
-                {
-                    // The line under the tractor is never changed by a profile loaded while AutoSteer steers: the one
-                    // in use becomes this implement's at the next switch.
-                    told.Add($"line {now.Line ?? "none"} kept while AutoSteer is on (its own: {ownLine})");
-                }
-                else
-                {
-                    WriteLine(dir, ownLine);
-                    changed = true;
-                    told.Add($"line {ownLine}");
-                }
+                PutBack(undo, dir, tool);
+                throw;
             }
 
             if (told.Count > 0)
@@ -235,13 +285,6 @@ public sealed class PerImplementService
                 _logger.LogInformation("[Implement] {Tool}'s own put in the field: {What}; {Holder}'s kept",
                     tool, what, holder ?? "the field's");
                 Notice?.Invoke($"{tool} in this field: {what}");
-            }
-
-            // A field with nothing of its own and nothing kept is left without the file.
-            if (own != null || holder != null || !now.Headland.IsNone || PerImplementFile.Exists(dir))
-            {
-                PerImplementFile.SetHolder(root, tool);
-                PerImplementFile.Save(dir, root);
             }
             return changed;
         }
@@ -252,9 +295,53 @@ public sealed class PerImplementService
         }
     }
 
+    // The files as they were before a switch that failed part way, the last write first, each on its own (the one that
+    // failed may fail again).
+    private void PutBack(List<Action> undo, string dir, string tool)
+    {
+        if (undo.Count == 0) return;
+        string? failed = null;
+        for (int i = undo.Count - 1; i >= 0; i--)
+        {
+            try { undo[i](); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed ??= ex.Message; }
+        }
+        if (failed == null)
+        {
+            _logger.LogWarning("[Implement] {Tool}'s own not put in {Dir}: what the field held is put back", tool, dir);
+            return;
+        }
+        _logger.LogError("[Implement] {Tool}'s own not put in {Dir}, and what the field held could not all be put back: {Message}",
+            tool, dir, failed);
+        Notice?.Invoke($"{tool}'s own headland, skip or line could not be put in this field, and the field's may be mixed: check the headland and the line");
+    }
+
+    // The extra switched on with the field open: what its files hold is the implement's in use, its own from now.
+    private void TakeAsInUse(string dir, string tool)
+    {
+        if (string.IsNullOrEmpty(tool)) return;
+        try
+        {
+            if (GeoJsonFieldService.IsNewerFormat(dir)) return;
+            if (PerImplementFile.Load(dir) is not { } root) return;
+            var now = ReadInField(dir);
+            if (!PerImplementFile.Exists(dir) && now.Headland.IsNone) return;
+            Keep(root, tool, now);
+            PerImplementFile.SetHolder(root, tool);
+            PerImplementFile.Save(dir, root);
+            _logger.LogInformation("[Implement] Kept per implement from now: what the field holds is {Tool}'s ({What})",
+                tool, Describe(now.Headland));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("[Implement] Could not keep what {Dir} holds as {Tool}'s: {Message}", dir, tool, ex.Message);
+        }
+    }
+
     // The field closes: its files' kept as the implement's they hold (the one the file names, else the one in use: a
-    // headland made since a field with none was opened). A field with no headland and no file is left without.
-    private void KeepForHolder(string dir, string tool)
+    // headland made since a field with none was opened). A field with no headland and no file is left without. With
+    // forget, the file then names no holder (the extra switched off).
+    private void KeepForHolder(string dir, string tool, bool forget = false)
     {
         try
         {
@@ -265,7 +352,8 @@ public sealed class PerImplementService
             var holder = PerImplementFile.Holder(root) ?? (string.IsNullOrEmpty(tool) ? null : tool);
             if (holder == null) return;
             Keep(root, holder, now);
-            PerImplementFile.SetHolder(root, holder);
+            if (forget) PerImplementFile.ForgetHolder(root);
+            else PerImplementFile.SetHolder(root, holder);
             PerImplementFile.Save(dir, root);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -352,6 +440,11 @@ public sealed class PerImplementService
         GeoJsonFieldService.SaveHeadlandLine(dir, line);
     }
 
+    // Whether the field has the line, as the view model looks for the line chosen (RestoreLastUsedTrack): a visible track
+    // of that name in field.geojson.
+    private static bool LineInField(string dir, string name) =>
+        GeoJsonFieldService.LoadTracks(dir).Any(t => t.IsVisible && t.Name == name);
+
     // The line chosen in the field (the view model's ActiveTrack.txt), or null for none.
     private static string? ReadLine(string dir)
     {
@@ -361,16 +454,25 @@ public sealed class PerImplementService
         return name.Length > 0 ? name : null;
     }
 
-    private static void WriteLine(string dir, string name) =>
-        File.WriteAllText(Path.Combine(dir, PerImplementFile.ChosenLineFileName), name);
+    // None chosen is no file, as the view model leaves it.
+    private static void WriteLine(string dir, string? name)
+    {
+        var path = Path.Combine(dir, PerImplementFile.ChosenLineFileName);
+        if (name == null) File.Delete(path);
+        else File.WriteAllText(path, name);
+    }
 
+    // The whole headland the field's files hold: segments, line (headings too) and distance (Sourcery on fork #480:
+    // the same points with another distance were taken for the same, and the field kept the other's).
     private static bool Same(ImplementHeadland a, ImplementHeadland b)
     {
         if (HeadlandSegmentFileService.Serialize(a.Segments) != HeadlandSegmentFileService.Serialize(b.Segments)) return false;
+        if (Math.Abs(a.Distance - b.Distance) > 0.001) return false;
         var la = a.Line ?? new(); var lb = b.Line ?? new();
         if (la.Count != lb.Count) return false;
         for (int i = 0; i < la.Count; i++)
-            if (Math.Abs(la[i].Easting - lb[i].Easting) > 0.001 || Math.Abs(la[i].Northing - lb[i].Northing) > 0.001) return false;
+            if (Math.Abs(la[i].Easting - lb[i].Easting) > 0.001 || Math.Abs(la[i].Northing - lb[i].Northing) > 0.001
+                || Math.Abs(la[i].Heading - lb[i].Heading) > 1e-4) return false;
         return true;
     }
 

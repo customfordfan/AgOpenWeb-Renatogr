@@ -211,12 +211,16 @@ public record TickDto(
     // back, 2 it runs over sprayed ground, 3 it ends) and how far ahead (m): the operator should take over.
     int ContourAhead,
     double ContourAheadM,
-    // The real implement from its own GPS, against the model's (fork only, UDP 9990); null with none. Last.
-    ImplementPoseDto? ImplementPose = null);
+    // The real implement from its own GPS, against the model's (fork only, UDP 9990); null with none.
+    ImplementPoseDto? ImplementPose = null,
+    // The implement's roll as used (after its zero, deg, + right side down) while its GPS is heard, for the roll
+    // gauge beside the tractor's; NaN with none. Heard with no pose too (fork only). Last.
+    double ImplementRollDeg = double.NaN);
 
 /// <summary>Where a trailed implement really is, from a GPS on it (fork only, <c>ImplementGpsService</c>), against
 /// the model's working centre and heading: the client draws it from the model's implement as drawn, so it moves with it.</summary>
-/// <param name="Ready">1 from the tractor's fix of the same instant, 2 from the nearest one (the times did not match).</param>
+/// <param name="Ready">1 from the tractor's fix of the same instant with the implement's receiver RTK fixed; 2, drawn pale,
+/// from the nearest one (the times did not match) or with the implement's receiver on RTK float.</param>
 /// <param name="AcrossM">Its working centre, + right of the model's (m).</param>
 /// <param name="AlongM">... + ahead of it.</param>
 /// <param name="HeadingDiffDeg">Its heading less the model's.</param>
@@ -367,6 +371,18 @@ public record StatusDto(
     IReadOnlyList<DataStreamDto>? DataQuality = null,
     // A GPS on a trailed implement, UDP 9990, for Network IO (fork only); null with it off. After DataQuality.
     ImplementGpsDto? ImplementGps = null,
+    // Smart WAS (fork): the share of its samples kept taken with a section on (NaN with none) and the samples left out
+    // because the tractor's path was not straight around them. Sent in the frame's tail.
+    double SmartWasSectionOnShare = double.NaN,
+    int SmartWasNotStraight = 0,
+    // Smart WAS (fork, 9 Dec 2026): the samples left out for the GPS fix (SmartWasSnapshot.NoFix). The frame's tail.
+    int SmartWasNoFix = 0,
+    // The implement's own steer angle in work (fork, 9 Dec 2026): what Smart WAS learned of it and what is added now.
+    // The frame's tail; null writes "not told apart" and nothing added.
+    SteerTrimDto? SteerTrim = null,
+    // The tractor's roll zero by turning round for the Tractor Roll Zero card (fork, 12 Dec 2026). The frame's tail, last;
+    // null writes TractorRollTurnDto.NoService (255): a host without it. None under way is a DTO with Place 0.
+    TractorRollTurnDto? TractorRollTurn = null,
     // The sim bar's "Add realistic roll, pitch and side draft" is ticked (phase 7b; fork only). In the frame's tail.
     bool SimRealistic = false,
     // Steering the tractor for the implement (phase 8; fork only); null with the setting off. In the frame's tail.
@@ -383,6 +399,40 @@ public record ImplementSteerDto(int Flags, string WhyNot, double MeasuredErrorM,
     double Confidence, double MapTrust, double LearnedGain, double SolveMs, float[] PathE, float[] PathN,
     double AverageErrorM = double.NaN, double BorrowedRollDeg = double.NaN);
 
+/// <summary>The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only; opened from Tools › Roll
+/// Correction and Vehicle › Roll; <c>TractorRollTurnZeroService.View</c>). The Status frame's tail.</summary>
+/// <param name="Place">Where the run under way was started: 0 none, 1 the steer wizard's Roll step, 2 the card;
+/// <see cref="NoService"/> (255) from a host without the tractor's roll zero by turning round (a rig's own backend).</param>
+/// <param name="Step">0 not started, 1 the first way measured, 2 waiting for the tractor turned round, 3 the second way.</param>
+/// <param name="FirstDeg">The first way's roll as sent; NaN before.</param>
+/// <param name="SecondsLeft">The seconds of the way being measured still to go.</param>
+/// <param name="Checks">Bits: 1 heard, 2 RTK fixed, 4 the antennas' heading, 8 standing still, 16 turned round, 32 on the
+/// first way's spot, 64 its roll read (<c>RollTurnChecks</c>); 0 while neither the card nor the Roll step is shown.</param>
+/// <param name="OffRoundDeg">The heading from the first way's turned round (+ right); NaN before the first way.</param>
+/// <param name="AcrossM">The rear axle's middle from the first way's, across (+ right); NaN before.</param>
+/// <param name="AlongM">The same, along (+ ahead); NaN before.</param>
+public sealed record TractorRollTurnDto(byte Place, byte Step, double FirstDeg, double SecondsLeft, byte Checks,
+    double OffRoundDeg, double AcrossM, double AlongM)
+{
+    /// <summary>The place the Status frame carries when the host has no such service: the card says so and offers no
+    /// Start.</summary>
+    public const byte NoService = 255;
+}
+
+/// <summary>The implement's own steer angle in work (fork only; <c>SteerTrimService</c>, Smart WAS's readings told apart
+/// by the work switch), for the Smart WAS panel.</summary>
+/// <param name="Splits">Smart WAS tells the readings apart by the work switch (SmartWasSnapshot.Splits).</param>
+/// <param name="HasValidTrim">The readings in work give an angle Apply would put in the tool profile.</param>
+/// <param name="WorkSamples">The readings in work kept.</param>
+/// <param name="RecommendedTrimDeg">The angle they give, degrees.</param>
+/// <param name="TrimConfidence">How sure, 0 to 100.</param>
+/// <param name="Settling">Readings left out just after the implement went in or out of work.</param>
+/// <param name="WorkNow">What the work switch says for the steering now (<c>SteerWork</c>: 0 not told apart, 1 lifted,
+/// 2 in work, 3 just changed).</param>
+/// <param name="AppliedDeg">The angle added to the guidance's now, degrees.</param>
+public sealed record SteerTrimDto(bool Splits, bool HasValidTrim, int WorkSamples, double RecommendedTrimDeg,
+    double TrimConfidence, int Settling, int WorkNow, double AppliedDeg);
+
 /// <summary>A GPS on a trailed implement, for Network IO › Implement GPS (fork only, <c>ImplementGpsView</c>).</summary>
 /// <param name="Why">Why no implement is drawn, as a short name the page puts into words ("no_fix", "silent" ...); "" when one is.</param>
 /// <param name="LogFile">The day's file inside the data folder (never the whole path: every browser reads this).</param>
@@ -392,6 +442,31 @@ public record ImplementSteerDto(int Flags, string WhyNot, double MeasuredErrorM,
 /// 1 open, 2 closed to ground (<c>ImplementWorkInput</c>).</param>
 /// <param name="WorkUse">What it does for the sections: 0 the option off, 1 on but Tool › Switches › Work switch off,
 /// 2 in work, 3 not in work, 4 not in work because the input is not known (<c>ImplementWorkUse</c>).</param>
+/// <param name="TurnStep">The roll zero by turning round: 0 not started, 1 measuring the first way, 2 waiting for the
+/// implement turned round, 3 measuring the second way (<c>RollTurnStep</c>). Sent in the frame's tail.</param>
+/// <param name="TurnFirstDeg">Its first way's roll as sent; NaN until measured. Sent in the frame's tail.</param>
+/// <param name="TurnSecondsLeft">The seconds of the way being measured still to go. Sent in the frame's tail.</param>
+/// <param name="TurnChecks">The calibration card's live checks of the last fix, bits (<c>RollTurnChecks</c>: 1 heard,
+/// 2 RTK fixed, 4 the antennas' heading, 8 standing still, 16 turned round, 32 on the first way's spot, 64 its roll read).
+/// Frame's tail.</param>
+/// <param name="TurnOffRoundDeg">How far its heading is now from the first way's turned round exactly (+ right); NaN
+/// before the first way. Frame's tail.</param>
+/// <param name="TurnApartAcrossM">Its centre line from the first way's now, across (+ right); NaN before. Frame's tail.</param>
+/// <param name="TurnApartAlongM">And along (+ ahead); NaN before. Frame's tail.</param>
+/// <param name="SectionsOn"><i>Sections and painting where it really is</i> is in use: ticked, with a trailed tool. Sent
+/// in the frame's tail.</param>
+/// <param name="SectionsByGps">The sections are placed by its GPS now (else the model's place, or going back to it).
+/// Sent in the frame's tail.</param>
+/// <param name="SectionsAcrossM">Where the sections' working centre is against the model's, metres, + right; 0 the
+/// model's. Sent in the frame's tail.</param>
+/// <param name="SectionsWhy">With <paramref name="SectionsOn"/> and not <paramref name="SectionsByGps"/>, why
+/// (<c>ImplementSectionsWhy</c>: 1 not heard, 2 no pose, 3 a receiver not RTK fixed, 4 the tractor's fix on old
+/// corrections or held, 5 more than 15° off the model, 6 no fix of both at the same instant in the last second); 0
+/// otherwise. Sent in the frame's tail, in the sections' byte.</param>
+/// <param name="SectionsSet">The option is ticked, as saved, in use or not: what its box shows (bit 5 of the sections'
+/// byte).</param>
+/// <param name="TowBetween">The tool is a tow-between one (fork only: the implement steering's tow-between pose).</param>
+/// <param name="AntennaBehindHitch">A tow-between tool's antenna behind the cart's hitch (m).</param>
 public record ImplementGpsDto(
     bool Listening, string Error, string Sender, string Sentence, bool Heard, double RateHz,
     int FixQuality, int Satellites, double AgeS, bool Paired, double TimeDiffS,
@@ -400,7 +475,12 @@ public record ImplementGpsDto(
     string Why, long Refused, string LogFile, long LogRows,
     double AntennaHeight, double AntennaRight, bool RollInvert, double RollZero, double BehindPin, bool Trailed,
     long Lost = 0, long Repeated = 0, string OtherSender = "", long FromOthers = 0,
-    int WorkInput = 0, int WorkUse = 0, bool TowBetween = false, double AntennaBehindHitch = 0);
+    int WorkInput = 0, int WorkUse = 0,
+    int TurnStep = 0, double TurnFirstDeg = double.NaN, double TurnSecondsLeft = 0,
+    int TurnChecks = 0, double TurnOffRoundDeg = double.NaN, double TurnApartAcrossM = double.NaN,
+    double TurnApartAlongM = double.NaN,
+    bool SectionsOn = false, bool SectionsByGps = false, double SectionsAcrossM = 0, int SectionsWhy = 0,
+    bool SectionsSet = false, bool TowBetween = false, double AntennaBehindHitch = 0);
 
 /// <summary>Tuning on the line: <c>LineTuneStage</c> (0 Idle, 1 Waiting, 2 Measuring, 3 Result,
 /// 4 Accepted, 5 Stopped, 6 Failed), whether it tunes the Stanley gains (else Steer Response),
@@ -424,19 +504,21 @@ public record DataStreamDto(string Name, int Finding, bool Faulty, double RateHz
 /// <summary>What the field data card shows beyond the worked area the status frame already
 /// carries: the boundary area less inner boundaries (0 = no boundary), the ground covered
 /// at least once (overlap counted once), and the trip area and distance. m² and m. The work
-/// rate (ha/hr) counts only the sections that are on (<c>MainViewModel.WorkRateHaPerHour</c>; fork only).
+/// rate (ha/h) counts only the sections that are on (<c>MainViewModel.WorkRateHaPerHour</c>; fork only).
 /// The ground inside the field (boundary less obstacles) painted and still to paint, m², the job's pace
-/// (ha/hr) and the time to paint what is left (s): NaN when not known (<c>MainViewModel.FieldProgress</c>;
+/// (ha/h) and the time to paint what is left (s): NaN when not known (<c>MainViewModel.FieldProgress</c>;
 /// fork only). The area selected on the map: its ground inside the field and still to paint, m², and the
 /// time to paint it, s; NaN with no selection (fork only). The job's work time (the tractor moving on or near
 /// the field) and its time with a section on, s; NaN with no job (<c>JobPace</c>; fork only): on the wire these
-/// two end the Status frame's tail, not the field data block.</summary>
+/// two end the Status frame's tail, not the field data block. The ground painted (m²) and the work (s) since
+/// AgOpenWeb was opened, over every field and job (<c>SessionWorkTotals</c>; fork only): the tail's last two.</summary>
 public record FieldDataDto(double BoundaryAreaSqM, double ActualAreaSqM, double TripAreaSqM, double TripDistanceM,
     double WorkRateHaPerHour = 0, double PaintedInsideSqM = double.NaN, double UnpaintedSqM = double.NaN,
     double PaceHaPerHour = double.NaN, double TimeLeftSeconds = double.NaN,
     double SelectionInsideSqM = double.NaN, double SelectionUnpaintedSqM = double.NaN,
     double SelectionTimeLeftSeconds = double.NaN, double WorkSeconds = double.NaN,
-    double SectionsOnSeconds = double.NaN);
+    double SectionsOnSeconds = double.NaN, double SessionPaintedSqM = double.NaN,
+    double SessionWorkSeconds = double.NaN);
 
 /// <summary>The ISOBUS task controller's heartbeat (PGN 240): whether section control is
 /// enabled on the implement, the implement's section count (0 = no implement), how many
@@ -604,9 +686,13 @@ public record ToolConfigDto(
     bool PassesOverLow = false,
     // The largest angle a trailed implement makes with the tractor, degrees; 0 = no limit
     // (ToolConfig.TrailingMaxAngle); fork only.
-    double TrailingMaxAngle = 0);
+    double TrailingMaxAngle = 0,
+    // The implement's own steer angle in work, degrees (ToolConfig.SteerTrimInWork); fork only. Sent in the Config
+    // frame's tail.
+    double SteerTrimInWork = 0);
 
 /// <summary>U-Turn tab (ConfigStore.Guidance). Style: 0 Omega, 1 Sagitta.</summary>
+/// <param name="MaxTurnLength">The longest U-turn the search planner makes, m (official 2.5a).</param>
 /// <param name="GoAroundRadius">The tightest a pass bends round a Go around obstacle, m.</param>
 /// <param name="GoAroundMargin">Room kept between the implement and a Go around obstacle, m.</param>
 /// <param name="CrossGap">The longest headland gap a pass is driven across instead of turned at, m; 0 = off.</param>
@@ -618,7 +704,7 @@ public record ToolConfigDto(
 /// <param name="DeadEndWay">At a dead end, the way through the headland to a pass still to do: 0 off, 1 ask, 2 drive without asking (fork only).</param>
 /// <param name="Teardrop">The teardrop U-turn where an obstacle stops the pass, when it leaves less to do (fork only).</param>
 /// <param name="NearCrop">U-turns at the field's edge moved towards the crop, with the sections off in the headland (fork only).</param>
-public record UturnConfigDto(int Style, double Extension, int Smoothing, double Radius, double DistanceFromBoundary,
+public record UturnConfigDto(int Style, double Extension, int Smoothing, double Radius, double DistanceFromBoundary, double MaxTurnLength,
     double GoAroundRadius, double GoAroundMargin, double CrossGap, int EntryMode = 0, double EntryStraight = 3.0,
     bool ForFrontTool = false, bool ForTrailedTool = false, bool TrailedOpen = false, int DeadEndWay = 1, bool Teardrop = false,
     bool NearCrop = false);
@@ -663,13 +749,29 @@ public record WizardDto(
     // buttons) and the choice it runs with (the wanted wheel speed).
     int TestStage = 0, double TestChoice = 0,
     // The host closed the wizard (the screen in control went): no live state, only this.
-    bool Closed = false)
+    bool Closed = false,
+    // The Roll step's zero by turning round (fork only): null on another step, or with none.
+    WizardRollTurnDto? RollTurn = null)
 {
     /// <summary>The wizard the host closed (MainViewModel.SteerWizardClosedByHost).</summary>
     public static readonly WizardDto ClosedByHost = new(
         0, 0, "", "", "", false, false, false, false, "",
         0, 0, "", 0, 0, false, 0, 0, 0, 0, "", "", 0, false, false, "", 0, "", false, Closed: true);
 }
+
+/// <summary>The steer wizard's Roll step: the tractor's roll zero by turning round (fork only;
+/// <c>TractorRollTurnZeroService.View</c>). The frame's tail, after <see cref="WizardDto.Closed"/>: a byte 1 and these,
+/// written only when there is one.</summary>
+/// <param name="Step">0 not started, 1 the first way measured, 2 waiting for the tractor turned round, 3 the second way.</param>
+/// <param name="FirstDeg">The first way's roll as sent; NaN before.</param>
+/// <param name="SecondsLeft">The seconds of the way being measured still to go.</param>
+/// <param name="Checks">Bits: 1 heard, 2 RTK fixed, 4 the antennas' heading, 8 standing still, 16 turned round, 32 on the
+/// first way's spot, 64 its roll read (<c>RollTurnChecks</c>).</param>
+/// <param name="OffRoundDeg">The heading from the first way's turned round (+ right); NaN before the first way.</param>
+/// <param name="AcrossM">The rear axle's middle from the first way's, across (+ right); NaN before.</param>
+/// <param name="AlongM">The same, along (+ ahead); NaN before.</param>
+public record WizardRollTurnDto(byte Step, double FirstDeg, double SecondsLeft, byte Checks, double OffRoundDeg,
+    double AcrossM, double AlongM);
 
 /// <summary>Vehicle tab: type / hitch / dimensions / antenna (ConfigStore.Vehicle).</summary>
 public record VehicleConfigDto(
@@ -689,8 +791,9 @@ public record VehicleConfigDto(
     double ImuOffset,
     int Color = 0xFFFFFF,          // the vehicle's colour on the map, 0xRRGGBB (fork only)
     int DualWheels = 0,            // dual wheels on the map: 0 single, 1 drive axle, 2 both (fork only)
-    string FrontTyre = "",         // a tractor's tyres as written on them ("540/65R38"), "" the picture's (fork only)
-    string RearTyre = "",
+    string FrontTyre = "",         // the vehicle's tyres as written on them ("540/65R38"), "" the picture's: a tractor's
+    string RearTyre = "",          // front and rear, a combine's drive (front) and steering (rear) wheels, an articulated
+                                   // tractor's front and rear half (fork only)
     double CabWidth = 0,           // a tractor's cab roof on the map: width, length, back edge ahead of the rear
     double CabLength = 0,          // axle (m); width or length 0 = the picture's roof (fork only)
     double CabBack = 0);
@@ -760,7 +863,7 @@ public record NtripMountpointsDto(int Seq, string For, string Status, IReadOnlyL
 /// "Search the network" from the bookmark editor (ConnectionState.WebPageScan).</summary>
 public record WebCardsDto(IReadOnlyList<WebCardDto> Cards, WebPageScanDto Scan);
 public record WebCardDto(string Name, string Url);
-/// <summary>Status is "" (none yet), "searching" or "done"; Networks the networks searched; Pages
+/// <summary>Status is "" (none yet), "searching", "done" or "partial"; Networks the networks searched; Pages
 /// the pages found (Name = the page's title, empty when it has none).</summary>
 public record WebPageScanDto(int Seq, string Status, string Networks, IReadOnlyList<WebCardDto> Pages);
 

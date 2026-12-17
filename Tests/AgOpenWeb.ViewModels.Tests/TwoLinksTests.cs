@@ -82,6 +82,28 @@ public class TwoLinksTests
     }
 
     [Test]
+    public void A_hold_that_fails_is_logged_and_tried_again_at_the_next_tick()
+    {
+        // It is called from the 100 ms module loop, which ended at the first exception: the hold
+        // and the GPS-lost check stopped for good (Sourcery on fork #328).
+        var b = new MainViewModelBuilder();
+        var states = new[] { new SectionControlState { Index = 0, ButtonState = SectionButtonState.On } };
+        bool fails = false;
+        b.SectionControlService.NumSections.Returns(1);
+        b.SectionControlService.SectionStates.Returns(_ => fails ? throw new System.InvalidOperationException("a step that fails") : states);
+        var vm = b.Build();
+        vm.IsFieldOpen = true; // the section buttons work with a field open
+
+        fails = true;
+        Assert.DoesNotThrow(() => vm.UpdateSecondLinks(OnBoth));
+        Assert.That(vm.State.Connections.IsOnTwoLinks, Is.True);
+
+        fails = false;
+        vm.UpdateSecondLinks(OnBoth);
+        b.SectionControlService.Received(1).SetSectionState(0, SectionButtonState.Off);
+    }
+
+    [Test]
     public void Nothing_on_two_links_changes_nothing()
     {
         var b = new MainViewModelBuilder();

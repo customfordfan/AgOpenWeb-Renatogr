@@ -6,6 +6,7 @@ using AgOpenWeb.Models.Base;
 using AgOpenWeb.Models.State;
 using AgOpenWeb.Models.Track;
 using Microsoft.Extensions.Logging;
+using NSubstitute;
 
 namespace AgOpenWeb.ViewModels.Tests;
 
@@ -45,6 +46,53 @@ public class YouTurnSwitchLogTests
             Assert.That(vm.IsYouTurnEnabled, Is.False);
             Assert.That(log.Lines, Has.Some.EqualTo("[YouTurn] Automatic U-turns off: U-turn button"));
             Assert.That(toasts, Has.Some.StartsWith("Automatic U-turns off"), "a touch on it by mistake is seen at once");
+        });
+    }
+
+    [Test]
+    public void Switched_off_the_pipeline_is_told_before_the_screens()
+    {
+        // The screens are told through FailureReported; one that threw there left the caller's push to the pipeline
+        // undone, the switch off on the screen and the pipeline still turning (Sourcery on fork #297).
+        var builder = new MainViewModelBuilder();
+        var vm = builder.Build();
+        vm.SelectedTrack = AbLine();
+        vm.IsYouTurnEnabled = true;
+        vm.IsAutoSteerEngaged = true;
+        bool? pipelineOffWhenTold = null;
+        vm.FailureReported += _ => pipelineOffWhenTold = builder.GpsPipelineService.ReceivedCalls().Any(c =>
+            c.GetMethodInfo().Name == nameof(builder.GpsPipelineService.SetYouTurnEnabled) && c.GetArguments()[0] is false);
+        builder.GpsPipelineService.ClearReceivedCalls();
+
+        vm.ToggleYouTurnCommand!.Execute(null);
+
+        Assert.That(pipelineOffWhenTold, Is.True, "the screens were told after the pipeline had U-turns off");
+    }
+
+    [Test]
+    public void Switched_off_with_no_pass_to_turn_at_the_end_of_says_nothing()
+    {
+        // Contour, or no track: there is no end of a pass, and "AutoSteer will not turn at the end of the pass" was
+        // read as a fault (Sourcery on fork #297).
+        var (vm, log, toasts) = Build();
+        vm.IsYouTurnEnabled = true;
+        vm.IsAutoSteerEngaged = true;
+        vm.IsContourModeOn = true;
+        vm.ToggleYouTurnCommand!.Execute(null);
+
+        var (noTrack, _, noTrackToasts) = Build();
+        noTrack.SelectedTrack = null;
+        noTrack.IsYouTurnEnabled = true;
+        noTrack.IsAutoSteerEngaged = true;
+        noTrack.ToggleYouTurnCommand!.Execute(null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.IsYouTurnEnabled, Is.False);
+            Assert.That(log.Lines, Has.Some.EqualTo("[YouTurn] Automatic U-turns off: U-turn button"));
+            Assert.That(toasts, Has.None.StartsWith("Automatic U-turns off"));
+            Assert.That(noTrack.IsYouTurnEnabled, Is.False);
+            Assert.That(noTrackToasts, Has.None.StartsWith("Automatic U-turns off"));
         });
     }
 
@@ -106,7 +154,8 @@ public class YouTurnSwitchLogTests
             Assert.That(vm.IsYouTurnEnabled, Is.True);
             Assert.That(log.Lines, Has.Some.EqualTo(
                 "[YouTurn] Automatic U-turns on: open track chosen after a closed one; they were on before it"));
-            Assert.That(toasts, Has.Some.StartsWith("Automatic U-turns on again"));
+            // The whole toast, the reason too (Sourcery on fork #319: a wrong reason after the same words passed).
+            Assert.That(toasts, Has.Some.EqualTo("Automatic U-turns on again: they were on before the closed track"));
         });
     }
 

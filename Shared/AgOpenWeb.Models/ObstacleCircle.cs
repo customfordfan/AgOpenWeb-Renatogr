@@ -103,8 +103,16 @@ public readonly record struct ObstacleCircle(double CenterEasting, double Center
     /// order drawn (round and round a recorded pond) it could grow with their cube and hold up the
     /// host. The shuffle has a fixed seed, so the same points give the same circle.
     /// </summary>
-    public static ObstacleCircle Covering(IReadOnlyList<BoundaryPoint> points)
+    public static ObstacleCircle Covering(IReadOnlyList<BoundaryPoint> points) => Covering(points, out _);
+
+    /// <summary>
+    /// <see cref="Covering(IReadOnlyList{BoundaryPoint})"/>, with <paramref name="work"/> the number of points held
+    /// against a circle: a measure of its work that does not depend on the machine (Sourcery on fork #288: a time
+    /// limit was met without the shuffle too).
+    /// </summary>
+    internal static ObstacleCircle Covering(IReadOnlyList<BoundaryPoint> points, out long work)
     {
+        work = 0;
         if (points.Count == 0) throw new ArgumentException("No points", nameof(points));
         var shuffled = new BoundaryPoint[points.Count];
         for (int i = 0; i < shuffled.Length; i++) shuffled[i] = points[i];
@@ -120,16 +128,19 @@ public readonly record struct ObstacleCircle(double CenterEasting, double Center
         for (int i = 1; i < points.Count; i++)
         {
             var pi = points[i];
+            work++;
             if (Holds(c, pi)) continue;
             c = (pi.Easting, pi.Northing, 0.0);
             for (int j = 0; j < i; j++)
             {
                 var pj = points[j];
+                work++;
                 if (Holds(c, pj)) continue;
                 c = OnDiameter(pi, pj);
                 for (int k = 0; k < j; k++)
                 {
                     var pk = points[k];
+                    work++;
                     if (!Holds(c, pk)) c = Through(pi, pj, pk);
                 }
             }

@@ -14,6 +14,7 @@ using AgOpenWeb.Models.YouTurn;
 using AgOpenWeb.Services.Geometry;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.YouTurn;
+using AgOpenWeb.Services.YouTurn.Planner;
 using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.Services.Pipeline;
@@ -43,10 +44,16 @@ internal sealed class UTurnStep
     private readonly ConfigurationStore _configStore;
     private readonly Func<double, double, bool> _isPointCovered;
     private readonly ILogger _logger;
+    private readonly UTurnPlannerLink? _planner;
+    // The drive with the search planner, in place of the state machine's automatic turn; null with the planner off.
+    private readonly PlannedDrive? _drive;
 
     public UTurnStep(YouTurnStateMachine youTurnStateMachine, IAudioService audioService,
-        ConfigurationStore configStore, Func<double, double, bool> isPointCovered, ILogger logger)
+        ConfigurationStore configStore, Func<double, double, bool> isPointCovered, ILogger logger,
+        UTurnPlannerLink? planner = null)
     {
+        _planner = planner;
+        _drive = planner is null ? null : new PlannedDrive(configStore, logger);
         _youTurnStateMachine = youTurnStateMachine;
         _audioService = audioService;
         _configStore = configStore;
@@ -86,6 +93,23 @@ internal sealed class UTurnStep
     private double _syntheticHeadlandConfigKey;
     private double _syntheticHeadlandInsetUsed;
 
+    /// <summary>The search planner's link, with the planner switched on (Plans/UTURN_PLANNER_BUILD_PLAN.md,
+    /// Phase 2); null with it off, as by default.</summary>
+    public UTurnPlannerLink? Planner => _planner;
+
+    /// <summary>
+    /// The planner the link's <see cref="UTurnPlannerLink.Here"/> was found with this fix, or null when it found no place
+    /// or its service published another planner while it looked (fork only). The planner is made on its service's worker,
+    /// so <see cref="UTurnPlannerLink.Planner"/> read after <c>Follow</c> can be a newer one than the place was found
+    /// with; the fork's guards walk the pass with this one, so the planner and its place are one snapshot (Sourcery's
+    /// sixteenth review of fork #678: a newer planner's pass was walked from the older planner's place).
+    /// </summary>
+    public ITurnPlanner? HerePlanner { get; private set; }
+
+    // Fork only: the planner whose place was found on the fix one of the drive's turns started on, kept while that turn
+    // is driven: the turn was the planner's, so the fix it ends on is too (PlannerMakesTheTurns; Sourcery on fork #679).
+    private ITurnPlanner? _turnStartedBy;
+
     /// <summary>The working state itself, for tests that set a turn up.</summary>
     public YouTurnWorkingState Working => _youTurn;
 
@@ -100,6 +124,7 @@ internal sealed class UTurnStep
     {
         _arrowKept = null;
         YouTurnStateMachine.ClearState(_youTurn);
+        _drive?.TurnDropped(_youTurn);
     }
 
     /// <summary>
@@ -117,6 +142,7 @@ internal sealed class UTurnStep
     {
         bool? arrow = _youTurn.IsExecuting ? null : _youTurn.NextUTurnDirectionLeftOverride ?? _youTurn.HeldDirectionLeft;
         YouTurnStateMachine.ClearState(_youTurn);
+        _drive?.TurnDropped(_youTurn);
         _arrowKept = arrow is { } left ? (left, _youTurnTrack, guidance.HowManyPathsAway, guidance.IsHeadingSameWay) : null;
         if (arrow is { } kept)
             _logger.LogDebug("[YouTurn] AutoSteer off with the U-turn arrow set {Side}: kept for pass {Pass} going the same way",
@@ -124,7 +150,11 @@ internal sealed class UTurnStep
     }
 
     /// <summary>Drop a planned turn so the next tick plans again.</summary>
-    public void DiscardPlanned() => YouTurnStateMachine.DiscardPlannedTurn(_youTurn);
+    public void DiscardPlanned()
+    {
+        YouTurnStateMachine.DiscardPlannedTurn(_youTurn);
+        _drive?.TurnDropped(_youTurn);
+    }
 
     /// <summary>The track of this cycle: a different one drops what was planned on the old.</summary>
     public void OnTrack(Models.Track.Track? track)
@@ -153,6 +183,7 @@ internal sealed class UTurnStep
             _youTurnTeardrop = teardrop;
             _arrowKept = null;
             _youTurnStateMachine.ForgetTrack(_youTurn);
+            _drive?.Forget(_youTurn);
         }
         else if (track != null
             && (!ReferenceEquals(track.Points, _youTurnTrackPoints) || Math.Abs(passSpacing - _youTurnPassSpacing) > 1e-6))
@@ -213,7 +244,7 @@ internal sealed class UTurnStep
             // A planned turn aims at the pass the old skip chose: drop it so the next tick
             // plans for the new one (AgOpenGPS cboxpRowWidth: ResetCreatedYouTurn unless
             // triggered, #410). A turn already being driven is left alone.
-            if (!_youTurn.IsExecuting) YouTurnStateMachine.DiscardPlannedTurn(_youTurn);
+            if (!_youTurn.IsExecuting) DiscardPlanned();
     }
 
     /// <summary>The U-turn switch and a direction asked for, into the working state.</summary>
@@ -271,6 +302,17 @@ internal sealed class UTurnStep
         // No U-turns in contour mode (AgOpenGPS DisableYouTurnButtons).
         hasTickableTrack = track != null && track.Points.Count >= 2 && !contourOn && recordedPath == null;
 
+        // The search planner, switched on: its inputs kept this fix's, and the tractor on its stretch.
+        // Fork only: the planner read on either side of Follow; the same object both times is the one Follow found the
+        // place with (a planner is never published again once replaced), else the place may be an older planner's and
+        // none is kept for this fix (HerePlanner).
+        var plannerBeforeFollow = _planner?.Planner;
+        _planner?.Follow(boundary, track, workHeadland, guidance, driftedEasting, driftedNorthing,
+            locate: hasTickableTrack && !_youTurn.IsExecuting, working: autoSteerEngaged);
+        HerePlanner = _planner is { Here: not null } && ReferenceEquals(plannerBeforeFollow, _planner.Planner)
+            ? plannerBeforeFollow
+            : null;
+
         var tickPosition = pos with { Easting = driftedEasting, Northing = driftedNorthing };
         // An open curve whose ends face each other turns at the opening between them as at a
         // headland: the U-turn gets the field with that opening as a virtual boundary (#694).
@@ -296,57 +338,105 @@ internal sealed class UTurnStep
             // tried again ten times as often.
             TimeLapse: timeLapse);
 
-        // Manual trigger — runs even when the auto gate would fail (e.g., YouTurn
-        // toggle off). TriggerManual enforces its own preconditions (autosteer +
-        // track + no turn already in progress) and sets a status message otherwise.
-        if (manualYouTurn.HasValue && hasTickableTrack)
+        // With the search planner switched on and a field and a track to plan in, the drive is the planner's
+        // (PlannedDrive), every fix: the automatic turn, the button's, and what the operator is told. Never both: a
+        // turn the present method started (the button with nothing to plan in) is the present method's to its end,
+        // and a turn of the drive's is the drive's to its end.
+        // Whether the planner is made, read once before the drive ticks (fork only: PlannerMakesTheTurns below): by the
+        // place Follow found the tractor at with it, not by the planner itself. The planner is made on its service's
+        // worker, so one made between Follow and here had no place for this fix, and the guards then took the planner's
+        // look with nothing to look from: neither guard looked for an obstacle that fix (Sourcery's fifteenth review of
+        // fork #678). Follow locates the tractor whenever it is given a track to steer on and no turn is being driven.
+        // A planner replaced while Follow looked leaves none for this fix (HerePlanner, the sixteenth review).
+        bool plannerMade = HerePlanner != null;
+        // Fork only: whether one of the drive's own turns was being driven as this fix began. Follow found no place for
+        // the fix that turn ends on (a turn was being driven), so HerePlanner is none then, and the planner that made the
+        // turn still makes the next one (PlannerMakesTheTurns below).
+        bool driveWasTurning = _drive is { Turning: true };
+        bool toTheDrive = _drive != null && (_drive.Turning || (_planner!.HasInputs && !_youTurn.IsExecuting));
+        if (toTheDrive)
         {
-            // IsHeadingSameWay is computed fresh by the state machine each tick;
-            // HowManyPathsAway and NudgeOffset are already authoritative on
-            // _guidanceWorking (D3 — SetActiveTrack writes directly).
-            youTurnTickEffects = _youTurnStateMachine.TriggerManual(
-                manualYouTurn.Value, autoSteerEngaged,
-                in tickCtx, guidance, _youTurn);
+            youTurnTickEffects = _drive.Tick(in tickCtx, manualYouTurn, autoSteerEngaged, hasTickableTrack,
+                youTurnEnabled && hasValidHeadlandLine, guidance, _youTurn, _planner);
         }
-        else if (manualYouTurn.HasValue)
+        else
         {
-            // No line to turn on (no track, contour, a recorded path): the press is answered too. Fork only.
-            youTurnTickEffects = new YouTurnEffects { StatusMessage = YouTurnEffects.NoLineForManualTurn, TellOperator = true };
-        }
-
-        // The arrow's side kept when AutoSteer went off, for the end it was for (fork only).
-        if (autoSteerEngaged && _arrowKept is { } kept)
-        {
-            _arrowKept = null;
-            if (ReferenceEquals(kept.Track, track) && kept.Pass == guidance.HowManyPathsAway
-                && kept.SameWay == guidance.IsHeadingSameWay && !_youTurn.IsExecuting)
+            // Manual trigger — runs even when the auto gate would fail (e.g., YouTurn
+            // toggle off). TriggerManual enforces its own preconditions (autosteer +
+            // track + no turn already in progress) and sets a status message otherwise.
+            if (manualYouTurn.HasValue && hasTickableTrack)
             {
-                _youTurn.NextUTurnDirectionLeftOverride ??= kept.Left;
-                _logger.LogDebug("[YouTurn] AutoSteer on again on pass {Pass}: the U-turn arrow's side ({Side}) goes into the turn",
-                    kept.Pass, kept.Left ? "left" : "right");
+                // IsHeadingSameWay is computed fresh by the state machine each tick;
+                // HowManyPathsAway and NudgeOffset are already authoritative on
+                // _guidanceWorking (D3 — SetActiveTrack writes directly).
+                youTurnTickEffects = _youTurnStateMachine.TriggerManual(manualYouTurn.Value, autoSteerEngaged, in tickCtx, guidance, _youTurn);
+            }
+            else if (manualYouTurn.HasValue)
+            {
+                // No line to turn on (no track, contour, a recorded path): the press is answered too. Fork only.
+                youTurnTickEffects = new YouTurnEffects { StatusMessage = YouTurnEffects.NoLineForManualTurn, TellOperator = true };
+            }
+
+            // The arrow's side kept when AutoSteer went off, for the end it was for (fork only).
+            if (autoSteerEngaged && _arrowKept is { } kept)
+            {
+                _arrowKept = null;
+                if (ReferenceEquals(kept.Track, track) && kept.Pass == guidance.HowManyPathsAway
+                    && kept.SameWay == guidance.IsHeadingSameWay && !_youTurn.IsExecuting)
+                {
+                    _youTurn.NextUTurnDirectionLeftOverride ??= kept.Left;
+                    _logger.LogDebug("[YouTurn] AutoSteer on again on pass {Pass}: the U-turn arrow's side ({Side}) goes into the turn",
+                        kept.Pass, kept.Left ? "left" : "right");
+                }
+            }
+
+            // Not while the way to the start of the pass is driven: the tractor crosses the headland
+            // along it, and a turn would be planned for where it heads now (fork only).
+            bool autoTick = _drive == null && autoSteerEngaged && hasTickableTrack
+                && youTurnEnabled && hasValidHeadlandLine && !onWayOntoLine;
+            // A cycle without the automatic tick still counts: a search or a build stopped for the cycle's
+            // time goes on only in the very next GPS cycle, not after AutoSteer was off for a while with the
+            // tractor driven on (Sourcery on fork #324; fork only).
+            if (!autoTick)
+                _youTurnStateMachine.CycleWithoutTick();
+            if (autoTick)
+            {
+                _youTurn.YouTurnCounter++;
+
+                var autoEffects = _youTurnStateMachine.Tick(in tickCtx, guidance, _youTurn);
+                // If a manual trigger already set effects this cycle, keep those —
+                // state-machine branches make the auto tick a no-op mid-turn anyway.
+                youTurnTickEffects ??= autoEffects;
+            }
+            else if (autoSteerEngaged && hasTickableTrack && _youTurn.IsExecuting)
+            {
+                // A manual turn is executing but the auto tick is gated off (no headland —
+                // manual turns don't need one — or the YouTurn toggle off). Still run the
+                // completion checks, or the turn never completes and the tractor is left
+                // without steering (#163).
+                youTurnTickEffects ??= _youTurnStateMachine.TickExecutingTurn(in tickCtx, guidance, _youTurn);
             }
         }
 
-        // Not while the way to the start of the pass is driven: the tractor crosses the headland
-        // along it, and a turn would be planned for where it heads now (fork only).
-        if (autoSteerEngaged && hasTickableTrack
-            && youTurnEnabled && hasValidHeadlandLine && !onWayOntoLine)
-        {
-            _youTurn.YouTurnCounter++;
-
-            var autoEffects = _youTurnStateMachine.Tick(in tickCtx, guidance, _youTurn);
-            // If a manual trigger already set effects this cycle, keep those —
-            // state-machine branches make the auto tick a no-op mid-turn anyway.
-            youTurnTickEffects ??= autoEffects;
-        }
-        else if (autoSteerEngaged && hasTickableTrack && _youTurn.IsExecuting)
-        {
-            // A manual turn is executing but the auto tick is gated off (no headland —
-            // manual turns don't need one — or the YouTurn toggle off). Still run the
-            // completion checks, or the turn never completes and the tractor is left
-            // without steering (#163).
-            youTurnTickEffects ??= _youTurnStateMachine.TickExecutingTurn(in tickCtx, guidance, _youTurn);
-        }
+        TurnsByTheDrive = toTheDrive;
+        // The fix one of the drive's turns ends on is still the planner's (fork only): with no place found for it,
+        // it counted as none, the pass was bent round the Go around obstacles beside the tractor for that fix, and the
+        // bend's pin kept it bent until the obstacle was passed (GpsPipelineService.SetGoAroundByThePlanner): the
+        // tractor was steered along the bend while the planner turned at the end of its stretch, its next turn was
+        // passed without being joined ("past the end of this pass, at an obstacle"), and the net under the bend took
+        // AutoSteer off just after a way round (the farm jobs on 13 Dec 2026, R11 to R44). Only a turn the planner
+        // started from a place it found (_turnStartedBy), and only with a planner made now, which makes the next turn: a
+        // planner made again under the turn keeps that fix the planner's (Sourcery's second review of fork #679: one bent
+        // fix sets a pin that keeps the passes bent until its obstacle is passed), and one still being made leaves it
+        // bent, as any fix with no planner made. No planner's place is taken for that fix either way (HerePlanner is
+        // none), so neither its look nor the replaced one's walks the pass then, and the off-line net runs (Sourcery's
+        // first review: the replacement was taken for the planner of the turn).
+        bool turnEndedHere = driveWasTurning && _drive is { Turning: false } && _turnStartedBy != null
+            && _planner!.Planner != null;
+        if (_drive is { Turning: true }) { if (!driveWasTurning) _turnStartedBy = HerePlanner; }
+        else _turnStartedBy = null;
+        PlannerMakesTheTurns = _drive is { Turning: true }
+            || (toTheDrive && (plannerMade || turnEndedHere) && youTurnEnabled && hasValidHeadlandLine && hasTickableTrack);
 
         // U-turn sounds (#110); the audio service gates them on the U-turn sound setting.
         if (youTurnTickEffects?.TurnCreationFailedSound == true) _audioService.Play(SoundEffect.UTurnTooClose);
@@ -370,13 +460,18 @@ internal sealed class UTurnStep
         // isYouTurnBtnOn), and a manual turn started then completes through
         // TickExecutingTurn above. Clearing every cycle while off used to kill
         // manual turns the moment they were created.
-        if (!youTurnEnabled && _youTurnWasEnabled) _youTurnStateMachine.OnYouTurnSwitchedOff();
+        if (!youTurnEnabled && _youTurnWasEnabled)
+        {
+            _youTurnStateMachine.OnYouTurnSwitchedOff();
+            _drive?.SwitchedOff();
+        }
         if (!youTurnEnabled && _youTurnWasEnabled
             && (_youTurn.IsTriggered || _youTurn.IsExecuting || _youTurn.TurnPath != null))
         {
             _logger.LogInformation("[YouTurn] Automatic U-turns switched off: the turn {What} is dropped",
                 _youTurn.IsExecuting ? "being driven" : "planned"); // fork only
             YouTurnStateMachine.ClearState(_youTurn);
+            _drive?.TurnDropped(_youTurn);
             cleared = true;
         }
         _youTurnWasEnabled = youTurnEnabled;
@@ -384,9 +479,35 @@ internal sealed class UTurnStep
         return cleared;
     }
 
+    /// <summary>The turn being driven is the planner's.</summary>
+    public bool PlannerTurning => _drive is { Turning: true };
+
+    /// <summary>
+    /// Whether this fix's turns were the search planner's to make, as the last <see cref="Tick"/> left them: one of
+    /// its turns driven, or the tick handed to it with the planner made (not still being made after an edit, nor
+    /// refused), automatic U-turns on, a turn line and a track it turns on. The planner counts once the tick has found
+    /// the tractor's place with it (its link's <c>Here</c>, before the drive ticks), so one its worker makes after that
+    /// counts from the next tick, as the drive takes it then (Sourcery's fifteenth review of fork #678). The fix one
+    /// of its turns ends on, with no place found for it, still counts for the planner that made the turn. What
+    /// <c>GoAroundPasses.ByThePlanner</c> follows (fork only).
+    /// </summary>
+    public bool PlannerMakesTheTurns { get; private set; }
+
+    /// <summary>
+    /// The last <see cref="Tick"/> handed this fix's turns to the search planner's drive, so a turn path it left is the
+    /// planner's, not the method's before it (a turn that method started is its own to its end). Fork only: the
+    /// pipeline stamps the planner's turns with the obstacles (Sourcery's third review of fork #677).
+    /// </summary>
+    public bool TurnsByTheDrive { get; private set; }
+
     /// <summary>The guidance ran off the end of the turn before the state machine's checks completed it.</summary>
     public YouTurnEffects CompleteFromGuidance(in YouTurnStateMachine.TickContext tickCtx, GuidanceWorkingState guidance) =>
-        _youTurnStateMachine.CompleteFromGuidance(in tickCtx, guidance, _youTurn);
+        _drive is { Turning: true }
+            ? _drive.CompleteFromGuidance(in tickCtx, guidance, _youTurn)
+            : _youTurnStateMachine.CompleteFromGuidance(in tickCtx, guidance, _youTurn);
+
+    /// <summary>The drive with the search planner (its state, for tests); null with the planner off.</summary>
+    public PlannedDrive? Drive => _drive;
 
     /// <summary>The turn for the cycle's snapshot.</summary>
     public YouTurnSnapshot Snapshot(bool justCompleted) => BuildYouTurnSnapshot(_youTurn, justCompleted);

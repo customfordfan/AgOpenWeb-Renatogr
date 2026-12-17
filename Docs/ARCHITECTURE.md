@@ -306,6 +306,7 @@ public class GuidanceConfig : ReactiveObject
     public LineEntryMode LineEntryMode { get; set; } // joining a new line in the headland: Nearest, Ask, PassStart (fork only)
     public double LineEntryStraight { get; set; }    // straight on the pass before the headland line, m
     public double UTurnSmoothing { get; set; }
+    public double MaxTurnLength { get; set; }   // the search planner's longest turn (planner switch)
 
     // Tram Lines
     public bool TramLinesEnabled { get; set; }
@@ -699,10 +700,18 @@ is compared, dropped selectively or chosen between the links:
   (IP_PKTINFO, `BeginReceiveMessageFrom`), and `TwoLinkDetector` (`Services/Network`) watches each sender's
   address. A module is on two links when it is heard on both, on each at least 10 datagrams in a row with no
   gap over 1 s (`Repeats`, `GapMs`). One stray datagram, or a few, never is: a detection stops the app.
+- One detector serves every socket that gives the link (the module port and the GPS ports), and only what the app
+  uses counts: a PGN with its header (0x80 0x81) or a GPS text line (`TwoLinkDetector.IsModuleData`). A sender is
+  followed on up to 4 links (`MaxLinks`); a run counts up to `Repeats` and stays there. At most 64 senders are
+  followed (`MaxSenders`): the next one takes the place of the quietest one never found on two links, and with
+  none such it is not followed (a module found is never forgotten while it is still heard). After Sourcery's
+  review of fork #328 (6 Dec 2026): one detector per socket missed a module heard through two sockets, a stranger's
+  datagrams could stop the app, a third link shared a record with another, and the list was cleared when full.
 - While it is, nothing from that module is used, from either link: no position, no guidance, no steering.
   `MainViewModel.UpdateSecondLinks` holds the state the app goes to when control ends (`OnBrowserControlEnded`:
   AutoSteer, Free Drive, the sections, a section On by hand too, and the steer wizard off), again at the next
-  status tick if anything is turned on.
+  status tick if anything is turned on. A failure of that hold is logged and tried again at the next tick: it
+  never leaves the 100 ms module loop, whose catch is outside its loop.
 - The operator is told over the map, in place of GPS lost, until it clears (`#twolinks`, `IsOnTwoLinks` in the
   status frame): the module, both links by name and as cable or Wi-Fi (`LinkKind`), and the fix. On cable and
   Wi-Fi that is only "turn the Wi-Fi off (or take the tablet off that network) and keep the cable", never the
@@ -724,7 +733,8 @@ is compared, dropped selectively or chosen between the links:
   (the socket is asked once; if it can't, a warning is logged and receiving goes on without it).
 
 Tests: `TwoLinkDetectorTests` (the tester's router replayed: found, nothing used, cleared when the cable is
-pulled, found when it is plugged in; stray datagrams never found), `TwoLinksTests` (the stop and its hold).
+pulled, found when it is plugged in; stray datagrams never found; three links, a stranger, a full list, one detector
+for every socket, nothing allocated with none found), `TwoLinksTests` (the stop and its hold, a hold that fails).
 
 **Fork only.** This is the code of official PR #900, which was closed (25 Nov 2026) in favour of official #944
 (*Data quality: one monitor, many sensors*): there `FixTimeSensor` only warns (a toast and a `[Data]` log line)

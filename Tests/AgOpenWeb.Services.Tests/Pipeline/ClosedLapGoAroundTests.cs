@@ -19,6 +19,7 @@ using AgOpenWeb.Services.Section;
 using AgOpenWeb.Services.Tool;
 using AgOpenWeb.Services.Track;
 using AgOpenWeb.Services.YouTurn;
+using AgOpenWeb.Services.YouTurn.Planner;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using NUnit.Framework;
@@ -74,7 +75,13 @@ public class ClosedLapGoAroundTests
         config.Guidance.UTurnDistanceFromBoundary = 2;
         config.Guidance.GoAroundRadius = 6;
         config.Guidance.GoAroundMargin = 1;
+        BuildPipeline();
+    }
 
+    /// <summary>The pipeline on the configuration set up, with the search planner when one is given.</summary>
+    private void BuildPipeline(TurnPlannerService? planner = null)
+    {
+        var config = ConfigurationStore.Instance;
         _gpsService = new GpsService();
         _gpsService.Start();
         var toolPosition = _toolPosition = new ToolPositionService(config);
@@ -82,7 +89,7 @@ public class ClosedLapGoAroundTests
         var sectionControl = new SectionControlService(toolPosition, coverage, config);
         var autoSteer = new AutoSteerService(new TrackGuidanceService(),
             Substitute.For<IUdpCommunicationService>(), _gpsService, config);
-        var headingFusion = Substitute.For<IGpsHeadingFusionService>();
+        var headingFusion = _headingFusion = Substitute.For<IGpsHeadingFusionService>();
         headingFusion.FuseHeading(Arg.Any<double>(), Arg.Any<double>(), Arg.Any<bool>(),
                 Arg.Any<double>(), Arg.Any<double>(), Arg.Any<double>(), Arg.Any<bool>())
             .Returns(ci => ci.ArgAt<double>(0));
@@ -101,7 +108,8 @@ public class ClosedLapGoAroundTests
             headingFusion,
             NullLogger<GpsPipelineService>.Instance,
             config,
-            new PositionEstimator());
+            new PositionEstimator(),
+            planner);
 
         _plane = new LocalPlane(_origin, new SharedFieldProperties());
         _pipeline.SetLocalPlane(_plane);
@@ -134,6 +142,7 @@ public class ClosedLapGoAroundTests
     private static readonly (double E, double N)[] Wall = { (-50, 0), (-10, 0), (-10, 6), (-50, 6) };
 
     private (double E, double N)[] _obstacle = Clump;
+    private IGpsHeadingFusionService _headingFusion = null!;
 
     private static Models.Track.Track BoundaryCurve() => new()
     {
@@ -203,9 +212,9 @@ public class ClosedLapGoAroundTests
 
     /// <summary>Drive a bicycle on the cycle's steer angle, from (<paramref name="e"/>, -60) north,
     /// until <paramref name="untilN"/> or AutoSteer goes off.</summary>
-    private Drive DriveNorth(double e, double untilN)
+    private Drive DriveNorth(double e, double untilN, double fromN = -60)
     {
-        var d = new Drive { E = e, N = -60 };
+        var d = new Drive { E = e, N = fromN };
         double step = SpeedKmh / 3.6 * 0.1;
         for (int i = 0; i < 3000 && d.N < untilN; i++)
         {
@@ -284,6 +293,93 @@ public class ClosedLapGoAroundTests
             Assert.That(_results.Select(r => r.ObstacleNotice).FirstOrDefault(n => n != null),
                 Is.EqualTo("No room to go around Inner 1 on this lap: steer round by hand"));
             _audio.Received().Play(SoundEffect.UTurnTooClose);
+        });
+    }
+
+    [Test]
+    public void With_the_search_planner_making_the_turns_and_no_room_either_side_AutoSteer_goes_off_before_it()
+    {
+        // Sourcery's twelfth review of fork #678: with the search planner making the turns (automatic U-turns on, a
+        // headland) the obstacle guard was the planner's look, which looks at open passes only, so on a lap nothing
+        // looked. The planner turns before an obstacle on a lap where a turn fits; engaged too near a soft wall for one,
+        // with no room either side of the lap, the tractor drove on into it with AutoSteer on. On a lap the guard is the
+        // one laps always had (a soft wall: the hard obstacle guard does not stop it first).
+        _pipeline.Stop();
+        _gpsService.Stop();
+        var planner = new TurnPlannerService(NullLogger<TurnPlannerService>.Instance, inline: true);
+        BuildPipeline(planner);
+        var offset = new Geometry.PolygonOffsetService();
+        var head = offset.CreateInwardOffset(Fence.Select(p => new Vec2(p.Easting, p.Northing)).ToList(), 20)!;
+        _pipeline.SetHeadlandLine(offset.CalculatePointHeadings(head));
+        _pipeline.SetHeadlandOn(true);
+        _pipeline.SetYouTurnEnabled(true);
+        Open(pass: 1, Wall, hard: false);
+        for (int i = 0; i < 1000 && planner.Planner == null; i++)
+        {
+            Cycle(-38, -60, 0);
+            if (planner.Planner == null) System.Threading.Thread.Sleep(10);
+        }
+        Cycle(-38, -60, 0);
+        Assume.That(_pipeline.GoAround.ByThePlanner, Is.True, "the planner makes the turns on the lap");
+
+        _pipeline.SetAutoSteerEngaged(false);
+        for (int k = 0; k < 3; k++) Cycle(-38, -9, 0);
+        _pipeline.SetAutoSteerEngaged(true);
+        var d = DriveNorth(-38, untilN: 30, fromN: -9);
+
+        Assert.That(d.OffAtN, Is.Not.Null, "AutoSteer went off");
+        Assert.Multiple(() =>
+        {
+            Assert.That(d.WorstIn, Is.EqualTo(0), "before the boom was in it");
+            Assert.That(d.Last.DisengageReason, Does.Contain("Inner 1 ahead"));
+        });
+    }
+
+    [Test]
+    public void On_a_lap_backing_away_from_an_obstacle_in_front_leaves_autosteer_on()
+    {
+        // Sourcery's nineteenth review of fork #678: on a lap the obstacle guard is the one laps always had, which looks
+        // along the way the tractor faces, and it stopped a tractor backing away from an obstacle in front of it (the
+        // planner's look and the fence and hard obstacle guards look only going forward). Going forward again it stops
+        // as before.
+        _pipeline.Stop();
+        _gpsService.Stop();
+        var planner = new TurnPlannerService(NullLogger<TurnPlannerService>.Instance, inline: true);
+        BuildPipeline(planner);
+        var offset = new Geometry.PolygonOffsetService();
+        var head = offset.CreateInwardOffset(Fence.Select(p => new Vec2(p.Easting, p.Northing)).ToList(), 20)!;
+        _pipeline.SetHeadlandLine(offset.CalculatePointHeadings(head));
+        _pipeline.SetHeadlandOn(true);
+        _pipeline.SetYouTurnEnabled(true);
+        Open(pass: 1, Wall, hard: false);
+        for (int i = 0; i < 1000 && planner.Planner == null; i++)
+        {
+            Cycle(-38, -60, 0);
+            if (planner.Planner == null) System.Threading.Thread.Sleep(10);
+        }
+        Cycle(-38, -60, 0);
+        Assume.That(_pipeline.GoAround.ByThePlanner, Is.True, "the planner makes the turns on the lap");
+
+        // Facing the wall 9 m in front, within the guard's reach, backing away from it with AutoSteer on.
+        _pipeline.SetAutoSteerEngaged(false);
+        for (int k = 0; k < 3; k++) Cycle(-38, -9, 0);
+        _headingFusion.IsReverse.Returns(true);
+        _pipeline.SetAutoSteerEngaged(true);
+        GpsCycleResult? off = null;
+        for (double n = -9; n > -13 && off == null; n -= 0.2)
+        {
+            var r = Cycle(-38, n, 0);
+            if (r.AutoSteerDisengagedThisCycle) off = r;
+        }
+        Assert.That(off, Is.Null, off?.DisengageReason ?? "");
+
+        _headingFusion.IsReverse.Returns(false);
+        var d = DriveNorth(-38, untilN: 30, fromN: -13);
+        Assert.Multiple(() =>
+        {
+            Assert.That(d.OffAtN, Is.Not.Null, "forward again, AutoSteer went off");
+            Assert.That(d.WorstIn, Is.EqualTo(0), "before the boom was in it");
+            Assert.That(d.Last.DisengageReason, Does.Contain("Inner 1 ahead"));
         });
     }
 

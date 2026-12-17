@@ -142,6 +142,10 @@ public class NmeaParserServiceFast
             Hdop = state.Hdop,
             DifferentialAge = state.DifferentialAge,
             HasDualHeading = state.HasDualHeading,
+            // the sentence's own roll, calibrated, as the pipeline's fix carries it (fork, Sourcery on fork #656)
+            ImuRoll = state.RollValid ? state.Roll : 0,
+            RollRead = state.RollValid,
+            RollSent = state.RollValid ? state.RollSent : double.NaN,
             SentenceType = state.SentenceType,
             Timestamp = DateTime.UtcNow
         };
@@ -378,7 +382,7 @@ public class NmeaParserServiceFast
             && Utf8Parser.TryParse(rollField, out int rawRoll, out _))
         {
             state.Roll = rawRoll * 0.1;
-            ApplyAhrsRollCalibration(ref state.Roll, configStore);
+            CalibrateRoll(ref state, configStore);
             state.RollValid = true;
         }
         else
@@ -425,10 +429,10 @@ public class NmeaParserServiceFast
         state.ImuHeading = 0;
         state.ImuValid = false;
 
-        if (rollField.Length > 0)
+        // a roll field that does not read is no roll (fork, Sourcery on fork #656): it was taken as a roll of 0
+        if (rollField.Length > 0 && Utf8Parser.TryParse(rollField, out state.Roll, out _))
         {
-            Utf8Parser.TryParse(rollField, out state.Roll, out _);
-            ApplyAhrsRollCalibration(ref state.Roll, configStore);
+            CalibrateRoll(ref state, configStore);
             state.RollValid = true;
         }
         else
@@ -595,7 +599,7 @@ public class NmeaParserServiceFast
         if (headingQuality == KSXT_QUALITY_RTK_FIXED && rollField.Length > 0
             && Utf8Parser.TryParse(rollField, out state.Roll, out _))
         {
-            ApplyAhrsRollCalibration(ref state.Roll, configStore);
+            CalibrateRoll(ref state, configStore);
             state.RollValid = true;
         }
         else
@@ -900,7 +904,7 @@ public class NmeaParserServiceFast
         state.RollValid = false;
         if (Utf8Parser.TryParse(GetField(body, commas, INS_ROLL), out state.Roll, out _))
         {
-            ApplyAhrsRollCalibration(ref state.Roll, configStore);
+            CalibrateRoll(ref state, configStore);
             state.RollValid = true;
         }
         state.Pitch = 0;
@@ -985,6 +989,14 @@ public class NmeaParserServiceFast
     /// raw uncalibrated IMU roll, and the operator's "Zero Roll" tap in
     /// the Roll-calibration wizard step has no effect on live readings.
     /// </summary>
+    /// <summary>A sentence's roll calibrated (<see cref="ApplyAhrsRollCalibration"/>), the roll as sent kept beside it
+    /// (<see cref="VehicleState.RollSent"/>; fork only).</summary>
+    internal static void CalibrateRoll(ref VehicleState state, ConfigurationStore configStore)
+    {
+        state.RollSent = state.Roll;
+        ApplyAhrsRollCalibration(ref state.Roll, configStore);
+    }
+
     internal static void ApplyAhrsRollCalibration(ref double roll, ConfigurationStore configStore)
     {
         var ahrs = configStore.Ahrs;

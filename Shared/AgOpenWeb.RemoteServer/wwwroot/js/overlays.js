@@ -360,7 +360,7 @@ function moduleAggColor(s) {
 }
 // Area/rate formatting — matches MainViewModel.FormatArea / WorkRateDisplay.
 function fmtArea(m2) { return fmtUnit(m2 * 0.0001, 'ha'); }
-function fmtRate(haPerHr) { return haPerHr == null ? '—' : fmtUnit(haPerHr, 'ha', 1) + '/hr'; }
+function fmtRate(haPerHr) { return haPerHr == null ? '—' : fmtUnit(haPerHr, 'ha', 1) + '/h'; }
 // The official app's Rate: the speed (m/s) times the whole implement; null without a tool width (#398).
 function officialRateHa() { const tw = toolWidthM(), v = lastTick ? lastTick.speed : 0; return tw > 0 ? v * 3600 * tw / 10000 : null; }
 // The Rate shown: the host's, the speed times the width of the sections that are on, so 0 with
@@ -517,7 +517,8 @@ addEventListener('pointerdown', () => {
 // Remaining is the ground inside the field (less its obstacles) not painted yet, Time left that
 // ground at the job's Pace (ha per hour of work, turns included), both from the host (fork).
 // Work time is the job's time moving on or near the field (Pace's hours), Sections on its time with
-// a section on, both kept in the job (JobPace; fork).
+// a section on, both kept in the job (JobPace; fork). Session is the ground painted and the work time since
+// AgOpenWeb was opened, over every field and job, counted the same way and never saved (SessionWorkTotals; fork).
 const FC = {
   card: document.getElementById('sb-fieldcard'), reset: document.getElementById('fc-reset'),
   name: document.getElementById('fc-name'), total: document.getElementById('fc-total'),
@@ -528,7 +529,13 @@ const FC = {
   rate: document.getElementById('fc-rate'), tripArea: document.getElementById('fc-triparea'),
   tripDist: document.getElementById('fc-tripdist'),
   workTime: document.getElementById('fc-worktime'), sectionsOn: document.getElementById('fc-sectionson'),
+  session: document.getElementById('fc-session'),
+  nameField: document.createElement('span'), nameJob: document.createElement('span'),
 };
+// The title line: the field, then the job. With Fork Extras › fieldCardLook on the card is as wide as its rows, and the
+// job goes on the next line when both do not fit (css/fork-extras.css); off, one line as official ("field · job").
+FC.nameField.className = 'fc-field'; FC.nameJob.className = 'fc-job';
+FC.name.replaceChildren(FC.nameField, FC.nameJob);
 // Screen & Alerts › Field Card Background (display.fieldCardOpacity, fork only): how solid the card's
 // background is, percent; 100 before the first Config frame.
 function fieldCardOpacity() {
@@ -564,6 +571,7 @@ const AREA_DOUBLE_TAP_MS = 500, AREA_DOUBLE_TAP_PX = 32;
 let areaDraw = false;   // tapping the corners of an area
 let areaPts = [];       // [{e,n}] corners so far (the preview; the host has the area once it has 3)
 let areaLastTap = null; // { t, e, n }: to see a double tap
+let areaKept = null;    // the area the host had when this drawing started ([{e,n}], or null): put back unless finished
 const AP = {
   panel: document.getElementById('area-panel'), inside: document.getElementById('ap-inside'),
   left: document.getElementById('ap-left'), time: document.getElementById('ap-time'),
@@ -577,12 +585,25 @@ function setAreaHint() {
     ? tr('Tap the corners of the area — double-tap the last one to close it')
     : tr('Area: {n} corners — double-tap or Finish to close it', { n: areaPts.length });
 }
-function sendArea() {
-  transport.send('area.select|' + areaPts.map(p => p.e.toFixed(2) + ',' + p.n.toFixed(2)).join(';'));
+function sendArea(pts = areaPts) {
+  transport.send('area.select|' + pts.map(p => p.e.toFixed(2) + ',' + p.n.toFixed(2)).join(';'));
+}
+// The area the host had before this drawing back on the host (none: cleared). A redraw sends each outline from its
+// third corner, so cancelled, or undone below three corners, it had taken the area away (Sourcery on fork #327).
+function sendKeptArea() {
+  if (areaKept) sendArea(areaKept); else transport.send('area.clear');
 }
 function startAreaDraw() {
   if (!scene || !scene.hasField) return;
+  // Another drawing on the map has the bar's buttons and Escape first, so the area is not started over it: both
+  // stayed on, the area's corners taken and its buttons working the other drawing (Sourcery on fork #327).
+  if (abFlow || satBnd || hlFlow || editSession || polyDraw) {
+    showToast(tr('Finish or cancel the drawing on the map first'));
+    return;
+  }
   if (mapTap) endMapTap();
+  const sel = scene.areaSelection;
+  areaKept = sel && sel.length >= 3 ? sel.map(p => ({ e: p.e, n: p.n })) : null;
   FC.card.style.display = 'none';
   areaDraw = true; areaPts = []; areaLastTap = null;
   showAbBar(false, true, true);           // Undo + Finish + Cancel
@@ -608,7 +629,7 @@ function areaTap(e, n, t) {
 function areaUndo() {
   if (!areaPts.length) return;
   areaPts.pop(); areaLastTap = null;
-  if (areaPts.length >= 3) sendArea(); else transport.send('area.clear');
+  if (areaPts.length >= 3) sendArea(); else sendKeptArea();
   setAreaHint();
 }
 function areaFinish() {
@@ -616,9 +637,9 @@ function areaFinish() {
   sendArea();
   endAreaDraw();
 }
-function areaCancel() { transport.send('area.clear'); endAreaDraw(); }
+function areaCancel() { sendKeptArea(); endAreaDraw(); }
 function endAreaDraw() {
-  areaDraw = false; areaPts = []; areaLastTap = null;
+  areaDraw = false; areaPts = []; areaLastTap = null; areaKept = null;
   drawBar.classList.remove('show'); endMapTap(); hintEl.classList.remove('show');
   renderAreaPanel();
 }
@@ -641,8 +662,15 @@ AP.panel.addEventListener('pointerdown', e => e.stopPropagation());
 document.getElementById('ap-redraw').addEventListener('pointerdown', e => { e.preventDefault(); startAreaDraw(); });
 document.getElementById('ap-close').addEventListener('pointerdown', e => {
   e.preventDefault();
-  if (areaDraw) areaCancel(); else transport.send('area.clear');
+  if (areaDraw) endAreaDraw(); // Close: no area, the one before a redraw neither
+  transport.send('area.clear');
 });
+// The share of the field still to paint, per cent: one decimal, or with Fork Extras › fieldCardLook on a whole number
+// (one decimal while it reads under 10, so the last of the field never reads 0 %; from 9.95 it reads 10, not 10.0), the
+// widest row being Remaining's: the card is as wide as its rows then. A tenth of a per cent is 120 m² on a 12 ha field.
+function fmtLeftPct(pct) {
+  return extraOn(FX.FIELD_CARD_LOOK) && pct >= 9.95 ? pct.toFixed(0) : pct.toFixed(1);
+}
 function renderFieldCard() {
   if (FC.card.style.display !== 'block') return;
   const s = statusBar, fd = s && s.fieldData;
@@ -652,7 +680,9 @@ function renderFieldCard() {
   // catches up, so keep Actual within Worked.
   const actual = Math.min(fd.actualAreaSqM, worked);
   for (const r of FC.card.querySelectorAll('.fc-bnd')) r.classList.toggle('fc-hide', !(total > 0));
-  FC.name.textContent = scene.fieldName + (s.jobName ? '  ·  ' + s.jobName : '');
+  FC.nameField.textContent = scene.fieldName;
+  FC.nameJob.textContent = s.jobName || '';
+  FC.nameJob.hidden = !s.jobName;
   FC.worked.textContent = fmtArea(worked);
   FC.overlap.textContent = (worked > 0 ? (1 - actual / worked) * 100 : 0).toFixed(1) + '%';
   FC.actual.textContent = fmtArea(actual);
@@ -662,6 +692,10 @@ function renderFieldCard() {
   // h:mm, — with no job (the rows are the fork's: hidden with Ground left and time left off).
   FC.workTime.textContent = Number.isFinite(fd.workS) ? fmtHoursMinutes(fd.workS) : '—';
   FC.sectionsOn.textContent = Number.isFinite(fd.sectionsOnS) ? fmtHoursMinutes(fd.sectionsOnS) : '—';
+  // The ground painted and the work time since AgOpenWeb was opened (the row is the fork's, hidden with them); — from a
+  // host from before it.
+  FC.session.textContent = Number.isFinite(fd.sessionSqM) && Number.isFinite(fd.sessionWorkS)
+    ? tr('{area} in {time}', { area: fmtArea(fd.sessionSqM), time: fmtHoursMinutes(fd.sessionWorkS) }) : '—';
   if (total > 0 && !extraOn(FX.FIELD_LEFT)) {
     // Switched off on the Fork Extras page: the official app's rows (Actual remaining in Pace's place, by CSS).
     const left = Math.max(0, total - worked), haPerHr = officialRateHa();
@@ -675,7 +709,7 @@ function renderFieldCard() {
     // Until the host has counted the field: the boundary less the ground covered, as before.
     const left = Number.isFinite(fd.unpaintedSqM) ? fd.unpaintedSqM : Math.max(0, total - actual);
     FC.total.textContent = fmtArea(total);
-    FC.remain.textContent = fmtArea(left) + '  (' + Math.min(100, left * 100 / total).toFixed(1) + '%)';
+    FC.remain.textContent = fmtArea(left) + '  (' + fmtLeftPct(Math.min(100, left * 100 / total)) + '%)';
     // At the job's pace; before the job has one (its first 2 minutes) at the speed times the
     // whole implement, as AgOpenGPS (none below 2 km/h).
     FC.time.textContent = fmtHoursMinutes(fd.timeLeftS);
@@ -1116,6 +1150,7 @@ function renderUTurnIndicator() {
   UTI.root.classList.toggle('none', !planned);
   UTI.dist.textContent = planned ? fmtUnit(op.distToTrigger, 'm', 0) : '—';
   UTI.arrow.classList.toggle('left', !!op.turnLeft);
-  const style = (config && config.uturn && config.uturn.style) || 0;
+  // The turn style is the method's before the planner; a planner turn has none, whatever a profile still holds.
+  const style = document.body.classList.contains('fs-no-oldturn') ? 0 : (config && config.uturn && config.uturn.style) || 0;
   UTI.typePath.setAttribute('d', UTURN_GLYPH[style] || UTURN_GLYPH[0]);
 }

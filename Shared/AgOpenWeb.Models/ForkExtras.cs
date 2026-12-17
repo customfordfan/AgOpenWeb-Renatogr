@@ -104,9 +104,13 @@ public enum ForkExtra : uint
     /// The fork's map drawings: the implement's picture (<c>ToolConfig.Picture</c>) and its colour, the painted area's
     /// texture (<c>ToolConfig.PaintedArea</c>), the vehicle's colour (<c>VehicleConfig.Color</c>), dual wheels
     /// (<c>VehicleConfig.DualWheels</c>), rolling wheels (<c>DisplayConfig.RollingWheels</c>), the tractor's tail and
-    /// brake lights on its mudguards and the 3-point links drawn to an implement's pins. Off, as official draws the map:
-    /// the section bars, the plain coverage colour and the vehicle pictures as they are. The page only (nothing the host
-    /// does changes); the settings are hidden and kept.
+    /// brake lights on its mudguards, the 3-point links drawn to an implement's pins, and the green path of a U-turn and
+    /// of a way onto a pass drawn where a front or a trailed implement goes. Off, as official draws the map: the section
+    /// bars, the plain coverage colour, the vehicle pictures as they are and those paths as planned, for the tractor. The
+    /// page's doors, and one on the host for the paths (<c>SceneProjector.WhereTheToolGoes</c>: drawing only, nothing
+    /// steered or checked changes); the settings are hidden and kept. With the pictures go a reversible plough's and a
+    /// centre-pivot mower conditioner's sections on the side where they work (<c>ImplementWorkSide.Shift</c>): off,
+    /// where the tool settings put them, as official.
     /// </summary>
     MapDrawings = 262144,
     /// <summary>
@@ -148,6 +152,33 @@ public enum ForkExtra : uint
     /// official: a solid card spaced as before; the setting is hidden and kept. The page only.
     /// </summary>
     FieldCardSeeThrough = 16777216,
+    /// <summary>
+    /// The official app's search U-turn planner (Plans/UTURN_PLANNER_BUILD_PLAN.md) makes the U-turns, as in the official
+    /// app since it was switched on for everyone. Off, the method before it makes them, with the fork's U-turn settings
+    /// that only it reads (the headland gap, the dead end's way, U-turns planned for a front or trailed implement, the
+    /// teardrop, U-turns near the crop), as <c>AGOPENWEB_FEATURES=oldturn</c> does (<see cref="SwitchedFeature.OldUTurn"/>),
+    /// which also keeps it off. Two of the fork's AutoSteer guards stand aside with the planner (an obstacle ahead with
+    /// no turn before it, a line joined in the headland that runs out of the field). On by default (Renato, 12 Dec 2026:
+    /// the fork follows the official app); a change takes effect at the next start, as the GPS pipeline is given the
+    /// planner when it is made (<see cref="PlannerAtStart"/>). Key and bit kept from when it was off by default: a
+    /// settings file that named it on keeps it on.
+    /// </summary>
+    UTurnPlanner = 33554432,
+    /// <summary>
+    /// The whole day's logs kept on this computer (<c>DayLogService</c>): every GPS cycle as a bug report's
+    /// <c>gps_data_log.csv</c> has it and every line of the app's log, a file each per day in <c>DayLogs/</c>, and a
+    /// report to Renato carries what was written since the last one sent, with the implement's GPS. Off, as official:
+    /// nothing written, and a report has the last 5 minutes of the GPS cycle and the log's last lines kept in memory.
+    /// </summary>
+    DayLogs = 67108864,
+    /// <summary>
+    /// Each implement's own steer angle in work (<c>ToolConfig.SteerTrimInWork</c>, <c>SteerTrimService</c>): added to
+    /// the angle the steering is asked for while the work switch says in work, eased in and out, and Smart WAS learning
+    /// it from the readings taken in work and the tractor's zero from the others. Off, as official: one WAS zero for
+    /// every implement, nothing added, and Smart WAS takes every reading for the WAS zero; the setting is hidden and
+    /// kept. Switched only with AutoSteer off.
+    /// </summary>
+    SteerTrim = 134217728,
 }
 
 /// <summary>One extra on the page: its bit, the key it is saved and sent under, and its name.</summary>
@@ -161,39 +192,54 @@ public sealed record ForkExtraInfo(ForkExtra Extra, string Key, string Name, boo
 /// <summary>The list of the fork's extras that can be switched off, and their saved form (fork only).</summary>
 public static class ForkExtras
 {
-    /// <summary>Every switchable extra, in the page's order. The page's own list (<c>js/fork-extras.js</c>) has the same keys.</summary>
+    /// <summary>
+    /// Every switchable extra, in the page's order: by the page's groups (<c>FX_GROUPS</c>), named in the comments. The
+    /// page's own list (<c>js/fork-extras.js</c>) has the same keys in the same order, and a new extra goes in its group.
+    /// </summary>
     public static IReadOnlyList<ForkExtraInfo> All { get; } = new[]
     {
-        new ForkExtraInfo(ForkExtra.FieldCardBesideButtons, "fieldCard", "Field card beside the buttons"),
-        new ForkExtraInfo(ForkExtra.FieldCardSeeThrough, "fieldCardLook", "Field card see-through and compact"),
-        new ForkExtraInfo(ForkExtra.RateBySectionsOn, "rate", "Rate counts the sections on"),
-        new ForkExtraInfo(ForkExtra.FieldLeftAndTimeLeft, "fieldLeft", "Ground left, time left and work time"),
-        new ForkExtraInfo(ForkExtra.GoAroundSlowDownWarning, "goAroundSlowDown", "Slow down before a Go around bend"),
-        new ForkExtraInfo(ForkExtra.UTurnSlowDownWarning, "uTurnSlowDown", "Slow down before a U-turn"),
+        // Steering
         new ForkExtraInfo(ForkExtra.FrontImplementBends, "frontBends", "A front implement round bends",
             OnlyWithAutoSteerOff: true),
         new ForkExtraInfo(ForkExtra.SideStepBesideHardFence, "sideStep", "An S onto a line beside a hard fence",
             OnlyWithAutoSteerOff: true),
-        new ForkExtraInfo(ForkExtra.Obstacles, "obstacles", "Go around, low obstacles and the obstacle tools",
-            OnlyWithAutoSteerOff: true),
-        new ForkExtraInfo(ForkExtra.UTurnExtras, "uTurnExtras", "The U-turn tab's extras", OnlyWithAutoSteerOff: true),
-        new ForkExtraInfo(ForkExtra.FieldTools, "fieldTools", "Field tools: move the field, Along the Passes, unpainted in an area"),
         new ForkExtraInfo(ForkExtra.SteerTests, "steerTests", "Steering tests: Tune steering, Tune on Line, Bench",
             OnlyWithAutoSteerOff: true),
-        new ForkExtraInfo(ForkExtra.MapDrawings, "mapDrawings", "Map drawings: implement pictures, colours, texture, wheels and lights"),
-        new ForkExtraInfo(ForkExtra.BugReport, "bugReport", "Bug report: screenshot, field image, send to Renato"),
+        new ForkExtraInfo(ForkExtra.SteerTrim, "steerTrim", "Each implement's own steer angle in work",
+            OnlyWithAutoSteerOff: true),
+        // U-turns
+        new ForkExtraInfo(ForkExtra.UTurnExtras, "uTurnExtras", "The U-turn tab's extras", OnlyWithAutoSteerOff: true),
+        new ForkExtraInfo(ForkExtra.UTurnSlowDownWarning, "uTurnSlowDown", "Slow down before a U-turn"),
         new ForkExtraInfo(ForkExtra.UTurnSkipPerField, "uTurnSkipPerField", "U-turn skip kept per field"),
+        new ForkExtraInfo(ForkExtra.UTurnPlanner, "uTurnPlanner", "U-turns by the search planner", AtNextStart: true),
+        // Field, headland and obstacles
+        new ForkExtraInfo(ForkExtra.Obstacles, "obstacles", "Go around, low obstacles and the obstacle tools",
+            OnlyWithAutoSteerOff: true),
+        new ForkExtraInfo(ForkExtra.GoAroundSlowDownWarning, "goAroundSlowDown", "Slow down before a Go around bend"),
+        new ForkExtraInfo(ForkExtra.FieldTools, "fieldTools", "Field tools: move the field, Along the Passes, unpainted in an area"),
         new ForkExtraInfo(ForkExtra.PerImplement, "perImplement", "Headland, U-turn skip and line kept per implement"),
-        new ForkExtraInfo(ForkExtra.SimButtonOnlyWhileSimulatorOn, "simButton", "SIM button on the map only while the simulator is on"),
+        // Field card
+        new ForkExtraInfo(ForkExtra.FieldCardBesideButtons, "fieldCard", "Field card beside the buttons"),
+        new ForkExtraInfo(ForkExtra.FieldCardSeeThrough, "fieldCardLook", "Field card see-through and compact"),
+        new ForkExtraInfo(ForkExtra.RateBySectionsOn, "rate", "Rate counts the sections on"),
+        new ForkExtraInfo(ForkExtra.FieldLeftAndTimeLeft, "fieldLeft", "Ground left, time left and work time"),
+        // Map and screen
+        new ForkExtraInfo(ForkExtra.MapDrawings, "mapDrawings", "Map drawings: implement pictures, colours, texture, wheels and lights"),
         new ForkExtraInfo(ForkExtra.CameraPadFolded, "cameraPad", "Tilt and view buttons folded away until asked for"),
         new ForkExtraInfo(ForkExtra.BarButtonsHidden, "barButtons", "Buttons hidden on the Bar Buttons page"),
+        new ForkExtraInfo(ForkExtra.KmPerHour, "kmh", "Speeds in km/h"),
+        // Simulator
         new ForkExtraInfo(ForkExtra.SimulatorTimeLapse, "timeLapse", "The simulator's 10x is a time-lapse",
             OnlyWithSimulator10xOff: true),
-        new ForkExtraInfo(ForkExtra.KmPerHour, "kmh", "Speeds in km/h"),
+        new ForkExtraInfo(ForkExtra.SimButtonOnlyWhileSimulatorOn, "simButton", "SIM button on the map only while the simulator is on"),
+        // Bug reports, logs and diagnostics
+        new ForkExtraInfo(ForkExtra.BugReport, "bugReport", "Bug report: screenshot, field image, send to Renato"),
+        new ForkExtraInfo(ForkExtra.DayLogs, "dayLogs", "Whole day's logs kept, and sent with a report to Renato"),
         new ForkExtraInfo(ForkExtra.DiagnosticsLine, "diagLine", "Diagnostics line (FPS, LINK, CTRL)", OffByDefault: true),
+        // Cards and AgShare (off in the official app)
         new ForkExtraInfo(ForkExtra.WebCards, "webCards", "Web cards"),
-        new ForkExtraInfo(ForkExtra.AgShare, "agShare", "AgShare"),
         new ForkExtraInfo(ForkExtra.VirtualTerminal, "vt", "ISOBUS virtual terminal", AtNextStart: true),
+        new ForkExtraInfo(ForkExtra.AgShare, "agShare", "AgShare"),
     };
 
     /// <summary>The extras that are off until switched on: what a new settings file has off.</summary>
@@ -257,6 +303,16 @@ public static class ForkExtras
 
     /// <summary>What a settings file names on: the extras off by default that are on (not in <paramref name="off"/>).</summary>
     public static List<string> ToSavedOn(ForkExtra off) => ToKeys(OffByDefault & ~off);
+
+    /// <summary>
+    /// Whether a backend started with the extras <paramref name="off"/> plans its U-turns with the search planner: with
+    /// <see cref="ForkExtra.UTurnPlanner"/> on and no <c>oldturn</c> in <paramref name="features"/> (the value of
+    /// <c>AGOPENWEB_FEATURES</c>, read afresh: on Android and iOS the process outlives a backend, and
+    /// <see cref="FeatureSwitches.Enabled"/> holds the last one's), as the official app plans with it unless
+    /// <c>oldturn</c> is set.
+    /// </summary>
+    public static bool PlannerAtStart(ForkExtra off, string? features) =>
+        (off & ForkExtra.UTurnPlanner) == 0 && (FeatureSwitches.Parse(features) & SwitchedFeature.OldUTurn) == 0;
 
     /// <summary>The official app's switched features that <paramref name="off"/> switches off.</summary>
     public static SwitchedFeature FeaturesOff(ForkExtra off) =>

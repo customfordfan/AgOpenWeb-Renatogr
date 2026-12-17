@@ -264,6 +264,48 @@ public class AutoMotorCalKpRampTests
         Assert.That(step.DetectedMinPwm, Is.InRange(26, 30));
     }
 
+    [TestCase(0.0, true)]
+    [TestCase(0.9, true)]
+    [TestCase(1.2, false)]
+    [TestCase(4.0, false)]
+    public async Task MotorCal_AReadingTakenStandingStill_SaysToRunItAgainAtWalkingPace(double kmh, bool hint)
+    {
+        // Sourcery on fork #286: standing still the tyres hold the wheels (57 standing, 48 at walking pace on a tester's
+        // tractor, 18 Nov 2026), and a reading under the stall share was saved with nothing said about it.
+        _store.AutoSteer.MaxPwm = 200;
+        _store.AutoSteer.MinPwm = 30;
+        var step = StepOnSteering(breakawayPwm: 57, out _);
+        SetActive(step, true);
+        _autoSteer.StateUpdated += Raise.Event<System.EventHandler<VehicleStateSnapshot>>(_autoSteer,
+            new VehicleStateSnapshot { Speed = kmh / 3.6 });
+
+        await step.RunKpRampAsync();
+        SetActive(step, false);
+
+        var r = _store.Calibrations.Latest(AgOpenWeb.Models.Calibration.CalibrationKinds.MotorTest)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(step.PhaseResult, Does.Not.Contain("Not saved"));
+            Assert.That(_store.AutoSteer.MinPwm, Is.EqualTo(step.DetectedMinPwm), "the reading is saved either way");
+            Assert.That(step.PhaseResult.Contains("Read standing still", System.StringComparison.Ordinal), Is.EqualTo(hint), step.PhaseResult);
+            Assert.That(r.Get("speedKmh"), Is.EqualTo(kmh).Within(1e-9), "the speed it was read at is kept with the reading");
+        });
+    }
+
+    [Test]
+    public async Task MotorCal_WithNoSpeedKnown_SaysNothingAboutIt()
+    {
+        _store.AutoSteer.MaxPwm = 200;
+        _store.AutoSteer.MinPwm = 30;
+        var step = StepOnSteering(breakawayPwm: 57, out _);
+        SetActive(step, true);
+
+        await step.RunKpRampAsync();
+
+        Assert.That(step.PhaseResult, Does.Not.Contain("standing still"));
+        Assert.That(_store.Calibrations.Latest(AgOpenWeb.Models.Calibration.CalibrationKinds.MotorTest)!.Get("speedKmh"), Is.Null);
+    }
+
     [TestCase(57, 105, false)]
     [TestCase(69, 105, false)]
     [TestCase(70, 105, true)]

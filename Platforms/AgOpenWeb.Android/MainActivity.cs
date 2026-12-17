@@ -24,8 +24,10 @@ namespace AgOpenWeb.Android;
 /// on its own host-loop thread so it survives this Activity backgrounding; the Activity just
 /// shows a full-screen <see cref="WebView"/> pointed at the local web app once the host is bound.
 /// </summary>
+// Fork only: the app's name says it is Renato's fork (renatorgr/AgOpenWeb), under its icon and in
+// the recent apps, as the desktop window's title and About do. At a sync keep the fork's.
 [Activity(
-    Label = "AgOpenWeb",
+    Label = "AgOpenWeb (fork)",
     Theme = "@style/MyTheme.NoActionBar",
     Icon = "@drawable/icon",
     MainLauncher = true,

@@ -123,6 +123,50 @@ internal static class SteerTuneMath
         return Math.Max(right / left, left / right);
     }
 
+    /// <summary>
+    /// The PWM the module drove at through a run (PGN 253's display, one value for each reading the module
+    /// sent): the highest it reported in at least two readings. The run starts with the set point well
+    /// ahead of the wheels, so the module drives at its limit (the balance's share of it on the faster
+    /// side) before the wheels get going, and that limit is the highest PWM of the run; the readings before
+    /// it had the set point, the ones as the wheels caught up (a valve that answers late lets them catch up
+    /// more on the faster side) and the ones as it was let go are lower, and a lone reading higher than the
+    /// rest (a packet from another moment, come late) is left out. -1 when no value is read twice, so a
+    /// side the module reported at 0 (read twice: not driven) is told from a side not read. Used by the
+    /// left / right check: the balance lowers the faster side's drive. The upper quartile was taken before
+    /// (Sourcery on fork #652): it falls under the limit when the wheels catch up with the set point for
+    /// more than a quarter of the run.
+    /// </summary>
+    internal static int DrivenPwm(IReadOnlyList<int> pwms)
+    {
+        int best = -1;
+        var seen = new HashSet<int>();
+        foreach (int v in pwms)
+            if (!seen.Add(v) && v > best)
+                best = v;
+        return best;
+    }
+
+    /// <summary>
+    /// The Minimum To Move the module drove with, from samples of the error (set point minus wheels, +
+    /// towards the side checked) and its PWM read beside it: the firmware's PWM is the whole part of
+    /// gain × error plus that side's Minimum To Move (AutosteerPID.ino calcSteeringPID), so that is
+    /// what is left when gain × error is taken off. Only samples where the module drives that way
+    /// (gain × error at least 1: below it the firmware asks nothing) and the error no more than
+    /// <paramref name="maxErrDeg"/> (near the set point the firmware's cap is above the PWM asked); the
+    /// median of them. Null with fewer than 3 such samples. At a low gain an error read a little off
+    /// (sensor noise, the wheels moved on between the module's loop and the read) changes nothing.
+    /// </summary>
+    internal static int? MinToMoveSeen(IReadOnlyList<(double ErrDeg, int Pwm)> samples, int kp, double maxErrDeg)
+    {
+        var left = new List<int>();
+        foreach (var (err, pwm) in samples)
+        {
+            if (pwm <= 0 || kp * err < 1 || err > maxErrDeg) continue;
+            left.Add(pwm - (int)Math.Floor(kp * err));
+        }
+        return left.Count >= 3 ? Median(left) : null;
+    }
+
     /// <summary>A left / right value as the page and the log say it: "right 12", "left 8" or "0".</summary>
     internal static string Side(int value) =>
         value > 0 ? "right " + value.ToString(System.Globalization.CultureInfo.InvariantCulture)

@@ -90,6 +90,34 @@ public sealed class GoAroundPasses
     public ObstacleDetour.Bend? Current { get; private set; }
 
     /// <summary>
+    /// The U-turn search planner makes the turns, automatic U-turns on (set by the pipeline at each cycle). The
+    /// planner goes round an obstacle on an open pass itself, whatever its choice: a stretch that ends at an
+    /// obstacle with more of the pass beyond it is followed by the rest of that pass, the same way
+    /// (<c>PassOrder</c>), so no open pass is bent here, at a Go around obstacle or at a corner of a hard fence.
+    /// A bend steered beside the planner's way round fought it: after the way round a Go around obstacle handed
+    /// back, the guidance aimed at the bend on the obstacle's other side, 7 to 20 m off, and turned the wheels to
+    /// full lock; with a 12 m wide obstacle the bend had also moved the tractor 0.4 m off the pass before the way
+    /// round began (13 Dec 2026). A closed track's laps are still bent: they have no U-turns, so the planner never
+    /// goes round anything on them; and so is every pass with U-turns off, when the planner makes no turn. Fork only.
+    /// </summary>
+    public bool ByThePlanner { get; set; }
+
+    /// <summary>
+    /// Whether the tractor is beside a Go around obstacle it is being steered round: a pin held and not yet passed.
+    /// The pipeline keeps the bend then, U-turns switched on with the search planner, until the obstacle is passed.
+    /// A pin of an obstacle no longer in <paramref name="boundary"/> as it was (deleted, added before it, drawn again,
+    /// another choice, the field closed) is let go first, as the next bend would let it go: it holds nothing, and kept
+    /// it put the planner off for an obstacle that is not there (Sourcery on fork #677).
+    /// </summary>
+    public bool SteeringRoundAnObstacle(Boundary? boundary)
+    {
+        if (_pins.Count > 0) DropPinsOfOtherObstacles(boundary);
+        foreach (var pin in _pins.Values)
+            if (!pin.Passed) return true;
+        return false;
+    }
+
+    /// <summary>
     /// The Go around obstacles on the pass steered now with no room to go round them: the U-turn
     /// planner treats them as U-turn obstacles on this pass.
     /// </summary>
@@ -237,6 +265,7 @@ public sealed class GoAroundPasses
         Lap lap, double cornerReach)
     {
         if (track.IsClosed && lap == Lap.None) return null;
+        if (ByThePlanner && !track.IsClosed) return null;
         // The pass's corners of a hard fence (FenceCorners) are gone round as Go around obstacles of
         // this pass: the field with them is another Boundary, the same while nothing changed.
         var field = WithFenceCorners(track, distAway, pass, boundary, cornerReach);
@@ -394,7 +423,7 @@ public sealed class GoAroundPasses
     // whatever obstacle is at that place. With an obstacle deleted, added before it, drawn again or
     // given another choice, that is another obstacle, or the same one with another outline: the
     // pin is let go (the tractor beside it still is pinned again from the bend steered).
-    private void DropPinsOfOtherObstacles(Boundary boundary)
+    private void DropPinsOfOtherObstacles(Boundary? boundary)
     {
         List<int>? gone = null;
         foreach (var (inner, pin) in _pins)

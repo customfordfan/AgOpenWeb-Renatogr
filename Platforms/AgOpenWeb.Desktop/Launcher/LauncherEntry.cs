@@ -19,11 +19,16 @@ namespace AgOpenWeb.Desktop.Launcher;
 /// </summary>
 internal static class LauncherEntry
 {
+    /// <summary>The window's title. Fork only: it says this is Renato's fork, as the web page's
+    /// title, About and the Android app's name do (renatorgr/AgOpenWeb): nothing in the app told it
+    /// from the official build once it was open (Renato, 9 Dec 2026). At a sync keep the fork's.</summary>
+    public const string WindowTitle = "AgOpenWeb (fork)";
+
     public static void Run(string[] args)
     {
         bool console = Array.IndexOf(args, "--console") >= 0;
         var window = new PhotinoWindow()
-            .SetTitle("AgOpenWeb")
+            .SetTitle(WindowTitle)
             .SetUseOsDefaultLocation(false)
             .SetUseOsDefaultSize(false)
             .SetLogVerbosity(0);

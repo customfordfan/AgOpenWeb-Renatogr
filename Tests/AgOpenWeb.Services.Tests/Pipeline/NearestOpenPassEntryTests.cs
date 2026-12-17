@@ -307,6 +307,61 @@ public class NearestOpenPassEntryTests
     }
 
     [Test]
+    public void Lined_up_on_a_pass_in_the_headland_band_the_pass_is_kept()
+    {
+        // Renato on Couto da Ribeira (10 Dec 2026): lined up on a pass that runs in the headland band
+        // along the fence its whole length, AutoSteer engaged and jumped four passes over to the
+        // nearest pass that enters the crop (12 m across). The east edge of the crop here is 30 m in
+        // up to 100 m north and 14 m in after: 9R stays in the headland band, 8R enters the crop at
+        // 100 m, an easy way from where the tractor is. On 9R, heading along it, 9R is kept.
+        OpenField(skipWorked: true);
+        _pipeline.SetHeadlandLine(new List<Vec3>
+        {
+            new(-80, 10, 0), new(70, 10, 0), new(70, 100, 0), new(86, 100, 0), new(86, 270, 0), new(-80, 270, 0),
+        });
+        double c8 = PassCentre(8), c7 = PassCentre(7);
+        Assume.That(c8, Is.GreaterThan(86).And.LessThan(97), "9R in the headland band its whole length");
+        Assume.That(c7, Is.GreaterThan(70).And.LessThan(86), "8R enters the crop at 100 m");
+
+        var first = Engage(c8, 50, 0);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_passBefore, Is.EqualTo(8));
+            Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(8), "the pass the tractor is on");
+            Assert.That(first.LineEntryPath, Is.Null, "no way to another pass");
+            Assert.That(first.PassNotice, Is.Null);
+            Assert.That(first.LineEntryNotice, Is.Null);
+            Assert.That(first.AutoSteerDisengagedThisCycle, Is.False, first.DisengageReason);
+        });
+        var track = Drive(c8, 50, 0, untilN: 90);
+        Assert.That(track.Max(p => Math.Abs(p.Easting - c8)), Is.LessThan(0.2), "driven straight on along 9R");
+    }
+
+    [Test]
+    public void On_an_open_curves_steered_run_on_in_the_headland_band_the_pass_is_kept()
+    {
+        // A curve drawn 50 m long in the east headland band (100 to 150 m north): guidance steers it
+        // on 200 m past each end. The tractor 70 m past its end, on it, heading on: the pass is kept.
+        // Its run-on not steered was counted from the drawn end, so the pass was dropped (Sourcery on
+        // fork #668).
+        OpenField(skipWorked: true);
+        _track = Models.Track.Track.FromCurve("Curve",
+            Enumerable.Range(0, 11).Select(i => new Vec3(90, 100 + 5 * i, 0)).ToList());
+        _pipeline.SetActiveTrack(_track, passNumber: 0, nudgeOffset: 0);
+
+        var first = Engage(90, 220, 0);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(0), "the pass the tractor is on");
+            Assert.That(first.LineEntryPath, Is.Null, "no way to another pass");
+            Assert.That(first.LineEntryNotice, Is.Null);
+            Assert.That(first.AutoSteerDisengagedThisCycle, Is.False, first.DisengageReason);
+        });
+    }
+
+    [Test]
     public void In_the_cultivated_area_the_pass_under_the_tractor_is_kept()
     {
         OpenField(skipWorked: true);
@@ -318,6 +373,85 @@ public class NearestOpenPassEntryTests
         {
             Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(0));
             Assert.That(first.LineEntryPath, Is.Null);
+        });
+    }
+
+    [TestCase(LineEntryMode.Nearest)]
+    [TestCase(LineEntryMode.Ask)]
+    [TestCase(LineEntryMode.PassStart)]
+    public void Lined_up_at_an_angle_near_the_crop_the_pass_is_kept(LineEntryMode mode)
+    {
+        // Renato on Tapada da Casa (15 Dec 2026): turned towards the next pass, 23 to 36 degrees off
+        // it and 6 to 10 m before the crop, he engaged AutoSteer; no way in fitted at the 8 m radius
+        // with the hard fence behind, so AutoSteer joined a pass 1 to 6 over, and he steered back
+        // and engaged again, several times. Here 3R is 35 degrees off, 6 m before the crop; the crop
+        // edge slants back east of it, so a pass further east has room for a way (6R did).
+        _config.Guidance.LineEntryMode = mode;
+        _config.Guidance.UTurnRadius = 8;
+        _config.Guidance.UTurnDistanceFromBoundary = 3.3;
+        OpenField(skipWorked: true, hard: true);
+        double c2 = PassCentre(2);
+        _pipeline.SetHeadlandLine(new List<Vec3>
+        {
+            new(-80, 10, 0), new(c2, 10, 0), new(80, 10 + (80 - c2) * 0.7, 0), new(80, 270, 0), new(-80, 270, 0),
+        });
+        Paint(-1, 0, 1);
+
+        var first = Engage(c2 - 1.5, 4, 35);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_passBefore, Is.EqualTo(2), "the pass shown is 3R");
+            Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(2), "the pass the tractor is lined up on");
+            Assert.That(first.PassNotice, Is.Null, "no other pass joined");
+            Assert.That(first.LineEntryPath, Is.Null, "no way in fits: the nearest point");
+            Assert.That(first.AutoSteerDisengagedThisCycle, Is.False, first.DisengageReason);
+        });
+        if (mode != LineEntryMode.Nearest)
+            Assert.That(first.LineEntryNotice, Does.Contain("3R"), "no way to its start, as without the skip mode");
+
+        var track = Drive(c2 - 1.5, 4, 35);
+        Assert.That(track.Where(p => p.Northing > 40).Max(p => Math.Abs(p.Easting - c2)), Is.LessThan(0.3),
+            "on 3R in the crop");
+    }
+
+    [Test]
+    public void Lined_up_on_a_worked_pass_the_pass_is_kept()
+    {
+        // Lined up on a pass already sown (Couto da Ribeira 10 Dec 2026, 10R; Tapada da Casa 15 Dec,
+        // 55R and 57R): it is the operator's choice, worked or not.
+        OpenField(skipWorked: true);
+        Paint(-1, 0, 1);
+        double c0 = PassCentre(0);
+
+        var first = Engage(c0 + 0.5, 0, 15);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_passBefore, Is.EqualTo(0));
+            Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(0), "1R, worked, lined up on");
+            Assert.That(first.PassNotice, Is.Null);
+            Assert.That(first.LineEntryPath, Is.Null);
+            Assert.That(first.LineEntryNotice, Is.Null);
+        });
+    }
+
+    [Test]
+    public void More_than_45_degrees_off_a_worked_pass_the_nearest_pass_still_to_do_is_joined()
+    {
+        // Crossing the passes, the tractor is lined up on none: the nearest clean pass, as before.
+        OpenField(skipWorked: true);
+        Paint(-1, 0, 1);
+        double c0 = PassCentre(0);
+
+        var first = Engage(c0, 0, 60);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(_passBefore, Is.EqualTo(0), "the worked pass 1R");
+            // 2L and 3R are both two passes over; the search takes 2L here, as it did before lined up was looked at.
+            Assert.That(first.Guidance!.HowManyPathsAway, Is.EqualTo(-2), "2L, the nearest still to do");
+            Assert.That(first.PassNotice, Does.Contain("2L, the nearest one still to do"));
         });
     }
 

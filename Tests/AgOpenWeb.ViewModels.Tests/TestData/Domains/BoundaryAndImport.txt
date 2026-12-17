@@ -31,6 +31,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = True
@@ -56,6 +57,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = True
@@ -84,6 +86,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = null
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = True
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = True
@@ -185,6 +188,7 @@
   vm.State.Field.Tracks[0].IsVisible = True
   vm.State.Field.Tracks[0].Name = AB 1
   vm.State.Field.Tracks[0].NoPassOffset = False
+  vm.State.Field.Tracks[0].Nudge = null
   vm.State.Field.Tracks[0].NudgeDistance = 0
   vm.State.Field.Tracks[0].PassWidth = 0
   vm.State.Field.Tracks[0].PointA = (-60.000, -100.000, 0.000)
@@ -206,6 +210,7 @@
   vm.State.Field.Tracks[1].IsVisible = True
   vm.State.Field.Tracks[1].Name = Curve 1
   vm.State.Field.Tracks[1].NoPassOffset = False
+  vm.State.Field.Tracks[1].Nudge = null
   vm.State.Field.Tracks[1].NudgeDistance = 0
   vm.State.Field.Tracks[1].PassWidth = 0
   vm.State.Field.Tracks[1].PointA = (-20.000, -100.000, 0.133)
@@ -227,6 +232,7 @@
   vm.State.Field.Tracks[2].IsVisible = True
   vm.State.Field.Tracks[2].Name = AB 2
   vm.State.Field.Tracks[2].NoPassOffset = False
+  vm.State.Field.Tracks[2].Nudge = null
   vm.State.Field.Tracks[2].NudgeDistance = 0
   vm.State.Field.Tracks[2].PassWidth = 0
   vm.State.Field.Tracks[2].PointA = (-100.000, 0.000, 1.422)
@@ -320,6 +326,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = (gone)
@@ -368,6 +375,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = (gone)
@@ -396,6 +404,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = (gone)
@@ -454,6 +463,7 @@
   vm.State.Field.Tracks[0].IsVisible = (gone)
   vm.State.Field.Tracks[0].Name = (gone)
   vm.State.Field.Tracks[0].NoPassOffset = (gone)
+  vm.State.Field.Tracks[0].Nudge = (gone)
   vm.State.Field.Tracks[0].NudgeDistance = (gone)
   vm.State.Field.Tracks[0].PassWidth = (gone)
   vm.State.Field.Tracks[0].PointA = (gone)
@@ -475,6 +485,7 @@
   vm.State.Field.Tracks[1].IsVisible = (gone)
   vm.State.Field.Tracks[1].Name = (gone)
   vm.State.Field.Tracks[1].NoPassOffset = (gone)
+  vm.State.Field.Tracks[1].Nudge = (gone)
   vm.State.Field.Tracks[1].NudgeDistance = (gone)
   vm.State.Field.Tracks[1].PassWidth = (gone)
   vm.State.Field.Tracks[1].PointA = (gone)
@@ -496,6 +507,7 @@
   vm.State.Field.Tracks[2].IsVisible = (gone)
   vm.State.Field.Tracks[2].Name = (gone)
   vm.State.Field.Tracks[2].NoPassOffset = (gone)
+  vm.State.Field.Tracks[2].Nudge = (gone)
   vm.State.Field.Tracks[2].NudgeDistance = (gone)
   vm.State.Field.Tracks[2].PassWidth = (gone)
   vm.State.Field.Tracks[2].PointA = (gone)
@@ -532,6 +544,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = DriveThrough
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = True
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = True
@@ -560,6 +573,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = null
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = True
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = True
@@ -657,6 +671,7 @@
   vm.State.Field.Tracks[0].IsVisible = True
   vm.State.Field.Tracks[0].Name = AB 1
   vm.State.Field.Tracks[0].NoPassOffset = False
+  vm.State.Field.Tracks[0].Nudge = null
   vm.State.Field.Tracks[0].NudgeDistance = 0
   vm.State.Field.Tracks[0].PassWidth = 0
   vm.State.Field.Tracks[0].PointA = (-60.000, -100.000, 0.000)
@@ -678,6 +693,7 @@
   vm.State.Field.Tracks[1].IsVisible = True
   vm.State.Field.Tracks[1].Name = Curve 1
   vm.State.Field.Tracks[1].NoPassOffset = False
+  vm.State.Field.Tracks[1].Nudge = null
   vm.State.Field.Tracks[1].NudgeDistance = 0
   vm.State.Field.Tracks[1].PassWidth = 0
   vm.State.Field.Tracks[1].PointA = (-20.000, -100.000, 0.133)
@@ -699,6 +715,7 @@
   vm.State.Field.Tracks[2].IsVisible = True
   vm.State.Field.Tracks[2].Name = AB 2
   vm.State.Field.Tracks[2].NoPassOffset = False
+  vm.State.Field.Tracks[2].Nudge = null
   vm.State.Field.Tracks[2].NudgeDistance = 0
   vm.State.Field.Tracks[2].PassWidth = 0
   vm.State.Field.Tracks[2].PointA = (-100.000, 0.000, 1.422)
@@ -734,6 +751,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = True
@@ -838,6 +856,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = (gone)
@@ -863,6 +882,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = (gone)
@@ -891,6 +911,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = (gone)
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = (gone)
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = (gone)
@@ -949,6 +970,7 @@
   vm.State.Field.Tracks[0].IsVisible = (gone)
   vm.State.Field.Tracks[0].Name = (gone)
   vm.State.Field.Tracks[0].NoPassOffset = (gone)
+  vm.State.Field.Tracks[0].Nudge = (gone)
   vm.State.Field.Tracks[0].NudgeDistance = (gone)
   vm.State.Field.Tracks[0].PassWidth = (gone)
   vm.State.Field.Tracks[0].PointA = (gone)
@@ -970,6 +992,7 @@
   vm.State.Field.Tracks[1].IsVisible = (gone)
   vm.State.Field.Tracks[1].Name = (gone)
   vm.State.Field.Tracks[1].NoPassOffset = (gone)
+  vm.State.Field.Tracks[1].Nudge = (gone)
   vm.State.Field.Tracks[1].NudgeDistance = (gone)
   vm.State.Field.Tracks[1].PassWidth = (gone)
   vm.State.Field.Tracks[1].PointA = (gone)
@@ -991,6 +1014,7 @@
   vm.State.Field.Tracks[2].IsVisible = (gone)
   vm.State.Field.Tracks[2].Name = (gone)
   vm.State.Field.Tracks[2].NoPassOffset = (gone)
+  vm.State.Field.Tracks[2].Nudge = (gone)
   vm.State.Field.Tracks[2].NudgeDistance = (gone)
   vm.State.Field.Tracks[2].PassWidth = (gone)
   vm.State.Field.Tracks[2].PointA = (gone)
@@ -1026,6 +1050,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].AtObstacle = DriveThrough
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsDriveThrough = True
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsHard = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[0].IsValid = True
@@ -1051,6 +1076,7 @@
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].Circle = null
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsFinite = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsHard = True
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsLow = False
   vm.State.Field.ActiveField.Boundary.InnerBoundaries[1].IsValid = True
@@ -1079,6 +1105,7 @@
   vm.State.Field.ActiveField.Boundary.OuterBoundary.AtObstacle = Turn
   vm.State.Field.ActiveField.Boundary.OuterBoundary.Circle = null
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsDriveThrough = False
+  vm.State.Field.ActiveField.Boundary.OuterBoundary.IsFinite = True
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsHard = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsLow = False
   vm.State.Field.ActiveField.Boundary.OuterBoundary.IsValid = True
@@ -1179,6 +1206,7 @@
   vm.State.Field.Tracks[0].IsVisible = True
   vm.State.Field.Tracks[0].Name = AB 1
   vm.State.Field.Tracks[0].NoPassOffset = False
+  vm.State.Field.Tracks[0].Nudge = null
   vm.State.Field.Tracks[0].NudgeDistance = 0
   vm.State.Field.Tracks[0].PassWidth = 0
   vm.State.Field.Tracks[0].PointA = (-60.000, -100.000, 0.000)
@@ -1200,6 +1228,7 @@
   vm.State.Field.Tracks[1].IsVisible = True
   vm.State.Field.Tracks[1].Name = Curve 1
   vm.State.Field.Tracks[1].NoPassOffset = False
+  vm.State.Field.Tracks[1].Nudge = null
   vm.State.Field.Tracks[1].NudgeDistance = 0
   vm.State.Field.Tracks[1].PassWidth = 0
   vm.State.Field.Tracks[1].PointA = (-20.000, -100.000, 0.133)
@@ -1221,6 +1250,7 @@
   vm.State.Field.Tracks[2].IsVisible = True
   vm.State.Field.Tracks[2].Name = AB 2
   vm.State.Field.Tracks[2].NoPassOffset = False
+  vm.State.Field.Tracks[2].Nudge = null
   vm.State.Field.Tracks[2].NudgeDistance = 0
   vm.State.Field.Tracks[2].PassWidth = 0
   vm.State.Field.Tracks[2].PointA = (-100.000, 0.000, 1.422)

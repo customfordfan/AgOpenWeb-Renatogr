@@ -40,6 +40,14 @@ namespace AgOpenWeb.Services.Fields;
 /// pace again from what that job has kept, so no job is given another's work (<see cref="_paceJob"/>). With no job
 /// (a field opened without one) the pace and the two times are the work since the field opened, kept nowhere.
 /// Deleting the applied area starts them again (<see cref="AppliedAreaDeleted"/>).</item>
+/// <item>The field card's Session row is the ground painted for the first time and the work time since AgOpenWeb
+/// was opened (<see cref="Session"/>, <see cref="SessionWorkTotals"/>): what each sample of the job's pace added to the
+/// job's Actual and its work time (<see cref="JobPace.StepNewSqM"/>, <see cref="JobPace.StepWorkSeconds"/>; the ground
+/// kept within what the strips added, <see cref="JobPace.StepWorkedSqM"/>, as the card keeps Actual within Worked), over
+/// every field and job, kept nowhere, so it starts from nothing at each start of the app. A field closing, another job and
+/// a deletion of the applied area leave it as it is; each keeps the job's ground so far within the job's own strips
+/// (<see cref="SessionWorkTotals.NextJob"/>). A tester asked for a count of the area and time worked that
+/// starts again each time the app is opened (12 Dec 2026).</item>
 /// </list>
 ///
 /// <para>A service of its own (it was the view model's part <c>MainViewModel.FieldProgress.cs</c> until the rules of
@@ -59,7 +67,8 @@ namespace AgOpenWeb.Services.Fields;
 /// rings and a selection copied for it; it writes its numbers and the host loop takes them back (another field, another
 /// selection) under one lock, so a count that ends as the field closes never shows as the next field's. The numbers
 /// (<see cref="FieldInsideSqM"/> and the rest) are read by the web server's threads for the Status frame: each is one
-/// double, read whole, the job's pace, its two times and the speed times the width too (the host loop writes them after each sample;
+/// double, read whole, the job's pace, its two times and the speed times the width too, and the session's totals one object
+/// put in place whole (the host loop writes them after each sample;
 /// <see cref="JobPace"/> itself is the host loop's alone). What a sample leaves in the job is one object put in its
 /// place in one write (<see cref="Models.Job.Job.Work"/>): the coverage autosave writes job.json from a worker
 /// thread and takes that object once. <see cref="Stop"/> may come from any thread: it waits for a
@@ -76,6 +85,11 @@ public sealed class FieldProgressService
 
     /// <summary>A selection has at most this many corners (one tapped on the map has a few dozen).</summary>
     public const int MaxSelectionCorners = 1000;
+
+    /// <summary>A selection reaches at most this far east to west and north to south, m: no area on a field is
+    /// larger. A field with no boundary does not keep it to the field, and its count went over every 0.1 m row of
+    /// it: one billions of metres tall held the counting thread for good (Sourcery on fork #327).</summary>
+    public const double MaxSelectionSpanM = 20_000;
 
     /// <summary>Faster than this the instant rate (speed times the width) stands in for a pace the job doesn't have
     /// yet (AgOpenGPS: no estimate below 2 km/h).</summary>
@@ -110,7 +124,7 @@ public sealed class FieldProgressService
     private double _timerScale = 1;     // the motion clock's rate the timer's interval was set for
     private double _lastCountAt = double.NaN; // when the last count was due, real seconds; NaN before the first
     private int _countInFlight;         // 1 while a count runs (Interlocked)
-    private int _generation;            // a count started before the last Open/Close is dropped (_publishGate)
+    private int _generation;            // a count started before the last Open/Close or deletion is dropped (_publishGate)
     private Vec2[]? _selection;         // the area selected, as the count takes it (_publishGate)
     private bool _countPending;
     private double _fieldInsideSqM = double.NaN;
@@ -121,6 +135,7 @@ public sealed class FieldProgressService
     private double _workSeconds = double.NaN;       // and its work time and time with a section on
     private double _sectionsOnSeconds = double.NaN;
     private double _instantSqMPerSecond;           // the speed times the width at the last sample, for the other threads
+    private SessionWorkTotals _session = SessionWorkTotals.None; // since the app opened; replaced whole, for the other threads
 
     public FieldProgressService(
         ICoverageMapService coverage,
@@ -163,7 +178,7 @@ public sealed class FieldProgressService
     /// <summary>Of that, the ground still to paint, m².</summary>
     public double SelectionUnpaintedSqM => Unpainted(SelectionInsideSqM, Volatile.Read(ref _selectionPaintedSqM));
 
-    /// <summary>The job's pace, ha/hr; NaN until it has <see cref="JobPace.MinWorkSeconds"/> of work.</summary>
+    /// <summary>The job's pace, ha/h; NaN until it has <see cref="JobPace.MinWorkSeconds"/> of work.</summary>
     public double JobPaceHaPerHour => Volatile.Read(ref _paceSqMPerSecond) * 3600 / 10000;
 
     /// <summary>The job's time of work so far, seconds (moving on or near the field, turns included: the pace's own
@@ -172,6 +187,10 @@ public sealed class FieldProgressService
 
     /// <summary>The job's time with at least one section on so far, seconds; NaN with no field open.</summary>
     public double JobSectionsOnSeconds => Volatile.Read(ref _sectionsOnSeconds);
+
+    /// <summary>The work and the ground painted since AgOpenWeb was opened, over every field and job (the field card's
+    /// Session row): one object, read whole.</summary>
+    public SessionWorkTotals Session => Volatile.Read(ref _session);
 
     /// <summary>The time to paint what is left of the field, seconds: at the job's pace, or before it has one at the
     /// speed times the whole implement; NaN with no boundary or nothing to go on.</summary>
@@ -200,6 +219,7 @@ public sealed class FieldProgressService
     {
         OwnerThread.Assert(_dispatcher, "Field progress");
         _paceJob = _jobs.ActiveJob;
+        SessionNextJob();
         _jobPace.Start(_paceJob);
         PublishPace();
         _lastCountAt = double.NaN;
@@ -233,6 +253,7 @@ public sealed class FieldProgressService
         }
         Forget();
         _paceJob = null;
+        SessionNextJob();
         _jobPace.Start(0, 0);
         Volatile.Write(ref _paceSqMPerSecond, double.NaN);
         Volatile.Write(ref _workSeconds, double.NaN);
@@ -290,9 +311,10 @@ public sealed class FieldProgressService
         }
     }
 
-    /// <summary>Select an area on the map (its corners, field metres, three to <see cref="MaxSelectionCorners"/>), or
-    /// clear the selection (null, or fewer than three corners, or a corner not a number). It is counted at once, or as
-    /// soon as the count running ends.</summary>
+    /// <summary>Select an area on the map (its corners, field metres, three to <see cref="MaxSelectionCorners"/>, within
+    /// <see cref="MaxSelectionSpanM"/>), or clear the selection (null, or fewer than three corners, or a corner not a
+    /// number, or no field open: a selection that came as the field closed was drawn on a map with no field, Sourcery on
+    /// fork #327). It is counted at once, or as soon as the count running ends.</summary>
     public void SetAreaSelection(IReadOnlyList<Vec2>? corners)
     {
         OwnerThread.Assert(_dispatcher, "Field progress");
@@ -307,6 +329,7 @@ public sealed class FieldProgressService
                 selection[i] = c;
             }
         }
+        if (selection != null && (!_open || !WithinSpan(selection))) selection = null;
         _tools.AreaSelection = selection;
         lock (_publishGate)
         {
@@ -315,6 +338,17 @@ public sealed class FieldProgressService
             Volatile.Write(ref _selectionPaintedSqM, double.NaN);
         }
         if (selection != null && _open) StartCount();
+    }
+
+    private static bool WithinSpan(Vec2[] corners)
+    {
+        double minE = double.MaxValue, maxE = double.MinValue, minN = double.MaxValue, maxN = double.MinValue;
+        foreach (var c in corners)
+        {
+            minE = Math.Min(minE, c.Easting); maxE = Math.Max(maxE, c.Easting);
+            minN = Math.Min(minN, c.Northing); maxN = Math.Max(maxN, c.Northing);
+        }
+        return maxE - minE <= MaxSelectionSpanM && maxN - minN <= MaxSelectionSpanM;
     }
 
     private void OnTimerTick(object? sender, EventArgs e) => Tick();
@@ -361,11 +395,26 @@ public sealed class FieldProgressService
             // The pace starts again from what that job has kept, and this sample is its first: the work so far
             // was the other job's, which has it, and is not written over the new one's.
             _paceJob = job;
+            SessionNextJob();
             _jobPace.Start(job);
         }
-        _jobPace.Sample(seconds, _coverage.ActualAreaCovered, IsWorking(), realSeconds, _sections.IsAnySectionOn);
+        _jobPace.Sample(seconds, _coverage.ActualAreaCovered, IsWorking(), realSeconds, _sections.IsAnySectionOn,
+            _coverage.TotalWorkedArea);
+        // What this sample added to the job's work time and its ground painted for the first time is what it adds to
+        // the session (after a Start above the sample is the job's first and adds nothing: what a job kept is not
+        // counted again).
+        var session = _session.Plus(_jobPace.StepWorkSeconds, _jobPace.StepNewSqM, _jobPace.StepWorkedSqM);
+        if (!ReferenceEquals(session, _session)) Volatile.Write(ref _session, session);
         PublishPace();
         if (job != null) _jobPace.CopyTo(job);
+    }
+
+    /// <summary>The job's pace starts again: what the session counted of the job so far is kept within the job's own
+    /// strips and joins the earlier jobs' (<see cref="SessionWorkTotals.NextJob"/>). Host loop.</summary>
+    private void SessionNextJob()
+    {
+        var session = _session.NextJob();
+        if (!ReferenceEquals(session, _session)) Volatile.Write(ref _session, session);
     }
 
     /// <summary>The applied area was deleted (the left bar's Delete Applied Area; <c>RemoteServerWiring</c> says so
@@ -373,7 +422,10 @@ public sealed class FieldProgressService
     /// section on from nothing, on the card at once and in the job. <see cref="JobPace"/> also sees the painted area
     /// fall to nothing between two samples, but a job with nothing painted yet (driven with the sections off, or a
     /// section on with the implement not yet over ground to paint) shows no fall, and its time with a section on
-    /// stayed and was saved again (Sourcery on fork #568). Nothing with no field open.</summary>
+    /// stayed and was saved again (Sourcery on fork #568). The field and the selection have nothing painted from then
+    /// on, on the card at once, and a count that was running with the ground as it was is dropped and made again: the
+    /// card showed the ground deleted until a count after it ended, one more when a count was running (Sourcery on
+    /// fork #326). Nothing with no field open.</summary>
     public void AppliedAreaDeleted()
     {
         OwnerThread.Assert(_dispatcher, "Field progress");
@@ -381,9 +433,17 @@ public sealed class FieldProgressService
         {
             if (!_open || _stopped) return;
             _paceJob = _jobs.ActiveJob;
+            SessionNextJob();
             _jobPace.Start(0, 0);
             PublishPace();
             if (_paceJob != null) _jobPace.CopyTo(_paceJob);
+            lock (_publishGate)
+            {
+                _generation++;
+                if (double.IsFinite(_fieldPaintedSqM)) Volatile.Write(ref _fieldPaintedSqM, 0);
+                if (double.IsFinite(_selectionPaintedSqM)) Volatile.Write(ref _selectionPaintedSqM, 0);
+            }
+            StartCount();
         }
     }
 

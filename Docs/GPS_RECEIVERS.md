@@ -18,7 +18,7 @@ The app listens on three UDP ports:
 | 9999 | The module port: everything an AiO board sends, and a receiver with its own network port |
 | 2211 | GPS1 (Ace's convention), for a bridge that keeps two receivers apart |
 | 2222 | GPS2 |
-| 9990 | Fork only, when switched on: a GPS on a trailed implement ([below](#a-gps-on-a-trailed-implement-fork-only)); steers only by moving the line a little, when that option is on |
+| 9990 | Fork only, when switched on: a GPS on a trailed implement ([below](#a-gps-on-a-trailed-implement-fork-only)); steers only by moving the line a little, and places the sections where it really is, each when its option is on |
 
 The System Data card (Network IO → GPS → More) names the source as `address · port`.
 
@@ -116,9 +116,9 @@ trailed drill slides downhill, and the model cannot know. A second GPS on the im
 
 **What it does, and does not.** With Network IO › *Implement GPS* on, the app listens on **UDP 9990**, draws the real
 implement beside the model's (a dashed magenta line where it works, its centre line to the pin, a dot for the antenna)
-and writes every fix to a file. It changes nothing else: sections, coverage and turns still use the model. Two things
-more only when asked: the board's WORK input as the work switch, and the tractor's line moved so the implement works
-on the pass (both below).
+and writes every fix to a file. It changes nothing else: sections, coverage and turns still use the model. Three things
+more only when asked: the board's WORK input as the work switch, the tractor's line moved so the implement works on the
+pass, and the sections and the painted area placed where the implement really is (all below).
 
 **The sender.** An AiO board on the implement, on the tractor's network cable, set to *Settings › Module role ›
 Implement* (renatorgr/Boards, firmware README "Implement mode"): one `$PANDA` (F9P / X20P) or `$PAOGI` (UM982, dual F9P)
@@ -141,6 +141,7 @@ If another program already has the port, the app says so and tries again every 5
 | Antenna behind the tool's hitch (m) | A tow-between tool only: from the tool's hitch on the cart back to the antenna, along the tool's centre line. 0 (not measured) draws nothing |
 | Invert roll | When the roll shown is to the wrong side on a slope |
 | Zero roll | Press on level ground: the roll read then is "level" |
+| Zero by turning round… | No level ground: opens its own card. Lift the implement, stand still and press; turn it round on the same spot (180 ± 5°, its centre line within 0.5 m across and 5 m along: the card shows the turn and the spot as you make them, green when they are taken) and press again. Each way is 10 s of roll, RTK fixed, with the dual's heading ($PAOGI) and standing still, no gap over 2 s; the zero is the mean of the two ways (the board's mounting error reads the same both ways, the ground's roll the other way round), and the message says how much the ground tilts there |
 
 The pin and the working centre are the tool's own (Vehicle › Hitch, Tool › Hitch): a **trailing** or a **tow-between**
 tool is solved; a fixed one is not.
@@ -167,16 +168,19 @@ what the implement's GPS sent (`impl_*`: time, fix, position, roll as sent and a
 tractor (`pin_*`, `pivot_*`, heading, speed, roll, steer angle, `xte_cm`, AutoSteer, the pass), whether the two fixes
 were of the same instant (`paired`, `time_diff_s`), the measures used, so it can be worked out again with others, the
 tractor's own fix (`tractor_fix`, and `tractor_rtk_hold_m`: how far its position was held when RTK was lost) and, on a
-row with nothing worked out, why (`no_pose`: `no_fix`, `no_tractor_fix`, `tractor_fix_missing`, `no_plane`,
-`not_trailing`, `antenna_on_pin`, `antenna_not_placed`, `chain_apart`), and after the WORK input a tow-between's
+row with nothing worked out, why (`no_pose`: `no_fix`, `not_rtk`, `no_tractor_fix`, `tractor_fix_missing`, `no_plane`,
+`not_trailing`, `antenna_on_pin`, `antenna_not_placed`, `chain_apart`). The implement is worked out and drawn only with
+its receiver on RTK (fixed, or float drawn pale): plain GPS or DGPS is metres out, and its row says `not_rtk`. After the
+WORK input come a tow-between's
 measures and the cart's hitch (`tow_between`, `tank_to_hitch`, `antenna_behind_hitch`, `hitch_e`, `hitch_n`,
-`tank_heading`; empty for a trailing tool), and last, for the field trials of steering the tractor for the implement
+`tank_heading`; empty for a trailing tool), then, for the field trials of steering the tractor for the implement
 (phase 10 of the plan), the working centre's distance from its own pass (`impl_xte_cm`, + right of the way driven: the
 pass the tool runs on, as the cycle had it, `PassLateral.RightOf`; empty with no line), how it was steered (`impl_steer`:
 `off`, `on` while the setting is on and the planner is not steering, `steering`), the planner's estimate and prediction
 of the implement's error (`impl_steer_est_cm`, `impl_steer_pred_cm`), the vehicle and tool profiles (`profiles`,
 `vehicle+tool`), why AutoSteer went off (`autosteer_off`, on the first row after it did) and what the operator was told
-(`told`: the `[Screen]` lines since the last row, joined by ` | `). Every position heard gets a row; one that could not be written is counted, and
+(`told`: the `[Screen]` lines since the last row, joined by ` | `), and last `tractor_checks` (`ok`, or
+`old_corrections` for a tractor fix taken though its corrections are older than Max differential age). Every position heard gets a row; one that could not be written is counted, and
 Network IO shows the count. It grows by about 10 MB an hour while the implement's GPS sends, and the app never deletes
 these files: turn the setting off when the measuring is done, and delete the old ones by hand. A day's file stops at
 512 MB (two days without a stop), and Network IO says so.
@@ -205,6 +209,17 @@ module's switch, it is taken from the network as it comes: with the option on, w
 **Checking the measures.** With the implement on flat ground and driven straight both ways, Network IO should read
 about 0 across; a constant reading there is a measure to put right (*Antenna right of centre*, *Zero roll*, Tool ›
 Offset), not a slope.
+
+**Sections and painting where it really is.** *Sections and painting where it really is* (Network IO › Implement GPS,
+off by default) switches the sections and paints the area where the implement's own GPS puts it, not where the model
+puts it: the model's working line turned about the drawbar pin by the angle between the real implement and the model.
+It follows the implement's GPS only while both receivers are RTK fixed at the same instant and the implement is within
+15° of the model; without that for 1 s it goes back to the model's place. It moves at most 3° for each metre driven, so
+starting, stopping and every change leave no step in the painted area, and nothing moves while the tractor stands
+(under 0.2 m/s, so a receiver's noise moves nothing).
+The steering, the U-turns, the map's implement and the line are not moved. Network IO says whether the sections follow
+the implement's GPS and how far right or left of the model that puts them (the tool's side offset counted). Check the measures first, as for the line
+above: a wrong *Antenna right of centre* or roll zero moves the painted area by as much.
 
 A day's file begun by a build with other columns is left as it is: the rows go to `ImplementGps_yyyy-MM-dd_2.csv`.
 

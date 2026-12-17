@@ -336,6 +336,9 @@ public class CodePathContinuityTests
         "hand_tests.txt", // the guided hand tests: the pack, the test being done, the last results (fork only, Docs/HAND_TESTS.md)
         "calibrations.txt", // every value the calibrations measured on the vehicle profile in use, and when (fork only)
         "implement_gps_log.csv", // the implement's GPS file, its last 5 minutes (fork only: the drill's real place, angle and WORK input)
+        "sent.txt", // the whole day's logs: how far each kind of file the reports sent took (fork only, DayLogService)
+        "ranges.txt", "README.txt", // a report's day_logs/: the parts of each day's file it holds, and what they are (fork only, DayLogService)
+        "more_parts_error.txt", // a part the caller adds to a report (the whole day's logs) that failed (fork only)
         "appsettings_error.txt", "configuration_error.txt", "field_error.txt", "job_error.txt",
         "logs_error.txt", "save_error.txt", "screenshot_error.txt", "state_error.txt",
         "turn_path_error.txt", "gps_data_log_error.txt",

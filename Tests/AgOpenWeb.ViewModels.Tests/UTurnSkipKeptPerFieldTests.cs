@@ -6,6 +6,7 @@ using AgOpenWeb.Models;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Services;
 using AgOpenWeb.Services.YouTurn;
+using NSubstitute;
 
 namespace AgOpenWeb.ViewModels.Tests;
 
@@ -189,5 +190,24 @@ public class UTurnSkipKeptPerFieldTests
         Assert.That(UTurnSkipFileService.Load(_a), Is.EqualTo(new UTurnSkipFileService.Choice(2, 9)));
 
         Assert.That(UTurnSkipFileService.Load(Path.Combine(_root, "nowhere")), Is.EqualTo(UTurnSkipFileService.Choice.Normal));
+    }
+
+    [Test]
+    public async Task A_field_whose_opening_fails_part_way_has_its_own_choice_not_the_last_fields()
+    {
+        // Sourcery on fork #195: the skip was read near the end of the open; a step before it that failed left the last
+        // field's choice in memory with this field the active one, and its close wrote it into this field.
+        var b = new MainViewModelBuilder { FieldService = new FieldService() };
+        b.JobService.GetOrCreateDefaultJob("B").Returns(_ => throw new IOException("the disk"));
+        var vm = b.Build();
+        await vm.OpenFieldAsync(_a, "A");
+        vm.ToggleUTurnSkipRowsCommand!.Execute(null);  // A: alternative, 1 row
+
+        await vm.OpenFieldAsync(_b, "B");               // its job step fails, after B is the active field
+        Assert.That(Skip(vm), Is.EqualTo((0, 0)), "B's own (none: Normal), not A's");
+        await vm.CloseFieldAsync();
+
+        Assert.That(UTurnSkipFileService.Load(_b).Mode, Is.EqualTo(0), "nothing of A's written into B");
+        Assert.That(UTurnSkipFileService.Load(_a).Mode, Is.EqualTo(1));
     }
 }
