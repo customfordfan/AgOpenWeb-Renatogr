@@ -122,7 +122,8 @@ function underSideCard(lr) {
     lr.style.bottom = bottom;
     const top = Math.min(...parts().map(q => q.top)), r = zoomRect(lr);
     lr.style.bottom = `${(innerHeight - r.bottom - (card.bottom + 8 * uiZoom - top)) / uiZoom}px`;
-    if (parts().every(q => q.bottom <= innerHeight && !keepOut.some(k => meets(q, k)))) return;
+    // On the screen across too: side by side, a row could reach past its left edge (Sourcery on fork #329).
+    if (parts().every(q => q.bottom <= innerHeight && q.left >= 0 && q.right <= innerWidth && !keepOut.some(k => meets(q, k)))) return;
   }
   lr.classList.remove('under-row');
   lr.style.bottom = bottom;
@@ -182,6 +183,9 @@ function placeHud() {
     // No bar on screen (not connected yet): keep the CSS default, the bar's usual place.
     if (bottom > 0) root.setProperty('--bar-bottom', (bottom / uiZoom).toFixed(2) + 'px');
     else root.removeProperty('--bar-bottom');
+    // The field card and the area panel hang from it: moved with the same size, their observer saw nothing, and the
+    // gauge and the pad stayed where the card now covers them (Sourcery on fork #329).
+    placeCorner();
   }
 }
 if (window.ResizeObserver) {

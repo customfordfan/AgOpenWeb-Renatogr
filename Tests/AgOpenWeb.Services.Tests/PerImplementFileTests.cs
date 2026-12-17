@@ -138,4 +138,43 @@ public class PerImplementFileTests
             Assert.That(PerImplementFile.Headland(again, "Sprayer 8 m"), Is.Null, "a skip kept is not a headland");
         });
     }
+
+    [Test]
+    public void A_headland_that_does_not_read_whole_is_none_of_its_own()
+    {
+        // Sourcery on fork #480: a list of segments that did not read was an empty headland, and put in the field it
+        // took the place of the one in use.
+        File.WriteAllText(Path.Combine(_dir, PerImplementFile.FileName), """
+            { "implements": {
+                "Bad segments": { "headland": { "segments": [1, 2], "line": [], "distance": 18 } },
+                "No segments": { "headland": { "line": [], "distance": 18 } },
+                "Bad point": { "headland": { "segments": [], "line": [[1, 2, 0], [1, "x", 0]], "distance": 18 } },
+                "Bad line": { "headland": { "segments": [], "line": 5, "distance": 18 } },
+                "Good": { "headland": { "segments": [], "line": [[1, 2, 0]], "distance": 18 } } } }
+            """);
+        var root = PerImplementFile.Load(_dir)!;
+        Assert.Multiple(() =>
+        {
+            foreach (var name in new[] { "Bad segments", "No segments", "Bad point", "Bad line" })
+                Assert.That(PerImplementFile.Headland(root, name), Is.Null, name);
+            Assert.That(PerImplementFile.Headland(root, "Good")!.Line, Has.Count.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void What_this_build_does_not_read_of_a_headland_is_kept()
+    {
+        File.WriteAllText(Path.Combine(_dir, PerImplementFile.FileName),
+            "{ \"implements\": { \"Drill\": { \"headland\": { \"future\": 7, \"segments\": [] } } } }");
+        var root = PerImplementFile.Load(_dir)!;
+        PerImplementFile.SetHeadland(root, "Drill", AlongPasses(18, 3));
+        PerImplementFile.Save(_dir, root);
+
+        var back = JsonNode.Parse(File.ReadAllText(Path.Combine(_dir, PerImplementFile.FileName)))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That((int)back["implements"]!["Drill"]!["headland"]!["future"]!, Is.EqualTo(7));
+            Assert.That(PerImplementFile.Headland(PerImplementFile.Load(_dir)!, "Drill")!.Segments.Single().Offset, Is.EqualTo(18));
+        });
+    }
 }

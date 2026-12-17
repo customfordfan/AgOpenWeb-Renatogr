@@ -111,6 +111,39 @@ public sealed class AutoTrackPicker
         return selected;
     }
 
+    /// <summary>
+    /// Set when Auto Track's button turns it on: with no track chosen yet, <see cref="PickFirst"/> is used
+    /// once (a field just opened). The caller clears it once a track is in use. Fork only.
+    /// </summary>
+    public bool FirstPickWanted { get; set; }
+
+    /// <summary>
+    /// The visible track that fits the tractor best by <see cref="Score"/>, none in use (so no margin, no
+    /// distance driven and no speed asked), or null when none lies the way the tractor faces. Taken, it
+    /// clears <see cref="FirstPickWanted"/>.
+    /// </summary>
+    public TrackModel? PickFirst(IReadOnlyList<TrackModel> tracks, Vec2 pivot, double headingRad,
+        double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf)
+    {
+        TrackModel? best = null;
+        double bestScore = double.MaxValue;
+        for (int i = 0; i < tracks.Count; i++)
+        {
+            var t = tracks[i];
+            if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
+            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _)
+                && score < bestScore)
+            {
+                bestScore = score;
+                best = t;
+            }
+        }
+        ResetPending();
+        _lastPos = pivot;
+        if (best != null) FirstPickWanted = false;
+        return best;
+    }
+
     /// <summary>Forget a switch on its way (another field, Auto Track switched off).</summary>
     public void ResetPending()
     {

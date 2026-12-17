@@ -127,6 +127,24 @@ public class UTurnSpeedTests
     }
 
     [Test]
+    public void A_turn_the_planner_made_is_looked_at_with_a_K_turn_kept_in_the_profile()
+    {
+        // The U-turn style is hidden while the planner makes the turns, and a profile can still hold a K-turn. A
+        // planner turn has no style as it is steered, so the model drives it (Sourcery on fork #675).
+        var c = new ConfigurationStore();
+        c.Guidance.UTurnStyle = (int)YouTurnType.KStyle;
+        Assert.That(UTurnSpeed.TractorOf(c).IsKTurn, Is.True, "the method before the planner: a K-turn");
+        Assert.That(UTurnSpeed.TractorOf(c, plannerTurn: true).IsKTurn, Is.False, "a planner turn: no style");
+        Assert.That(UTurnSpeed.TractorOf(c, plannerTurn: true) with { UTurnStyle = c.Guidance.UTurnStyle },
+            Is.EqualTo(UTurnSpeed.TractorOf(c)), "nothing else changes");
+
+        var w = new UTurnSpeedWarning();
+        var planned = Tractor(12) with { UTurnStyle = UTurnSpeed.TractorOf(c, plannerTurn: true).UTurnStyle };
+        Assert.That(w.Check(new object(), 0, true, Turn(), 0, -25, 0, 14, planned, 2), Is.Not.Null,
+            "too fast for the turn: told");
+    }
+
+    [Test]
     public void A_changed_look_ahead_drives_the_turn_again()
     {
         var w = new UTurnSpeedWarning();

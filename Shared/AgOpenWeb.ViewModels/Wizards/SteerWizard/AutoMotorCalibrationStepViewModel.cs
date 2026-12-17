@@ -258,6 +258,14 @@ public class AutoMotorCalibrationStepViewModel : SwitchGatedWizardStep
     /// <summary>True when hardware is connected and sending data.</summary>
     public bool HasHardware => _autoSteerService != null;
 
+    /// <summary>Under this the tractor stands still for the result's hint: the tyres hold the wheels, and the steering
+    /// moves from a lower PWM at walking pace (57 standing, 48 at walking pace on a tester's tractor, 18 Nov 2026).</summary>
+    internal const double StandingStillKmh = 1.0;
+
+    // The tractor's speed from the last vehicle state (StateUpdated), km/h; NaN until one has come. Written on the
+    // thread that raises it, read by the ramp on the host loop: one double, read whole.
+    private double _speedKmh = double.NaN;
+
     // =========================================================================
     // Commands
     // =========================================================================
@@ -314,6 +322,7 @@ public class AutoMotorCalibrationStepViewModel : SwitchGatedWizardStep
         double rampStart = double.NaN;
         bool flipped = false;
         int? minPwmFound = null;
+        double speedAtReading = double.NaN;
         // Every reading of the ramp: the pass (1 after Invert Motor was flipped), the gain, the angle and the module's PWM.
         var readings = new List<double[]>();
         // What the ramp read, in the vehicle's calibration history whatever it ended in (fork only).
@@ -333,6 +342,8 @@ public class AutoMotorCalibrationStepViewModel : SwitchGatedWizardStep
                 record.Value("angleDeg", m.ActualSteerAngle).Value("modulePwm", m.PwmDisplay);
             if (minPwmFound is { } found)
                 record.Value("minPwmFound", found);
+            if (double.IsFinite(speedAtReading))
+                record.Value("speedKmh", speedAtReading);
             foreach (var row in readings)
                 record.Row("ramp", RampColumns, row);
             _configService.Store.Calibrations.Add(record);
@@ -442,6 +453,7 @@ public class AutoMotorCalibrationStepViewModel : SwitchGatedWizardStep
                         module = await AtRestAsync(module, token);
                         DetectedMinPwm = module.PwmDisplay;
                         minPwmFound = DetectedMinPwm;
+                        speedAtReading = Volatile.Read(ref _speedKmh);
                         // Apply it now, as the CPD and Ackermann steps apply theirs, so Next
                         // keeps it. (The step once saved it only after a max angle part of
                         // its own, which the web wizard never ran; the max steer angle step
@@ -480,7 +492,12 @@ public class AutoMotorCalibrationStepViewModel : SwitchGatedWizardStep
                             ? string.Create(CultureInfo.InvariantCulture, $"\n{WarningMark}Not saved: two thirds of the maximum PWM or more means the wheels stalled. Minimum PWM stays {originalMinPwm}. Free the wheels and run the test again.") +
                               " Standing still the tyres hold the wheels: run it at walking pace." +
                               " On a hydraulic valve block, a relief valve set too low stalls them too: the Maximum Steering Angle step shows what to check."
-                            : "");
+                            : speedAtReading < StandingStillKmh
+                                // Saved standing still with nothing said, the minimum was the tyres' hold, higher than
+                                // the steering needs while driving (Sourcery on fork #286).
+                                ? "\nRead standing still: the tyres hold the wheels, so while driving the steering may move from a lower PWM. " +
+                                  "Run the test again at walking pace to check."
+                                : "");
                     TestDone = true; // the ramp ran to its end: the Finish page won't list it
                     Phase = CalibrationPhase.RampResult;
                     return;
@@ -678,6 +695,7 @@ public class AutoMotorCalibrationStepViewModel : SwitchGatedWizardStep
     {
         if (_autoSteerService == null)
             return;
+        Volatile.Write(ref _speedKmh, snapshot.SpeedKmh);
         var steerData = _autoSteerService.LastSteerData;
         LiveSteerAngle = Math.Round(steerData.ActualSteerAngle, 1);
         ReportedModulePwm = steerData.PwmDisplay;

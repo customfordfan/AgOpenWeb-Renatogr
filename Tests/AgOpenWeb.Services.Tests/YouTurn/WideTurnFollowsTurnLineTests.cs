@@ -98,6 +98,16 @@ public class WideTurnFollowsTurnLineTests
         Assert.That(turnLeft, Is.True, "away from the east fence");
         Assert.That(path[0].Easting, Is.EqualTo(PassX(0)).Within(0.5), "the entry leg is on the current pass");
         Assert.That(path[^1].Easting, Is.EqualTo(PassX(-1)).Within(0.5), "the exit leg is on the next pass");
+
+        // Seated further back: the arc leaves pass 0 before the pass meets the east turn line
+        // (the fence moved in by the setback), a point of the pass (2 m) back or two, not at the
+        // point a few centimetres before it, where its first point was the first to touch the
+        // line (Sourcery on fork #290).
+        const double slope = 40.0 / 1160.0; // the east fence's eastings lost per metre north
+        double meets = (30 - PassX(0) - Setback * Math.Sqrt(1 + slope * slope)) / slope - 60.85;
+        double leaves = path.TakeWhile(p => Math.Abs(p.Easting - PassX(0)) < 0.02).Last().Northing;
+        Assert.That(leaves, Is.LessThan(meets - 1.0).And.GreaterThan(meets - 4.5),
+            $"the arc leaves pass 0 at N {leaves:F2}; the pass meets the turn line at N {meets:F2}");
     }
 
     private sealed class Bench

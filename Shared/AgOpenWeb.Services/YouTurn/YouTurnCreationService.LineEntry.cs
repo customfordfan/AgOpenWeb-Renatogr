@@ -23,7 +23,8 @@ public enum LineEntryOutcome
     /// <summary>The tractor is not in the headland (in the cultivated area, or outside the field).</summary>
     NotInHeadland,
     /// <summary>No start of the pass near the tractor: the pass does not enter the cultivated area
-    /// ahead of it within reach.</summary>
+    /// ahead of it within reach, and the tractor is not on it heading along it (that is
+    /// <see cref="NotNeeded"/>, a pass in the headland band along the fence too).</summary>
     NoStart,
     /// <summary>A start, but no way to it that stays in the headland, keeps the implement off a hard
     /// fence and out of obstacles.</summary>
@@ -69,6 +70,44 @@ public partial class YouTurnCreationService
 
     private const double LineEntrySpacing = 0.25;
 
+    /// <summary>Lined up on a pass by hand: heading within this angle of the way the pass is driven
+    /// into the cultivated area (<see cref="IsLinedUpOn"/>), degrees. Renato on Tapada da Casa
+    /// (15 Dec 2026) engaged 23 to 36 degrees off the pass he had turned onto.</summary>
+    public const double LineEntryLinedUpDeg = 45.0;
+
+    /// <summary>
+    /// Is the tractor lined up on the pass, to drive into the cultivated area along it (fork only):
+    /// within <paramref name="within"/> of the line, heading within <see cref="LineEntryLinedUpDeg"/>
+    /// of the way it is driven, and that way enters the cultivated area ahead of the tractor within
+    /// <see cref="LineEntryMaxReach"/> (<see cref="EntryLine.FindStart"/>). A tractor facing the fence
+    /// or crossing the passes is not lined up on one.
+    /// </summary>
+    /// <param name="pivot">The tractor's pivot, heading in radians.</param>
+    /// <param name="passFor">The pass line, as for <see cref="PlanLineEntry"/>.</param>
+    /// <param name="headlandLine">The headland line (the cultivated area's edge).</param>
+    /// <param name="within">Off the line by no more than this, m.</param>
+    /// <param name="passRunOn">As for <see cref="PlanLineEntry"/>: a start on the run-on past the
+    /// pass's end does not count.</param>
+    public bool IsLinedUpOn(Vec3 pivot, Func<bool, IReadOnlyList<Vec3>?> passFor, IReadOnlyList<Vec3> headlandLine,
+        double within, double passRunOn = 0)
+    {
+        if (headlandLine == null || headlandLine.Count < 3) return false;
+        foreach (bool sameWay in new[] { true, false })
+        {
+            var pass = passFor(sameWay);
+            if (pass == null || pass.Count < 2) continue;
+            var line = EntryLine.Build(pass, reverse: !sameWay);
+            if (line == null) continue;
+            line.Project(pivot.Easting, pivot.Northing, out _, out double xte, out double lineHeading);
+            if (Math.Abs(xte) > within
+                || Math.Abs(AngleDiff(pivot.Heading, lineHeading)) > LineEntryLinedUpDeg * Math.PI / 180.0)
+                continue;
+            if (line.FindStart(headlandLine, pivot, passRunOn) && line.StartDistance <= LineEntryMaxReach)
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Plan the way from the tractor to the start of a pass through the headland, for AutoSteer
     /// joining a new line (GuidanceConfig.LineEntryMode; fork only). The tractor must be in the
@@ -93,12 +132,16 @@ public partial class YouTurnCreationService
     /// <param name="headlandLine">The headland line (the cultivated area's edge).</param>
     /// <param name="boundary">The field.</param>
     /// <param name="onLineWithin">Nearer the line than this, heading along it, nothing is planned, m.</param>
+    /// <param name="passRunOn">How far <paramref name="passFor"/>'s line runs on past each end of
+    /// the pass where the pass is not steered (an open curve's ends, past which AutoSteer goes off),
+    /// m; 0 for a line steered on past its points (an AB line) or a closed one.</param>
     public LineEntryPlan PlanLineEntry(
         Vec3 pivot,
         Func<bool, IReadOnlyList<Vec3>?> passFor,
         IReadOnlyList<Vec3> headlandLine,
         Boundary boundary,
-        double onLineWithin)
+        double onLineWithin,
+        double passRunOn = 0)
     {
         var outer = boundary.OuterBoundary;
         if (outer == null || !outer.IsValid || headlandLine == null || headlandLine.Count < 3)
@@ -110,13 +153,15 @@ public partial class YouTurnCreationService
         // The pass the way it would be driven, and where it enters the cultivated area nearest
         // the tractor, for either way along the track.
         EntryLine? best = null, turnRound = null;
+        var ways = new List<EntryLine>(2);
         foreach (bool sameWay in new[] { true, false })
         {
             var pass = passFor(sameWay);
             if (pass == null || pass.Count < 2) continue;
             var line = EntryLine.Build(pass, reverse: !sameWay);
             if (line == null) continue;
-            if (!line.FindStart(headlandLine, pivot)) continue;
+            ways.Add(line);
+            if (!line.FindStart(headlandLine, pivot, passRunOn)) continue;
             line.SameWay = sameWay;
             // Into a pass the tractor faces; a tractor facing out of the field turns round onto
             // the other way only when the way it faces has no start.
@@ -128,12 +173,22 @@ public partial class YouTurnCreationService
             if (best == null || line.StartDistance < best.StartDistance) best = line;
         }
         best ??= turnRound;
-        if (best == null || best.StartDistance > LineEntryMaxReach) return LineEntryPlan.NoStart;
+        if (best == null || best.StartDistance > LineEntryMaxReach)
+        {
+            // No start within reach: a pass in the headland band along the fence never enters the
+            // cultivated area. With the tractor on it, heading along it, AutoSteer follows it, as it
+            // does without "Ignore worked tracks" (Renato on Couto da Ribeira, 10 Dec 2026: lined up
+            // on such a pass, AutoSteer engaged and jumped four passes over, into the crop). Not on
+            // the run-on past the end it is driven to, where the pass is not steered (an open
+            // curve's: AutoSteer would go off "past end of curve"); before its start it is ahead.
+            foreach (var passWay in ways)
+                if (OnLineAlong(passWay, pivot, onLineWithin, passRunOn)) return LineEntryPlan.NotNeeded;
+            return LineEntryPlan.NoStart;
+        }
 
-        // On the line and heading along it: AutoSteer just follows it.
-        best.Project(pivot.Easting, pivot.Northing, out _, out double xte, out double lineHeading);
-        if (Math.Abs(xte) <= onLineWithin
-            && Math.Abs(AngleDiff(pivot.Heading, lineHeading)) <= LineEntryAlignedRad)
+        // On the line and heading along it: AutoSteer just follows it (not on the run-on past its
+        // end, where it is not steered).
+        if (OnLineAlong(best, pivot, onLineWithin, passRunOn))
             return LineEntryPlan.NotNeeded;
 
         // For a front implement's centre when the operator chose that (FrontToolPlan); with no
@@ -248,6 +303,25 @@ public partial class YouTurnCreationService
         return len;
     }
 
+    /// <summary>True when the tractor is within <paramref name="onLineWithin"/> of <paramref name="line"/>
+    /// and heading along it, the way it is driven, and not on the last <paramref name="pastEndRunOn"/>
+    /// of it (the run-on past the pass's own end, not steered). With such a run-on the line's ends are
+    /// real: the distance is to the line itself, not across to its end segment's line, which runs on for
+    /// ever (a tractor far before the start counted as on it: Sourcery on fork #668).</summary>
+    private static bool OnLineAlong(EntryLine line, Vec3 pivot, double onLineWithin, double pastEndRunOn = 0)
+    {
+        line.Project(pivot.Easting, pivot.Northing, out double s, out double xte, out double lineHeading);
+        double off = Math.Abs(xte);
+        if (pastEndRunOn > 0)
+        {
+            var at = line.PointAt(s);
+            off = GeometryMath.Distance(at.Easting, at.Northing, pivot.Easting, pivot.Northing);
+        }
+        return off <= onLineWithin
+            && Math.Abs(AngleDiff(pivot.Heading, lineHeading)) <= LineEntryAlignedRad
+            && s <= line.Length - pastEndRunOn;
+    }
+
     private static double AngleDiff(double a, double b)
     {
         double d = a - b;
@@ -284,7 +358,8 @@ public partial class YouTurnCreationService
             return new EntryLine(pts.ToArray(), cum);
         }
 
-        private double Length => _cum[^1];
+        /// <summary>The line's length, m.</summary>
+        public double Length => _cum[^1];
 
         /// <summary>The point <paramref name="s"/> m along the line, on its end directions past either end.</summary>
         public Vec2 PointAt(double s)
@@ -339,9 +414,11 @@ public partial class YouTurnCreationService
         /// <summary>
         /// The start of the pass for a tractor at <paramref name="pivot"/>: the place nearest it
         /// where the line, run the way it is driven, goes from outside <paramref name="headlandLine"/>
-        /// to inside, not behind the tractor (by more than a metre). False when there is none.
+        /// to inside, not behind the tractor (by more than a metre), nor on the last
+        /// <paramref name="pastEndRunOn"/> of the line (the run-on past the pass's end, where
+        /// AutoSteer would go off). False when there is none.
         /// </summary>
-        public bool FindStart(IReadOnlyList<Vec3> headlandLine, Vec3 pivot)
+        public bool FindStart(IReadOnlyList<Vec3> headlandLine, Vec3 pivot, double pastEndRunOn = 0)
         {
             Project(pivot.Easting, pivot.Northing, out double tractorS, out _, out _);
             int m = headlandLine.Count;
@@ -358,6 +435,7 @@ public partial class YouTurnCreationService
                             c.Easting, c.Northing, d.Easting, d.Northing, out double t)) continue;
                     double s = _cum[i] + t * segLen;
                     if (s < tractorS - 1.0) continue; // behind the tractor
+                    if (s > Length - pastEndRunOn) continue; // past the pass's end, not steered
                     var before = PointAt(s - 0.05);
                     var after = PointAt(s + 0.05);
                     if (GeometryMath.IsPointInPolygon(headlandLine, before.Easting, before.Northing)

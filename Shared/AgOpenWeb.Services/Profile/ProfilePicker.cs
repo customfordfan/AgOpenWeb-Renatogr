@@ -8,6 +8,7 @@ using System.Linq;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Services.Interfaces;
+using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.Services.Profile;
 
@@ -24,8 +25,13 @@ public static class ProfilePicker
     /// <summary>
     /// Runs one of the picker's <c>profile.*</c> commands (arguments tab-separated). Returns
     /// what the operator must be told when it is refused or changes more than asked, or null.
+    /// With a <paramref name="log"/>, a pair loaded is written there with the command and the
+    /// pair before it: Configure Tool… loaded the seed drill in place of the boom a hand test had
+    /// just loaded, and the bug report said so only by the per-implement toast (6 Dec 2026). A
+    /// tool profile that does not read is said there and to the operator, with the tool still in use.
     /// </summary>
-    public static string? Apply(ConfigurationStore store, IConfigurationService cfg, string cmd, string arg)
+    public static string? Apply(ConfigurationStore store, IConfigurationService cfg, string cmd, string arg,
+        ILogger? log = null)
     {
         var a = arg.Split('\t');
         string kind = a.Length > 0 && a[0] == "tool" ? "tool" : "vehicle";
@@ -40,16 +46,45 @@ public static class ProfilePicker
         string? Load(string vehicle, string tool)
         {
             if ((Unknown("vehicle", vehicle) ?? Unknown("tool", tool)) is { } missing) return missing;
-            cfg.SaveProfiles(store.ActiveVehicleProfileName, store.ActiveToolProfileName);
+            string wasVehicle = store.ActiveVehicleProfileName, wasTool = store.ActiveToolProfileName;
+            cfg.SaveProfiles(wasVehicle, wasTool);
             if (!cfg.LoadProfiles(vehicle, tool)) return $"The vehicle profile '{vehicle}' could not be read";
+            // The pair in use now, as the store has it, is what the log says (Sourcery on fork #598): the tool is
+            // read best-effort (ConfigurationService.LoadProfiles), so a tool file that does not read leaves the tool
+            // before it in use, and the log said the one asked for was loaded. The operator is told too. Whether it
+            // read is the load's own answer (Sourcery on fork #618): asked for the tool already in use, its name is
+            // the one asked for either way, with its settings from before the load. A vehicle profile of the older
+            // combined kind (v1, AgOpenGPS XML) sets the tool as it is read, so after it the tool settings in use are
+            // its own, under the name from before (Sourcery on fork #618's third round: they were said to be the tool's
+            // before the load).
+            string? note = null;
+            string nowVehicle = store.ActiveVehicleProfileName, nowTool = store.ActiveToolProfileName;
+            if (cfg.LastToolSettingsFromVehicle)
+            {
+                log?.LogWarning("[Profile] {Command}: the tool profile {Tool} could not be read; the tool settings in use are the ones in the vehicle profile {Vehicle} (an older combined profile), named {NowTool} (was {WasVehicle} / {WasTool})",
+                    cmd, tool, nowVehicle, nowTool, wasVehicle, wasTool);
+                note = $"The tool profile '{tool}' could not be read: the tool settings in use are the ones in the vehicle profile '{nowVehicle}'";
+            }
+            else if (cfg.LastToolProfileNotRead || nowTool != tool)
+            {
+                log?.LogWarning("[Profile] {Command}: the tool profile {Tool} could not be read; {Vehicle} / {NowTool} in use (was {WasVehicle} / {WasTool})",
+                    cmd, tool, nowVehicle, nowTool, wasVehicle, wasTool);
+                note = nowTool == tool
+                    ? $"The tool profile '{tool}' could not be read: its settings in use are kept"
+                    : $"The tool profile '{tool}' could not be read: '{nowTool}' is still in use";
+            }
+            else
+                log?.LogInformation("[Profile] {Command}: {Vehicle} / {Tool} loaded (was {WasVehicle} / {WasTool})",
+                    cmd, nowVehicle, nowTool, wasVehicle, wasTool);
             // A combine takes only a front implement, its header (#111): the type picker keeps
             // to that, so a load does too.
             if (store.Vehicle.Type == VehicleType.Harvester && !store.Tool.IsToolFrontFixed)
             {
                 store.Tool.SetToolType("front");
-                return "Implement set to front: a combine takes only a front implement";
+                const string front = "Implement set to front: a combine takes only a front implement";
+                return note is null ? front : note + ". " + front;
             }
-            return null;
+            return note;
         }
 
         switch (cmd)

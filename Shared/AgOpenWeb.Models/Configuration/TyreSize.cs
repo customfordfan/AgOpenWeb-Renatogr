@@ -10,7 +10,7 @@ namespace AgOpenWeb.Models.Configuration;
 /// <summary>
 /// A tyre's size as written on its side, metric: the width in millimetres, the height of the side as a
 /// percentage of the width, and the rim in inches ("540/65R38": 540 mm wide, the side 65 % of that, a 38"
-/// rim). Vehicle > Wheels draws the tractor's tyres to it on the map (<see cref="VehicleConfig.FrontTyre"/>,
+/// rim). Vehicle > Wheels draws the vehicle's tyres to it on the map (<see cref="VehicleConfig.FrontTyre"/>,
 /// <see cref="VehicleConfig.RearTyre"/>; fork only). Drawing only.
 /// </summary>
 public readonly record struct TyreSize(int WidthMm, int AspectPercent, double RimInches)

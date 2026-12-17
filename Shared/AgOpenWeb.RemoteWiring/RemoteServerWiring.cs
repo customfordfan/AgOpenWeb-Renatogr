@@ -31,7 +31,10 @@ public static partial class RemoteServerWiring
         // this dispatcher (this backend's; let go when it stops).
         AgShareRemote.Ui = dispatcher;
 
-        // Send Report: the outbox retries reports queued while offline, from now on.
+        // Send Report: the outbox retries reports queued while offline, from now on. A report sent moves the whole day's
+        // logs on past what it held (fork only), set first: the outbox's first send goes at once.
+        BugReportRemote.ReportSent = services.GetService<AgOpenWeb.Services.Logging.DayLogService>() is { } dayLogs
+            ? dayLogs.MarkSent : null;
         BugReportRemote.Start(services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>(), dispatcher,
             services.GetService<AgOpenWeb.Services.Network.INetworkWatcher>());
 
@@ -56,6 +59,7 @@ public static partial class RemoteServerWiring
         // off whatever took it off; phase 10 of the plan for steering a passive implement)
         if (services.GetService<AgOpenWeb.Services.Implement.ImplementGpsService>() is { } implementGpsTold)
             operatorLog.Told += implementGpsTold.Told;
+        LogDialogAlreadyUp(vm, operatorLog);
 
         // Alert sounds play on the CLIENT, not the host (a headless box has no speaker).
         // The gating-aware WebClientAudioService raises an effect; forward it to clients.
@@ -112,6 +116,22 @@ public static partial class RemoteServerWiring
                     var forkExtras = services.GetService<AgOpenWeb.Services.Extras.ForkExtrasService>();
                     // The ground left to paint, the job's pace and the area looked at (fork only).
                     var fieldProgress = services.GetRequiredService<AgOpenWeb.Services.Fields.FieldProgressService>();
+                    // A GPS on a trailed implement, UDP 9990 (fork only): Network IO's numbers, the Tick's implement and
+                    // its roll zero by turning round (implGps.rollZeroTurn, told by its own toast).
+                    var implementGps = services.GetRequiredService<AgOpenWeb.Services.Implement.ImplementGpsService>();
+                    // the steer wizard's Roll step zeroes the roll by turning round with it, and so does the Tractor Roll
+                    // Zero card (Tools › Roll Correction, Vehicle › Roll), whose words are toasts (fork only; a rig may
+                    // have none)
+                    var tractorRollTurn = services.GetService<AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService>();
+                    implementGps.Notice += msg => server.ShowToast(msg);
+                    if (tractorRollTurn != null)
+                    {
+                        tractorRollTurn.Ended += e =>
+                        {
+                            if (e.Place == AgOpenWeb.Services.AutoSteer.TractorRollTurnPlace.RollCard) server.ShowToast(e.Say);
+                        };
+                        server.TractorRollTurnProvider = () => TractorRollTurnDtoOf(tractorRollTurn.View);
+                    }
                     server.CommandHandler = (cmd, arg) =>
                         dispatcher.Post(() =>
                         {
@@ -152,6 +172,18 @@ public static partial class RemoteServerWiring
                             if (!AgOpenWeb.Models.FeatureSwitches.Allows(cmd, arg, AgOpenWeb.Models.FeatureSwitches.Enabled)) return;
                             // Nor does an extra switched off on the Fork Extras page (ForkExtras.OwnerOf).
                             if (forkExtras?.Takes(cmd, arg) == false) return;
+                            // the implement GPS's roll zero by turning round, and the settings it goes by refused while
+                            // it is under way (fork only); after the two gates, so a gate given to them holds them
+                            // (Sourcery on fork #651)
+                            if (ApplyImplementGpsCommand(implementGps, cmd, arg, out var implementGpsNote))
+                            {
+                                if (implementGpsNote != null)
+                                {
+                                    vm.ReportFailure(implementGpsNote);
+                                    server.ResendConfig();   // the box shows what is kept
+                                }
+                                return;
+                            }
                             var inv = System.Globalization.CultureInfo.InvariantCulture;
                             // Starting a line or path turns contour off first, like AgOpenGPS's
                             // track / AB+ / draw / record / path Go buttons (#110).
@@ -337,14 +369,10 @@ public static partial class RemoteServerWiring
                                     // Mirrors RollCalibrationStepViewModel.ZeroRollCommand
                                     // (RollZero += LiveRoll; LiveRoll is already post-calibration
                                     // so the running offset accumulates correctly on repeat presses).
-                                {
-                                    var rollStore = services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>();
-                                    var rollState = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>();
-                                    rollStore.Ahrs.RollZero += rollState.Vehicle.Roll;
-                                    var cfg = services.GetRequiredService<AgOpenWeb.Services.Interfaces.IConfigurationService>();
-                                    cfg.SaveProfiles(rollStore.ActiveVehicleProfileName, rollStore.ActiveToolProfileName);
+                                    // Vehicle › Roll's Zero Now sends it too (fork: TractorRollTurnZeroService.ZeroNow).
+                                case "roll.turnRound": // the Tractor Roll Zero card (fork only): watch, close, start, second, cancel
+                                    if (ApplyRollCommand(services, tractorRollTurn, cmd, arg) is { } rollSay) server.ShowToast(rollSay);
                                     return;
-                                }
                                 case "heading.resetDirection": // tap on the vehicle (AgOpenGPS "Reset Direction");
                                     // Tier-2: it changes the heading the steering uses.
                                     services.GetRequiredService<AgOpenWeb.Services.Interfaces.IGpsHeadingFusionService>().ResetDirection();
@@ -663,7 +691,9 @@ public static partial class RemoteServerWiring
                                     vm.RemoteImportKmlBoundary(arg);
                                     return;
                                 case "boundary.fromMapPoints": // Phase MT — Draw boundary on map.
+                                case "boundary.obstacleFromMapPoints": // An obstacle drawn (#1082).
                                 {                              // arg = "e,n;e,n;…" (field E/N from s2w).
+                                    bool obstacle = cmd == "boundary.obstacleFromMapPoints";
                                     var bmp = new System.Collections.Generic.List<(double, double)>();
                                     foreach (var pair in arg.Split(';'))
                                     {
@@ -673,8 +703,10 @@ public static partial class RemoteServerWiring
                                             && FiniteNumber(en[1], out var pn))
                                             bmp.Add((pe, pn));
                                     }
-                                    vm.RemoteCreateBoundaryFromMapPoints(bmp);
-                                    CaptureBoundaryImagery(bmp);
+                                    vm.RemoteCreateBoundaryFromMapPoints(bmp, obstacle);
+                                    // The aerial is the field's, for its outer boundary: an
+                                    // obstacle leaves it as it is.
+                                    if (!obstacle) CaptureBoundaryImagery(bmp);
                                     return;
                                 }
                                 case "boundary.captureImagery": // Boundary menu: the aerial for the
@@ -779,9 +811,7 @@ public static partial class RemoteServerWiring
                                 case "profile.load": case "profile.new": case "profile.delete":
                                 case "profile.rename": case "profile.reset":
                                 case "profile.configureVehicle": case "profile.configureTool":
-                                    if (AgOpenWeb.Services.Profile.ProfilePicker.Apply(
-                                        services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(),
-                                        configService, cmd, arg) is { } profileNote)
+                                    if (ApplyProfileCommand(services, configService, cmd, arg) is { } profileNote)
                                         vm.ReportFailure(profileNote);
                                     return;
                                 // --- AutoSteer config hardware-push actions (Phase 9). All
@@ -852,6 +882,7 @@ public static partial class RemoteServerWiring
                                 // wizard.action (calibration/actuation) is Tier-2 gated. ---
                                 case "wizard.open":
                                     vm.StartRemoteSteerWizard();
+                                    if (vm.SteerWizardViewModel is { } opened) opened.RollTurn = tractorRollTurn;
                                     wizardActive = true;
                                     return;
                                 case "wizard.cancel": case "wizard.close":
@@ -914,6 +945,10 @@ public static partial class RemoteServerWiring
                                 case "field.deleteField": case "field.deleteJob": case "field.new":
                                 case "field.fromExisting": case "field.fromIsoXml": case "field.fromKml":
                                     ApplyFieldCommand(vm, cmd, arg);
+                                    return;
+                                // A job's work type after it was started (fork): the job service, not the VM.
+                                case "field.setWorkType": // field \t taskName \t workType
+                                    server.ShowToast(ApplyJobWorkType(services.GetRequiredService<IJobService>(), arg));
                                     return;
                                 case "field.resumeLast": ExecCmd(vm.ResumeLastJobCommand); return;
                                 case "field.driveIn": ExecCmd(vm.DriveInCommand); return;
@@ -1251,17 +1286,21 @@ public static partial class RemoteServerWiring
 
                     // Field data card (#321): boundary area, actual area, the trip counters and the
                     // work rate of the sections that are on; the ground left to paint, the job's pace
-                    // and the time left; the job's work time and time with a section on (fork).
+                    // and the time left; the job's work time and time with a section on; the ground
+                    // painted and the work since the app was opened (fork).
                     var fieldDataCoverage = services.GetRequiredService<AgOpenWeb.Services.Interfaces.ICoverageMapService>();
-                    server.FieldDataProvider = () => vm.IsFieldOpen
-                        ? new AgOpenWeb.RemoteServer.FieldDataDto(vm.FieldBoundaryAreaSqM,
+                    server.FieldDataProvider = () =>
+                    {
+                        if (!vm.IsFieldOpen) return null;
+                        var session = fieldProgress.Session; // one object: its two numbers of the same sample
+                        return new AgOpenWeb.RemoteServer.FieldDataDto(vm.FieldBoundaryAreaSqM,
                             fieldDataCoverage.ActualAreaCovered, fieldDataCoverage.TotalWorkedAreaUser, vm.TripDistanceMeters,
                             vm.WorkRateHaPerHour, fieldProgress.FieldPaintedSqM, fieldProgress.FieldUnpaintedSqM,
                             fieldProgress.JobPaceHaPerHour, fieldProgress.FieldTimeLeftSeconds,
                             fieldProgress.SelectionInsideSqM, fieldProgress.SelectionUnpaintedSqM,
                             fieldProgress.SelectionTimeLeftSeconds, fieldProgress.JobWorkSeconds,
-                            fieldProgress.JobSectionsOnSeconds)
-                        : null;
+                            fieldProgress.JobSectionsOnSeconds, session.PaintedSqM, session.WorkSeconds);
+                    };
 
                     // ISOBUS task controller (#312): its heartbeat for the status frame.
                     var isobusSvc = services.GetRequiredService<AgOpenWeb.Services.Interfaces.IIsobusTaskControllerService>();
@@ -1331,12 +1370,16 @@ public static partial class RemoteServerWiring
                         }
                         return list;
                     };
-                    // A GPS on a trailed implement, UDP 9990 (fork only): Network IO's numbers and the Tick's implement.
-                    var implementGps = services.GetRequiredService<AgOpenWeb.Services.Implement.ImplementGpsService>();
+                    // The implement's own steer angle in work now (fork only), for the Smart WAS panel: the work state for
+                    // the steering and the angle added. A rig without the service shows "not told apart".
+                    if (services.GetService<AgOpenWeb.Services.AutoSteer.SteerTrimService>() is { } steerTrim)
+                        server.SteerTrimProvider = () => ((int)steerTrim.Work, steerTrim.AppliedDeg);
+                    // A GPS on a trailed implement (implementGps, above): Network IO's numbers and the Tick's implement.
                     server.ImplementGpsProvider = () =>
                     {
                         var v = implementGps.View;
                         if (!v.Enabled) return null;
+                        var sv = implementGps.SectionsViewAt(System.Environment.TickCount64);
                         return new AgOpenWeb.RemoteServer.ImplementGpsDto(
                             v.Listening, v.Error ?? "", v.Sender ?? "", v.Sentence ?? "", v.Heard, v.RateHz,
                             v.FixQuality, v.Satellites, v.AgeS, v.Paired, v.TimeDiffS,
@@ -1345,7 +1388,11 @@ public static partial class RemoteServerWiring
                             v.Why ?? "", v.Refused, v.LogName ?? "", v.LogRows,
                             v.AntennaHeight, v.AntennaRight, v.RollInvert, v.RollZero, v.BehindPin, v.Trailed,
                             v.Lost, v.Repeated, v.OtherSender ?? "", v.FromOthers,
-                            (int)v.WorkInput, (int)v.WorkUse, v.TowBetween, v.AntennaBehindHitch);
+                            (int)v.WorkInput, (int)v.WorkUse,
+                            (int)v.TurnStep, v.TurnFirstDeg, v.TurnSecondsLeft,
+                            (int)v.TurnChecks, v.TurnOffRoundDeg, v.TurnApartAcrossM, v.TurnApartAlongM,
+                            sv.On, sv.Following, sv.AcrossM, (int)sv.Why, v.SectionsSet,
+                            v.TowBetween, v.AntennaBehindHitch);
                     };
                     // Steering the tractor for the implement (fork only, phase 8): its card's numbers and the predicted path.
                     if (services.GetService<AgOpenWeb.Services.Implement.ImplementSteerService>() is { } implementSteer)
@@ -1365,8 +1412,14 @@ public static partial class RemoteServerWiring
                         var v = implementGps.View;
                         if (!v.Enabled || !v.HasPose || v.SampleMs == 0) return null;
                         double age = (System.Environment.TickCount64 - v.SampleMs) / 1000.0;
-                        return new AgOpenWeb.RemoteServer.ImplementPoseDto(v.Paired ? 1 : 2, v.AcrossM, v.AlongM,
+                        return new AgOpenWeb.RemoteServer.ImplementPoseDto(v.PoseReady, v.AcrossM, v.AlongM,
                             v.HeadingDiffDeg, v.AntennaAcrossM, v.AntennaAlongM, age, v.HitchAcrossM, v.HitchAlongM);
+                    };
+                    // the drill's roll on the roll gauge while its GPS is heard (a fix in the last 2 s), pose or not
+                    server.ImplementRollProvider = () =>
+                    {
+                        var v = implementGps.View;
+                        return v.Enabled && v.Heard ? v.RollUsedDeg : double.NaN;
                     };
                     server.SystemDataProvider = () =>
                     {

@@ -9,6 +9,8 @@ using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Services.Extras;
 using AgOpenWeb.Services.Interfaces;
 using AgOpenWeb.Services.Threading;
+using AgOpenWeb.Services.YouTurn;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 
@@ -40,8 +42,8 @@ public class ForkExtrasServiceTests
     [TearDown]
     public void TearDown() => FeatureSwitches.Enabled = _enabledBefore;
 
-    private ForkExtrasService Service(IUiDispatcher? host = null) =>
-        new(_config, _configService, host ?? new InlineUiDispatcher(), _pipeline, _log);
+    private ForkExtrasService Service(IUiDispatcher? host = null, TurnPlannerService? planner = null) =>
+        new(_config, _configService, host ?? new InlineUiDispatcher(), _pipeline, _log, planner);
 
     [Test]
     public void A_switch_from_the_page_is_saved_and_written_in_the_log()
@@ -208,6 +210,54 @@ public class ForkExtrasServiceTests
     }
 
     [Test]
+    public void The_U_turn_planner_changes_at_the_next_start_and_the_Hello_bit_is_the_pipelines()
+    {
+        string? featuresBefore = Environment.GetEnvironmentVariable(FeatureSwitches.EnvironmentVariable);
+        Environment.SetEnvironmentVariable(FeatureSwitches.EnvironmentVariable, null);
+        try
+        {
+            // On by default (the fork follows the official app): the pipeline was made with the planner.
+            using var planner = new TurnPlannerService(NullLogger<TurnPlannerService>.Instance);
+            var s = Service(planner: planner);
+            s.Start();
+            Assert.That(_config.ForkExtras.IsOn(ForkExtra.UTurnPlanner), Is.True, "on by default");
+            Assert.That(FeatureSwitches.UTurnPlanner, Is.True, "the Hello frame says the planner runs (no old-method bit)");
+            Assert.That(s.Set("uTurnPlanner|0", simulator10xOn: false),
+                Is.EqualTo("U-turns by the search planner: off the next time AgOpenWeb starts"));
+            Assert.Multiple(() =>
+            {
+                Assert.That(_config.ForkExtras.IsOn(ForkExtra.UTurnPlanner), Is.False, "saved");
+                Assert.That(FeatureSwitches.UTurnPlanner, Is.True, "the pipeline plans with it until the app starts again");
+            });
+            Assert.That(s.Set("uTurnPlanner|1", simulator10xOn: false), Is.Null, "back to what runs: nothing to wait for");
+
+            // The next start: the pipeline was given no planner (BackendServices), so the Hello frame says the method
+            // before it runs.
+            s.Set("uTurnPlanner|0", simulator10xOn: false);
+            s.Stop(); // this backend's end
+            var next = Service();
+            next.Start();
+            Assert.That(FeatureSwitches.UTurnPlanner, Is.False);
+            Assert.That(FeatureSwitches.Enabled & SwitchedFeature.OldUTurn, Is.EqualTo(SwitchedFeature.OldUTurn));
+            _config.ForkExtras.Off |= ForkExtra.WebCards; // another extra switched: the old-method bit stays the pipeline's
+            Assert.That(!FeatureSwitches.UTurnPlanner && !FeatureSwitches.WebCards, Is.True);
+            Assert.That(next.Set("uTurnPlanner|1", simulator10xOn: false),
+                Is.EqualTo("U-turns by the search planner: on the next time AgOpenWeb starts"));
+            Assert.That(FeatureSwitches.UTurnPlanner, Is.False, "the method before it until the app starts again");
+
+            // AGOPENWEB_FEATURES=oldturn on this computer keeps it off, whatever the page says.
+            Environment.SetEnvironmentVariable(FeatureSwitches.EnvironmentVariable, "oldturn");
+            next.Set("uTurnPlanner|0", simulator10xOn: false);
+            Assert.That(next.Set("uTurnPlanner|1", simulator10xOn: false),
+                Is.EqualTo("U-turns by the search planner: stays off, AGOPENWEB_FEATURES=oldturn is set on this computer"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(FeatureSwitches.EnvironmentVariable, featuresBefore);
+        }
+    }
+
+    [Test]
     public void The_start_puts_the_saved_choice_in_force_afresh_and_logs_it()
     {
         FeatureSwitches.Enabled = SwitchedFeature.None; // the last backend's, in a process that outlives it
@@ -215,7 +265,9 @@ public class ForkExtrasServiceTests
         Service().Start();
         Assert.Multiple(() =>
         {
-            Assert.That(FeatureSwitches.Enabled, Is.EqualTo(SwitchedFeature.VirtualTerminal | SwitchedFeature.WebCards));
+            // The pipeline was made with no planner here: the method before it, as the Hello frame then says.
+            Assert.That(FeatureSwitches.Enabled,
+                Is.EqualTo(SwitchedFeature.VirtualTerminal | SwitchedFeature.WebCards | SwitchedFeature.OldUTurn));
             Assert.That(_log.Lines, Does.Contain("[Fork extras] off: Speeds in km/h, AgShare"));
         });
     }

@@ -256,20 +256,32 @@ public partial class MainViewModel
     /// Auto Track, as AgOpenGPS's newer <c>CTrack.UpdateAutoTrack</c> (Position.designer.cs): while AutoSteer is
     /// off and a track is active, the visible track whose heading and nearest pass fit the tractor best, the one in
     /// use kept unless another is clearly better (<see cref="Services.Track.AutoTrackPicker"/>; the boundary curve
-    /// only on its first two laps). With no active track it does nothing, so turning a track off sticks (#111).
+    /// only on its first laps). With no active track it does nothing, so turning a track off sticks (#111), unless
+    /// its button has just turned it on: then it picks the best fit at once (a field just opened; fork only).
     /// </summary>
     internal void UpdateAutoTrackSelection(AgOpenWeb.Models.Position position)
     {
         var selected = SelectedTrack;
-        if (!IsAutoTrackEnabled || IsAutoSteerEngaged || selected == null || State.Field.Tracks.Count < 2)
+        if (!IsAutoTrackEnabled || IsAutoSteerEngaged)
         {
             _autoTrack.ResetPending();
             return;
         }
         double width = ConfigStore.ActualToolWidth - Tool.Overlap;
-        var picked = _autoTrack.Pick(State.Field.Tracks, selected, new Models.Base.Vec2(position.Easting, position.Northing),
-            position.Heading * Math.PI / 180.0, position.Speed * 3.6, IsReversing, width, Tool.Offset,
-            t => ReferenceEquals(t, State.Guidance.ActiveTrack) ? State.Guidance.NudgeOffset : Models.Track.TrackPassPosition.Read(t, width).Nudge);
+        var pivot = new Models.Base.Vec2(position.Easting, position.Northing);
+        double heading = position.Heading * Math.PI / 180.0;
+        Func<Models.Track.Track, double> nudgeOf = t => ReferenceEquals(t, State.Guidance.ActiveTrack)
+            ? State.Guidance.NudgeOffset : Models.Track.TrackPassPosition.Read(t, width).Nudge;
+        if (selected == null)
+        {
+            if (_autoTrack.FirstPickWanted && _autoTrack.PickFirst(State.Field.Tracks, pivot, heading, width, Tool.Offset, nudgeOf) is { } first)
+                SelectedTrack = first;
+            return;
+        }
+        _autoTrack.FirstPickWanted = false;
+        if (State.Field.Tracks.Count < 2) { _autoTrack.ResetPending(); return; }
+        var picked = _autoTrack.Pick(State.Field.Tracks, selected, pivot, heading, position.Speed * 3.6, IsReversing,
+            width, Tool.Offset, nudgeOf);
         if (!ReferenceEquals(picked, selected))
             SelectedTrack = picked;
     }

@@ -118,10 +118,12 @@ device is the operator.**
 1. **Contour** — toggle contour (follow-the-coverage) guidance.
 2. **Manual sections** — toggle manual control of the implement sections.
 3. **Auto sections** — toggle automatic section on/off based on coverage and boundaries.
-4. **U-Turn** — arm automatic U-turns at the headland. Switched off with AutoSteer on, a notice says
-   so, and AutoSteer then stops before an obstacle, or at the end of the pass, saying U-turns are off.
-   With U-turns off at a hard boundary, AutoSteer follows the line through the headland as far as a
-   turn would have gone (the turn line: the boundary less the U-turn distance) and stops there.
+4. **U-Turn** — arm automatic U-turns at the headland. Switched off with AutoSteer on a pass of an
+   open track, a notice says so. AutoSteer then stops, saying U-turns are off, before an obstacle
+   chosen as *U-turn*, and at the end of a pass that leaves the field across a hard outer boundary
+   (an obstacle chosen otherwise, or a soft boundary, is driven as with U-turns on). There it follows
+   the line through the headland as far as a turn would have gone (the turn line: the boundary less
+   the U-turn distance) and stops.
 5. **AutoSteer** — the master engage/disengage for automatic steering.
 
 ### On-map overlay buttons

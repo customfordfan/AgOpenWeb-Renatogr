@@ -522,20 +522,29 @@ public class LineTuneRunTests
         var sim = Tractor(3.3, startOffsetM: 0.8);
         var run = NewRun(sim);
         run.Start();
-        double firstValueAt = double.NaN, xteThen = double.NaN;
+        double firstValueAt = double.NaN, xteThen = double.NaN, reachedAt = double.NaN, holdThen = double.NaN;
         bool waited = false;
         Drive(sim, run, 1500, after: s =>
         {
             waited |= run.Description.Contains("Waiting for AutoSteer to hold the line");
+            // Where a hold of the line can start: every reading of it is within the band of a
+            // mean that is on the line.
+            if (double.IsNaN(reachedAt) && Math.Abs(s.Xte) <= LineTuneRun.SteadyMaxM + LineTuneRun.SteadyBandM)
+                reachedAt = s.TimeS;
             if (double.IsNaN(firstValueAt) && sim.Override != null)
             {
                 firstValueAt = s.TimeS;
                 xteThen = s.Xte;
+                holdThen = LineTuneRun.JoinHoldS * run.TimeFactor;
             }
         });
         Report(run, "start pressed early");
         Assert.That(waited, Is.True, "the panel says what it waits for");
-        Assert.That(firstValueAt, Is.GreaterThan(LineTuneRun.JoinHoldS), "no value before the line was held");
+        // Measured from where the tractor reached the line, not from the start: the way there
+        // took longer than the hold, and a value put in on arrival passed a test of the start
+        // (Sourcery on fork #284).
+        Assert.That(firstValueAt - reachedAt, Is.GreaterThanOrEqualTo(holdThen - 0.2),
+            "no value before the operator's values held the line for the join hold");
         Assert.That(Math.Abs(xteThen), Is.LessThan(LineTuneRun.SteadyMaxM), "the first value starts on the line");
         Assert.That(run.Stage, Is.EqualTo(LineTuneStage.Result));
         Assert.That(run.Levels[0].Failure, Is.Null, "the operator's own value is measured, not blamed for the join");
@@ -547,7 +556,8 @@ public class LineTuneRunTests
     {
         public GuidanceGainsOverride? Gains;
         public int GainsCalls, Nudges;
-        public void Nudge(double meters) => Nudges++;
+        public double Moved;
+        public void Nudge(double meters) { Nudges++; Moved += meters; }
         public void SetGains(GuidanceGainsOverride? gains) { Gains = gains; if (gains != null) GainsCalls++; }
     }
 
@@ -611,6 +621,26 @@ public class LineTuneRunTests
         Assert.That(asked.Gains!.LookAheadHold, Is.EqualTo(LineTuneRun.HoldLadder[0]), "the calmest value steers");
         Assert.That(asked.Nudges, Is.Zero, "and nothing is measured yet");
         Assert.That(run.Description, Does.Contain("swing"));
+    }
+
+    [Test]
+    public void Time_at_the_line_counts_again_from_where_the_tractor_comes_back_to_it()
+    {
+        // At the line 10 s without holding it, away 20 s on the same side (no swing), back.
+        // The time away counted as time at the line: the value started on its return.
+        var asked = new Asked();
+        var run = HandRun(asked);
+        run.Start();
+        static double Near(double t) => 0.3 + 0.1 * Math.Sin(t * 2 * Math.PI / 3);   // 0.2 to 0.4 m, never held
+        double t = 0;
+        for (; t < 10; t += 0.1) run.OnSample(At(t, Near(t)));
+        for (; t < 30; t += 0.1) run.OnSample(At(t, 0.8));
+        double back = t;
+        for (; t < back + LineTuneRun.JoinTimeoutS - 1; t += 0.1) run.OnSample(At(t, Near(t)));
+        Assert.That(run.Stage, Is.EqualTo(LineTuneStage.Waiting), "its own values have their time at the line from the return");
+        Assert.That(asked.GainsCalls, Is.Zero);
+        for (; t < back + LineTuneRun.JoinTimeoutS + 2; t += 0.1) run.OnSample(At(t, Near(t)));
+        Assert.That(run.Stage, Is.EqualTo(LineTuneStage.Measuring), "then the value starts all the same");
     }
 
     [Test]
@@ -759,6 +789,60 @@ public class LineTuneRunTests
         Assert.That(log.Any(l => l.Contains("line out") && l.Contains("where it rests")), Is.True, string.Join("\n", log));
     }
 
+    /// <summary>The line moved 30 cm with the samples made by hand, then <paramref name="after"/>
+    /// gives the distance from the line (null: no reading) for each tenth of a second from the move.</summary>
+    private static (Asked asked, List<string> log, double t0, double end) MoveByHand(Func<double, double?> after, double maxS = 30)
+    {
+        var asked = new Asked();
+        var run = HandRun(asked);
+        var log = new List<string>();
+        run.Log = log.Add;
+        run.Start();
+        double t = 0, nudge = 0;
+        LineTuneSample S(double xte) => new(t, true, 8, xte, nudge, true, HandTrack, 0, false, double.PositiveInfinity, true, false, false);
+        for (; asked.Nudges == 0 && t < 30; t += 0.1)
+            run.OnSample(S(0));
+        Assert.That(asked.Nudges, Is.EqualTo(1), "the line is moved once the tractor has held it");
+        nudge = LineTuneRun.StepM;
+        double t0 = t;
+        for (; run.Levels.Count == 0 && run.Stage == LineTuneStage.Measuring && asked.Nudges == 1 && t < t0 + maxS; t += 0.1)
+            if (after(t - t0) is double xte)
+                run.OnSample(S(xte));
+        return (asked, log, t0, t);
+    }
+
+    [Test]
+    public void A_rest_not_seen_through_a_gap_in_the_readings_is_not_taken_for_one()
+    {
+        // Back near the line in 4 s, then never still (8 to 14 cm, a 2 s swing on one side), no
+        // reading for 2.3 s, and one reading 7 cm from the line when the time is up. That one
+        // reading was the whole hold looked at, and taken for a rest.
+        var (asked, log, _, _) = MoveByHand(dt =>
+            dt < 4 ? 0.30 - 0.20 * dt / 4
+            : dt < 12.9 ? 0.11 + 0.03 * Math.Sin(dt * Math.PI)
+            : dt < LineTuneRun.MaxStepS + 0.2 ? null
+            : 0.07);
+        Assert.That(log.Any(l => l.Contains("line out") && l.Contains("not settled")), Is.True, string.Join("\n", log));
+        Assert.That(log.Any(l => l.Contains("where it rests")), Is.False, "no rest was seen");
+    }
+
+    [Test]
+    public void A_gap_in_the_readings_starts_the_hold_of_a_move_again()
+    {
+        // Onto the new line in 3 s, on it for half a second, no reading for 2.5 s, then on it.
+        // Settled at once on the first reading after the gap, as if the 2.5 s had been seen.
+        double settledAt = double.NaN;
+        var (asked, log, t0, end) = MoveByHand(dt =>
+            dt < 3 ? 0.30 * (1 - dt / 3)
+            : dt < 3.5 ? 0.0
+            : dt < 6.0 ? null
+            : 0.0);
+        settledAt = end - t0;
+        Assert.That(asked.Nudges, Is.EqualTo(2), "it settled: the line is moved back");
+        Assert.That(settledAt, Is.GreaterThanOrEqualTo(6.0 + LineTuneRun.HoldS - 0.15), "the hold seen after the gap");
+        Assert.That(log.Any(l => l.Contains("line out") && l.Contains("settled in 6.")), Is.True, string.Join("\n", log));
+    }
+
     [Test]
     public void The_run_tells_the_log_what_it_did()
     {
@@ -814,5 +898,42 @@ public class LineTuneRunTests
         Assert.That(run.Found!.LookAheadHold, Is.EqualTo(LineTuneRun.HoldLadder[0]));
         Assert.That(run.Levels.Last(l => l.Gains == run.Found).Good(LineTuneRun.StepM), Is.True);
         AssertLeftAsFound(sim);
+    }
+
+    [TestCase(0.03, true, TestName = "Stanley_with_no_clean_value_tries_Overshoot_Reduction_and_takes_a_good_trial")]
+    [TestCase(0.07, true, TestName = "Stanley_with_no_clean_value_takes_a_trial_clearly_less_far_past_the_line")]
+    [TestCase(0.09, false, TestName = "Stanley_with_no_clean_value_keeps_its_value_when_a_trial_is_hardly_better")]
+    public void Stanley_with_no_clean_value_tries_Overshoot_Reduction(double trialPastM, bool taken)
+    {
+        // Samples by hand: every Aggressiveness goes 10 cm past the line and comes back (no
+        // value is good, all came back); more heading gain goes trialPastM past. Overshoot
+        // Reduction was tried only after a good value (Sourcery on fork #284).
+        var asked = new Asked();
+        var run = new LineTuneRun(asked, new GuidanceGainsOverride(4.0, 0.8, 1.0), true, 1.4, 0.9, 2.0);
+        var log = new List<string>();
+        run.Log = log.Add;
+        run.Start();
+        double p = 0, p0 = 0, line = 0, tj = double.NegativeInfinity, past = 0;
+        for (double t = 0; run.Active && t < 3000; t += 0.1)
+        {
+            if (asked.Moved != line)
+            {
+                p0 = p;
+                line = asked.Moved;
+                tj = t;
+                past = asked.Gains is { } g && g.StanleyHeadingGain > 1.0 + 1e-9 ? trialPastM : 0.10;
+            }
+            // Out of the old line's place to the new one in 3 s, past it, back on it at 5 s.
+            double d = line - p0, k = Math.Abs(d) > 1e-9 ? past / Math.Abs(d) : 0, tau = t - tj;
+            double share = tau < 3 ? 1 - (1 + k) * tau / 3 : tau < 5 ? -k * (1 - (tau - 3) / 2) : 0;
+            p = line - d * share;
+            run.OnSample(new LineTuneSample(t, true, 8, line - p, line, true, HandTrack, 0, false,
+                double.PositiveInfinity, true, false, false));
+        }
+        Assert.That(run.Stage, Is.EqualTo(LineTuneStage.Result), run.ResultText + "\n" + string.Join("\n", log));
+        Assert.That(run.Levels.Where(l => !l.HeadingTrial).Any(l => l.Good(LineTuneRun.StepM)), Is.False, "no clean value");
+        Assert.That(run.Levels.Any(l => l.HeadingTrial), Is.True, "Overshoot Reduction tried");
+        Assert.That(run.Found!.StanleyHeadingGain > 1.0 + 1e-9, Is.EqualTo(taken), string.Join("\n", log));
+        Assert.That(run.ResultText, Does.Contain(taken ? "Overshoot Reduction" : "went past it the least"));
     }
 }

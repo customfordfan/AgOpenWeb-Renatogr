@@ -172,6 +172,77 @@ public class LineEntryPlannerTests
     }
 
     [Test]
+    public void On_a_pass_in_the_headland_band_heading_along_it_nothing_is_needed()
+    {
+        // The pass at 90 m east runs in the east headland band (80 to 100 m) its whole length: it
+        // never enters the cultivated area. On it, heading along it (either way), AutoSteer follows it
+        // (Renato on Couto da Ribeira, 10 Dec 2026: lined up on such a pass, the app jumped to another).
+        Assert.Multiple(() =>
+        {
+            Assert.That(Plan(90.5, 0, 2, passE: 90).Outcome, Is.EqualTo(LineEntryOutcome.NotNeeded), "north");
+            Assert.That(Plan(89.5, 0, 178, passE: 90).Outcome, Is.EqualTo(LineEntryOutcome.NotNeeded), "south");
+        });
+    }
+
+    [Test]
+    public void Past_an_open_curves_end_in_the_headland_band_the_pass_is_not_kept()
+    {
+        // An open curve's pass at 90 m east, in the east headland band, from 150 m south to 50 m
+        // south, run on 500 m past both ends, where it is not steered (AutoSteer goes off past the
+        // end of an open curve; Sourcery on fork #668). On it, or on the run-on before its start
+        // heading towards it, the pass is kept; on the run-on past its end, heading on, it is not.
+        Func<bool, IReadOnlyList<Vec3>?> curve = _ => new List<Vec3>
+            { new(90, -650, 0), new(90, -150, 0), new(90, -50, 0), new(90, 450, 0) };
+        LineEntryPlan At(double e, double n, double headingDeg) =>
+            _creation.PlanLineEntry(new Vec3(e, n, headingDeg * Math.PI / 180.0), curve,
+                HeadlandLine(), Field(), onLineWithin: 3, passRunOn: 500);
+        Assert.Multiple(() =>
+        {
+            Assert.That(At(90.5, -100, 2).Outcome, Is.EqualTo(LineEntryOutcome.NotNeeded), "on the pass");
+            Assert.That(At(90.5, 0, 178).Outcome, Is.EqualTo(LineEntryOutcome.NotNeeded), "before its start, heading to it");
+            Assert.That(At(90.5, 0, 2).Outcome, Is.EqualTo(LineEntryOutcome.NoStart), "past its end, heading on");
+        });
+    }
+
+    [Test]
+    public void Before_an_open_curves_line_the_pass_is_not_kept()
+    {
+        // The same curve run on only 50 m past both ends: the tractor 30 m before the run-on, lined
+        // up with it, is not on the pass. The side distance to the first segment's line runs on for
+        // ever, and counted it as on the pass (Sourcery on fork #668).
+        Func<bool, IReadOnlyList<Vec3>?> curve = _ => new List<Vec3>
+            { new(90, -100, 0), new(90, -50, 0), new(90, 0, 0), new(90, 50, 0) };
+        var plan = _creation.PlanLineEntry(new Vec3(90.5, -130, 2 * Math.PI / 180.0), curve,
+            HeadlandLine(), Field(), onLineWithin: 3, passRunOn: 50);
+        Assert.That(plan.Outcome, Is.EqualTo(LineEntryOutcome.NoStart));
+    }
+
+    [Test]
+    public void A_start_on_the_run_on_past_an_open_curves_end_is_not_taken()
+    {
+        // An open curve in the east headland band whose last bend turns it north-west: the run-on
+        // past its end enters the crop 3 m ahead of a tractor on it. AutoSteer would go off there
+        // ("past end of curve"), so that is no start, and the tractor is not on the pass (it was
+        // kept: Sourcery on fork #668).
+        Func<bool, IReadOnlyList<Vec3>?> curve = _ => new List<Vec3>
+            { new(90, -640, 0), new(90, -140, 0), new(90, -110, 0), new(85, -105, 0), new(85 - 353.55, -105 + 353.55, 0) };
+        var plan = _creation.PlanLineEntry(new Vec3(82, -102, 315 * Math.PI / 180.0), curve,
+            HeadlandLine(), Field(), onLineWithin: 3, passRunOn: 500);
+        Assert.That(plan.Outcome, Is.EqualTo(LineEntryOutcome.NoStart));
+    }
+
+    [Test]
+    public void Across_a_pass_in_the_headland_band_there_is_no_start()
+    {
+        // The same pass, the tractor on it heading across it, or beside it: no start, as before.
+        Assert.Multiple(() =>
+        {
+            Assert.That(Plan(90, 0, 90, passE: 90).Outcome, Is.EqualTo(LineEntryOutcome.NoStart), "across");
+            Assert.That(Plan(95, 0, 0, passE: 90).Outcome, Is.EqualTo(LineEntryOutcome.NoStart), "5 m beside it");
+        });
+    }
+
+    [Test]
     public void Facing_out_of_the_field_the_way_turns_round_through_the_headland()
     {
         // In the south headland, 16 m from a hard fence, facing it: the pass driven south has no

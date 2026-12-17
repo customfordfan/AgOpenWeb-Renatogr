@@ -75,10 +75,36 @@ public interface IConfigurationService
     ProfileLoadProbe? LastRecovery { get; }
 
     /// <summary>
+    /// Whether the most recent <see cref="LoadProfiles"/> could not read its tool profile. The tool is read
+    /// best-effort, so the tool before it stays in the store, its name and its settings: asked for the tool already in
+    /// use, the name alone does not tell (Sourcery on fork #618). False after a load whose vehicle did not read (the
+    /// tool is not tried then).
+    /// </summary>
+    bool LastToolProfileNotRead { get; }
+
+    /// <summary>
+    /// Whether the tool settings in use after the most recent <see cref="LoadProfiles"/> are the vehicle profile's own:
+    /// its tool profile did not read and the vehicle's file was a combined one (a v1 profile or AgOpenGPS XML), which
+    /// set the tool and its sections as it was read. The store keeps the tool's name from before the load (Sourcery on
+    /// fork #618: the picker said that tool's settings were kept).
+    /// </summary>
+    bool LastToolSettingsFromVehicle { get; }
+
+    /// <summary>
     /// Saves the current ConfigurationStore to a vehicle profile and a
     /// tool profile (#346 split).
     /// </summary>
     void SaveProfiles(string vehicleName, string toolName);
+
+    /// <summary>
+    /// <see cref="SaveProfiles(string, string)"/>, telling <paramref name="outcome"/> what it wrote as it goes: whether
+    /// the vehicle profile was written, and whether it got through its saves, so a throw still says which (one of a newer
+    /// build's format is never written by this one, which would drop what it does not read). Fork only: a caller that
+    /// tells the operator a value was saved with the vehicle profile saves with this (Sourcery on fork #674: the tractor's
+    /// roll zero card said "saved" over such a file, and the zero was gone at the next start; read from properties every
+    /// save shared, a save made while another ran could change the answer).
+    /// </summary>
+    void SaveProfiles(string vehicleName, string toolName, ProfilesSaveOutcome outcome);
 
     /// <summary>
     /// Saves the live settings under these names and makes them the active pair, so the
@@ -166,6 +192,12 @@ public interface IConfigurationService
     /// </summary>
     void SaveAppSettings();
 
+    /// <summary>As <see cref="SaveAppSettings"/>, and says whether the settings file took them (false: the disk or the
+    /// file refused, the reason in <c>save_error.txt</c> beside it). Fork only: a calibration that keeps a value tells
+    /// the operator when it will be lost at the next start (the implement's roll zero by turning round; Sourcery on
+    /// fork #651).</summary>
+    bool TrySaveAppSettings();
+
     /// <summary>
     /// Reconcile <see cref="AppSettings.IsMetric"/> with the value a
     /// vehicle profile just wrote into the store. One-shot migration on
@@ -184,7 +216,11 @@ public interface IConfigurationService
     event EventHandler<string>? ProfileLoaded;
 
     /// <summary>
-    /// Raised when a profile is saved
+    /// Raised when a profile save has run. The settings in use are as before it, so its subscribers (the section
+    /// dimensions sent to the module, the profile's name on the screen, the machine kept in the job) read them, never
+    /// whether a file was written: a vehicle profile of a newer build's format is left as it is and the tool profile
+    /// and the AutoSteer settings are still saved, and a caller that tells the operator "saved" saves with a
+    /// <see cref="ProfilesSaveOutcome"/> (fork; Sourcery on fork #674).
     /// </summary>
     event EventHandler<string>? ProfileSaved;
 

@@ -50,6 +50,9 @@ public sealed class GoAroundSpeedWarning
     private readonly Dictionary<(int Inner, bool Forward, int Tenths), double> _cuts = new();
     private GoAroundSpeed.Follower _follower;
 
+    /// <summary>How many times the bend has been driven in the model (each speed and way once per line and settings): for the tests.</summary>
+    internal int ModelRuns { get; private set; }
+
     // Obstacles already told about on this pass, each way: told again only after the tractor has left it, or when the
     // line no longer has that obstacle at that number (ForgetToldOfOtherZones).
     private readonly HashSet<(int Inner, bool Forward)> _told = new();
@@ -123,10 +126,13 @@ public sealed class GoAroundSpeedWarning
         {
             double sFrom = _stations[z.BendFrom], sTo = _stations[z.BendTo];
             double sNearFrom = _stations[z.NearFrom], sNearTo = _stations[z.NearTo];
-            // Past the obstacle: told again the next time the tractor comes to it.
+            // Past the obstacle: told again the next time the tractor comes to it, either way. Both ways are forgotten:
+            // told coming north, turned round before the bend and driven past it south, the tractor coming north again
+            // was not told (Sourcery on fork #321).
             if (forward ? s > sNearTo + 1 : s < sNearFrom - 1)
             {
-                _told.Remove((z.Inner, forward));
+                _told.Remove((z.Inner, true));
+                _told.Remove((z.Inner, false));
                 continue;
             }
             double ahead = forward ? sFrom - s : s - sTo;
@@ -134,7 +140,9 @@ public sealed class GoAroundSpeedWarning
 
             double cut = CutAt(z, forward, kmh);
             if (cut <= allowed) continue;
-            int safe = GoAroundSpeed.SafeKmh(v => CutAt(z, forward, v), allowed, kmh - ToleranceKmh);
+            // Looked for from the speed itself: from the speed less the tolerance, 10.4 km/h with 10 driven well was
+            // told 9 (Sourcery on fork #321, as the U-turn's warning).
+            int safe = GoAroundSpeed.SafeKmh(v => CutAt(z, forward, v), allowed, kmh);
             if (safe > 0 && kmh <= safe + ToleranceKmh) continue;
             _told.Add((z.Inner, forward));
             warning = new Warning(z.Inner, Math.Max(0, ahead), kmh, cut, allowed, safe, safe > 0 ? CutAt(z, forward, safe) : 0,
@@ -147,6 +155,7 @@ public sealed class GoAroundSpeedWarning
     {
         int tenths = (int)Math.Round(kmh * 2) * 5; // half a km/h
         if (_cuts.TryGetValue((z.Inner, forward, tenths), out double cut)) return cut;
+        ModelRuns++;
         cut = GoAroundSpeed.Cut(_line!, _stations, z.BendFrom, z.BendTo, z.Fence, forward, tenths / 10.0, _follower);
         _cuts[(z.Inner, forward, tenths)] = cut;
         return cut;

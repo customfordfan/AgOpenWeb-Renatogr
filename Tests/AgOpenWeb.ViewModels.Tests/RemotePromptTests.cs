@@ -140,11 +140,40 @@ public class RemotePromptTests
         Assert.That(lines.Lines, Is.EqualTo(new[]
         {
             "[Screen] Dialog: Steer Wizard - Leave the wizard?",
-            "[Screen] Dialog answered: Stay",
+            "[Screen] Dialog answered: Steer Wizard: Stay",
             "[Screen] Dialog: Delete Field - Sure?",
-            "[Screen] Dialog answered: Confirm (not ticked: Also delete jobs)",
+            // With no label of its own the page shows Yes and No (js/alerts.js), and the log says what was read
+            // (it said Confirm, Sourcery on fork #282).
+            "[Screen] Dialog answered: Delete Field: Yes (not ticked: Also delete jobs)",
             "[Screen] Dialog: No field - Open a field first",
-            "[Screen] Dialog answered: OK",
+            "[Screen] Dialog answered: No field: OK",
         }));
+    }
+
+    [Test]
+    public void A_dialog_already_up_when_the_log_is_joined_is_written_then()
+    {
+        // The start-up recovery prompt is put up by the view model's constructor, before the server is wired and the
+        // log joined: its answer was in the log with no dialog before it (Sourcery on fork #282).
+        var vm = new MainViewModelBuilder().Build();
+        vm.ShowConfirmationDialog("Restore", "Open the field you were in?", () => { });
+        var lines = new LinesLogger();
+        var log = new AgOpenWeb.Services.Logging.OperatorMessageLog(lines);
+
+        AgOpenWeb.RemoteWiring.RemoteServerWiring.LogDialogAlreadyUp(vm, log);
+        vm.OperatorLog = log;
+        vm.AnswerPrompt(vm.PromptSeq, confirm: false, checkboxChecked: false);
+
+        var error = new MainViewModelBuilder().Build();
+        error.ShowErrorDialog("Field not found", "It was moved");
+        AgOpenWeb.RemoteWiring.RemoteServerWiring.LogDialogAlreadyUp(error, log);
+        AgOpenWeb.RemoteWiring.RemoteServerWiring.LogDialogAlreadyUp(new MainViewModelBuilder().Build(), log);
+
+        Assert.That(lines.Lines, Is.EqualTo(new[]
+        {
+            "[Screen] Dialog: Restore - Open the field you were in?",
+            "[Screen] Dialog answered: Restore: No",
+            "[Screen] Dialog: Field not found - It was moved",
+        }), "none written with no dialog up");
     }
 }

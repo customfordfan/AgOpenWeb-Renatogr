@@ -3,8 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Generic;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Configuration;
+using AgOpenWeb.Models.Tool;
 
 namespace AgOpenWeb.Services.Pipeline;
 
@@ -68,8 +71,13 @@ public static class HardFenceGuard
 
     /// <summary>
     /// How far <paramref name="point"/> lies ahead of (<paramref name="easting"/>, <paramref name="northing"/>)
-    /// along <paramref name="heading"/> (radians, 0 = north); negative behind. The look-ahead stops at the
-    /// start of a U-turn planned ahead, which keeps the implement off the fence from there.
+    /// along <paramref name="heading"/> (radians, 0 = north); negative behind. The pipeline stops the look-ahead
+    /// at the start of a U-turn planned ahead, which keeps the implement off the fence from there, only while the
+    /// tractor can still join that turn by driving on: going within 45° of the way the turn sets off, the pivot
+    /// before the start along the turn's way in (the line through its start the way it sets off) and within 1.5 m
+    /// of it, and the start ahead and within 1.5 m of the tractor's way ahead (the line along its heading); never
+    /// under <see cref="MinLookAhead"/> while the whole look reaches it. Any other turn leaves the look whole
+    /// (GpsPipelineService.LookToTurnToJoin, GoAroundOffLine).
     /// </summary>
     public static double AheadOf(Vec3 point, double easting, double northing, double heading)
         => (point.Easting - easting) * Math.Sin(heading) + (point.Northing - northing) * Math.Cos(heading);
@@ -81,35 +89,39 @@ public static class HardFenceGuard
     /// As <see cref="HeadingOut(BoundaryPolygon, Vec3, double, double, double)"/>, along the curve the
     /// tractor is steering: the ends turn with it about its turning centre, 1/<paramref name="curvature"/>
     /// (+ = to the right) to the side of <paramref name="pivot"/>, by the angle it turns over the
-    /// look-ahead. A front or rear implement is part of the tractor and goes exactly there. A trailed one
-    /// swings out less as the tractor turns away and cuts further in round a bend, so on the outside of a
-    /// bend it stays inside this and on the inside it comes a little further in; straight ahead missed both.
-    /// Going straight, the ends go along <paramref name="toolHeading"/>, as without a curve.
+    /// look-ahead. A front or rear implement is part of the tractor and goes exactly there. Going
+    /// straight, the ends go along <paramref name="toolHeading"/>, as without a curve. A trailed or TBT
+    /// implement, given its <paramref name="trail"/>, is pulled along that curve as the tool position
+    /// pulls it (<see cref="Trail"/>): turned with the tractor, it was taken 1 to 3 m outside the circle
+    /// it cuts in on.
     /// </summary>
     public static double HeadingOut(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, double lookAhead,
-        Vec3 pivot, double curvature)
+        Vec3 pivot, double curvature, Trail? trail = null)
     {
         if (outer.Points.Count < 3 || lookAhead < MinLookAhead) return 0;
-        var sweep = new Sweep(toolHeading, pivot, curvature);
+        var sweep = new RigSweep(toolCentre, toolHeading, pivot, curvature, trail);
+        double nowLeft = OutsideBy(outer, toolCentre.Easting - reach * sweep.RightE, toolCentre.Northing - reach * sweep.RightN);
+        double nowRight = OutsideBy(outer, toolCentre.Easting + reach * sweep.RightE, toolCentre.Northing + reach * sweep.RightN);
         double worst = 0;
-        foreach (int side in new[] { -1, 1 })
+        for (int k = 1; k <= Samples; k++)
         {
-            double e0 = toolCentre.Easting + side * reach * sweep.RightE, n0 = toolCentre.Northing + side * reach * sweep.RightN;
-            double now = OutsideBy(outer, e0, n0);
-            for (int k = 1; k <= Samples; k++)
+            sweep.To(lookAhead * k / Samples);
+            for (int side = -1; side <= 1; side += 2)
             {
-                var (e, n) = sweep.At(e0, n0, lookAhead * k / Samples);
-                double ahead = OutsideBy(outer, e, n);
-                if (ahead > Margin && ahead > now + Rising) worst = Math.Max(worst, ahead);
+                double ahead = OutsideBy(outer, sweep.CentreE + side * reach * sweep.RightE, sweep.CentreN + side * reach * sweep.RightN);
+                if (ahead > Margin && ahead > (side < 0 ? nowLeft : nowRight) + Rising) worst = Math.Max(worst, ahead);
             }
         }
         return worst;
     }
 
-    /// <summary>Along the implement and along the look-ahead, a point at most this far from the next is
-    /// looked at for an obstacle: a tree is narrower than the implement, and between its two ends it
-    /// was not seen.</summary>
-    private const double ObstacleStep = 1.0;
+    /// <summary>A point of the implement at most this far from the next, along the look-ahead and across the
+    /// implement, is looked at for an obstacle. A metre apart, a hard strip 0.6 to 1.6 m across (a ditch
+    /// drawn narrow) could lie between two points with neither of them <see cref="ObstacleMargin"/> in it,
+    /// the implement over it and AutoSteer left on (Sourcery on fork #317, #291). A quarter of a metre apart,
+    /// any part of an obstacle 0.43 m or more in is seen (the depth changes by no more than the step between
+    /// two points, half a step from the nearer one). Fork only.</summary>
+    internal const double ObstacleStep = 0.25;
 
     /// <summary>How far inside an obstacle a point of the implement must be going for it to count: less
     /// than the fence's <see cref="Margin"/>, a tree being a circle a metre or two across.</summary>
@@ -120,27 +132,37 @@ public static class HardFenceGuard
     /// <paramref name="lookAhead"/> metres along the curve the tractor is steering, when it is going
     /// into it: further in there than <see cref="ObstacleMargin"/> and further than it is now. 0 otherwise.
     /// The implement is the line <paramref name="reach"/> either side of <paramref name="toolCentre"/>,
-    /// across <paramref name="toolHeading"/>, looked at every metre along it; the curve as in
-    /// <see cref="HeadingOut(BoundaryPolygon, Vec3, double, double, double, Vec3, double)"/>.
+    /// across <paramref name="toolHeading"/>, looked at every <see cref="ObstacleStep"/> along it and along
+    /// the look-ahead; the curve, and a trailed implement's <paramref name="trail"/>, as in
+    /// <see cref="HeadingOut(BoundaryPolygon, Vec3, double, double, double, Vec3, double, Trail?)"/>.
     /// </summary>
     public static double HeadingIn(BoundaryPolygon obstacle, Vec3 toolCentre, double toolHeading, double reach, double lookAhead,
-        Vec3 pivot, double curvature)
+        Vec3 pivot, double curvature, Trail? trail = null)
     {
         if (obstacle.Points.Count < 3 || lookAhead < MinLookAhead) return 0;
-        var sweep = new Sweep(toolHeading, pivot, curvature);
+        var box = Box.Of(obstacle);
+        var sweep = new RigSweep(toolCentre, toolHeading, pivot, curvature, trail);
         int parts = Math.Max(1, (int)Math.Ceiling(2 * reach / ObstacleStep));
         int steps = Math.Max(Samples, (int)Math.Ceiling(lookAhead / ObstacleStep));
-        double worst = 0;
-        for (int i = 0; i <= parts; i++)
-        {
-            double across = -reach + 2 * reach * i / parts;
-            double e0 = toolCentre.Easting + across * sweep.RightE, n0 = toolCentre.Northing + across * sweep.RightN;
-            double now = InsideBy(obstacle, e0, n0);
-            for (int k = 1; k <= steps; k++)
+        // How deep each point of the implement is now (0 for all of it away from the obstacle).
+        Span<double> now = parts < 512 ? stackalloc double[parts + 1] : new double[parts + 1];
+        now.Clear();
+        if (box.Near(sweep.CentreE, sweep.CentreN, reach))
+            for (int i = 0; i <= parts; i++)
             {
-                var (e, n) = sweep.At(e0, n0, lookAhead * k / steps);
-                double ahead = InsideBy(obstacle, e, n);
-                if (ahead > ObstacleMargin && ahead > now + Rising) worst = Math.Max(worst, ahead);
+                double across = -reach + 2 * reach * i / parts;
+                now[i] = InsideBy(obstacle, sweep.CentreE + across * sweep.RightE, sweep.CentreN + across * sweep.RightN);
+            }
+        double worst = 0;
+        for (int k = 1; k <= steps; k++)
+        {
+            sweep.To(lookAhead * k / steps);
+            if (!box.Near(sweep.CentreE, sweep.CentreN, reach)) continue;
+            for (int i = 0; i <= parts; i++)
+            {
+                double across = -reach + 2 * reach * i / parts;
+                double ahead = InsideBy(obstacle, sweep.CentreE + across * sweep.RightE, sweep.CentreN + across * sweep.RightN);
+                if (ahead > ObstacleMargin && ahead > now[i] + Rising) worst = Math.Max(worst, ahead);
             }
         }
         return worst;
@@ -149,11 +171,12 @@ public static class HardFenceGuard
     /// <summary>
     /// How far inside <paramref name="obstacle"/> the deepest point of the implement is now, 0 with none
     /// in it. The implement as in <see cref="HeadingIn"/>: the line <paramref name="reach"/> either side
-    /// of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every metre.
+    /// of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every <see cref="ObstacleStep"/>.
     /// </summary>
     public static double In(BoundaryPolygon obstacle, Vec3 toolCentre, double toolHeading, double reach)
     {
         if (obstacle.Points.Count < 3) return 0;
+        if (!Box.Of(obstacle).Near(toolCentre.Easting, toolCentre.Northing, reach)) return 0;
         double rightE = Math.Cos(toolHeading), rightN = -Math.Sin(toolHeading);
         int parts = Math.Max(1, (int)Math.Ceiling(2 * reach / ObstacleStep));
         double worst = 0;
@@ -165,37 +188,478 @@ public static class HardFenceGuard
         return worst;
     }
 
-    /// <summary>Where a point of the implement goes over the look-ahead: along the tool's heading going
-    /// straight, else turned with the tractor about its turning centre.</summary>
-    private readonly struct Sweep
+    /// <summary>Half the widest implement the settings take: 64 sections of 50 m (<see cref="ToolConfig.MaxSections"/>,
+    /// <c>VehicleToolLimits</c>' section width). A reach past it is no implement: <see cref="Over"/> and
+    /// <see cref="OverEach"/> read it as no number, as its points could not be counted (an integer count of points
+    /// for a reach of a million kilometres ran over, and two points were looked at, a plausible distance that missed
+    /// the fence between them: Sourcery on fork #686). At a point every <see cref="ObstacleStep"/> it is 12 801 points
+    /// at most. Fork only.</summary>
+    public const double MostReach = ToolConfig.MaxSections * 50.0 / 2;
+
+    /// <summary>
+    /// How far outside <paramref name="outer"/> (a hard fence) the furthest point of the implement is now,
+    /// 0 with all of it inside; NaN for a place or a heading that is no number, and for a reach wider than any
+    /// implement (<see cref="MostReach"/>). The implement as in <see cref="In"/>: the line <paramref name="reach"/>
+    /// either side of <paramref name="toolCentre"/>, across <paramref name="toolHeading"/>, a point every
+    /// <see cref="ObstacleStep"/> (<see cref="OverEach"/>), so a spike of the fence between the implement's two ends is
+    /// seen. How far a place is outside changes by no more than the distance moved, so no point of the implement is more
+    /// than half a step (0.125 m) further outside than the nearer of the two points looked at either side of it: a notch
+    /// of the fence narrower than a step, between two points inside, takes no point of the implement more than 0.125 m
+    /// over, and the in-turn check (each point against its own start) stops at most a step (0.25 m) past its margin
+    /// (Sourcery on fork #686). Nothing is looked at ahead. A reach that is no number or below 0 is the centre alone. It allocates its
+    /// arrays: the in-turn check calls <see cref="OverEach"/> with its own. Fork only.
+    /// </summary>
+    public static double Over(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach)
     {
-        private readonly bool _straight;
-        private readonly double _fe, _fn, _ce, _cn, _curvature;
+        var over = new double[PointsAcross(reach)];
+        OverEach(outer, toolCentre, toolHeading, reach, over);
+        double worst = 0;
+        foreach (double o in over) worst = Math.Max(worst, o); // a NaN stays NaN
+        return worst;
+    }
 
-        /// <summary>Right of the tool's heading: (cos h, -sin h).</summary>
-        public double RightE => _fn;
-        public double RightN => -_fe;
+    /// <summary>
+    /// How many points across the implement <see cref="OverEach"/> looks at for that reach: one every
+    /// <see cref="ObstacleStep"/>, both ends included; 2 (both at the centre) for a reach that is no number, not
+    /// above 0 or wider than any implement (<see cref="MostReach"/>, which <see cref="OverEach"/> fills with NaN).
+    /// Fork only.
+    /// </summary>
+    public static int PointsAcross(double reach)
+        => Math.Max(1, (int)Math.Ceiling(2 * ReachOf(reach) / ObstacleStep)) + 1;
 
-        public Sweep(double toolHeading, Vec3 pivot, double curvature)
+    /// <summary>Room for <see cref="OverEach"/>'s work, so a caller that looks every cycle allocates nothing: the
+    /// distance from a block's middle to each edge of the fence and the edges near enough to be a point's nearest.
+    /// Grown when a fence has more edges than it holds, never past <see cref="MostScratchEdges"/>. One caller's: not
+    /// shared between threads. Fork only.</summary>
+    public sealed class OverScratch
+    {
+        internal double[] ToMiddle = Array.Empty<double>();
+        internal int[] Near = Array.Empty<int>();
+
+        internal void Hold(int edges)
+        {
+            if (ToMiddle.Length < edges)
+            {
+                // Both made before either is kept: one that can't be made leaves the room as it was, never one array
+                // longer than the other (Sourcery on fork #686).
+                var toMiddle = new double[edges];
+                var near = new int[edges];
+                ToMiddle = toMiddle;
+                Near = near;
+            }
+        }
+    }
+
+    /// <summary>Points of the implement measured together against the fence's edges (<see cref="OverEach"/>):
+    /// 32 points are 7.75 m of it.</summary>
+    internal const int BlockPoints = 32;
+
+    /// <summary>How many edges of a fence <see cref="OverEach"/> measured a point's distance against, on this thread
+    /// (the inside tests' edges are not counted here): the tests hold it to the work the blocks save (thread-static, as
+    /// the hot path's counters). Fork only.</summary>
+    [ThreadStatic] internal static long EdgesMeasured;
+
+    /// <summary>The most edges one <see cref="OverEach"/> walks, its points' inside tests (each the edges of its strip,
+    /// <see cref="FenceOutline.InsideEdges"/>), its blocks' walks of the outline and its points' near edges together:
+    /// past it the points not yet tested or measured are NaN, which the in-turn check says as a place it can't read,
+    /// and AutoSteer goes off. The widest implement the settings take across a fence of 2 000
+    /// corners measures under a quarter of it, an 8 m implement across a fence of 20 000 corners well under a
+    /// hundredth; a boundary of hundreds of thousands of corners would hold up the GPS cycle (Sourcery on fork #686).
+    /// Fork only.</summary>
+    internal const long MostEdgesPerLook = 4_000_000;
+
+    /// <summary>The most fence edges <see cref="OverScratch"/> holds room for (12 bytes an edge: under 800 KB). A
+    /// fence of more corners is measured without it, each point outside against the whole outline, the same distance
+    /// to the last bit, under the same <see cref="MostEdgesPerLook"/>: room in proportion to a fence of millions of
+    /// corners was made on the GPS cycle's thread and kept for the next look (Sourcery on fork #686). A field's fence
+    /// has a few thousand corners at most. Fork only.</summary>
+    internal const int MostScratchEdges = 65_536;
+
+    /// <summary>
+    /// How far each point of the implement is outside <paramref name="outline"/> (a copy of the hard fence's outline,
+    /// <see cref="FenceOutline"/>: the edges and the inside test of one outline), from its left end (index 0)
+    /// to its right end, the points as <see cref="Over"/> looks at them: 0 inside, NaN for a place or a heading
+    /// that is no number, and every point NaN for a reach wider than any implement (<see cref="MostReach"/>). Fills
+    /// the first <see cref="PointsAcross"/> entries of <paramref name="over"/>, which must hold that many. The same
+    /// point of the implement has the same index from one cycle to the next while the reach stays the same, so the
+    /// in-turn fence check (<see cref="FenceInTurnWatch"/>) holds each point to where it was when the turn started.
+    /// <para>Each distance is the one <see cref="OutsideBy"/> gives, to the last bit, but the fence's outline is not
+    /// walked for every point outside (at the widest implement, 12 801 walks of a detailed fence in one GPS cycle:
+    /// Sourcery on fork #686). The points go in blocks of <see cref="BlockPoints"/>; for a block with a point outside,
+    /// the outline is walked once from the block's middle, and a point is measured only against the edges within the
+    /// nearest edge's distance from the middle plus the block's whole length. That holds every point's nearest edge: a
+    /// point is no further than half the block from the middle, so its nearest edge is no further from it than the
+    /// middle's nearest plus half the block, and no further from the middle than that plus half the block again.
+    /// <paramref name="scratch"/> is the room for it (allocated here when none is given); a fence of more corners than
+    /// <see cref="MostScratchEdges"/> is measured without it, each point outside against the whole outline. No more than
+    /// <see cref="MostEdgesPerLook"/> edges are walked, the inside tests' (<see cref="FenceOutline.InsideEdges"/>) and the
+    /// distances' together: the points not tested inside then, and the points outside not measured, are NaN. A place or a heading
+    /// that is no number is NaN at every point whatever the fence, one of under 3 corners too (Sourcery on fork #686:
+    /// such a fence gave 0, read as inside). Fork only.</para>
+    /// </summary>
+    public static void OverEach(FenceOutline outline, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch = null)
+        => OverEach(outline, toolCentre, toolHeading, reach, over, scratch, MostEdgesPerLook);
+
+    /// <summary><see cref="OverEach(FenceOutline, Vec3, double, double, Span{double}, OverScratch?)"/> on a copy of
+    /// <paramref name="outer"/>'s outline taken now (<see cref="FenceOutline.Copy"/>, allocated here): every point NaN
+    /// when it is too big to copy, held to the same most corners and strip entries as the in-turn check's copy
+    /// (<see cref="FenceOutline.MostCorners"/>, <see cref="FenceOutline.MostStripEntries"/>): nothing is copied or built
+    /// for a bigger one (Sourcery on fork #686: copied whatever its size). Fork only.</summary>
+    public static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch = null)
+        => OverEach(outer, toolCentre, toolHeading, reach, over, scratch, MostEdgesPerLook);
+
+    /// <summary><see cref="OverEach(BoundaryPolygon, Vec3, double, double, Span{double}, OverScratch?)"/> with the most
+    /// edges one look measures, and the most edges its room holds, given (the tests give small ones). Fork only.</summary>
+    internal static void OverEach(BoundaryPolygon outer, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch, long mostEdges, int mostScratchEdges = MostScratchEdges)
+    {
+        var outline = FenceOutline.Copy(outer.Points);
+        if (outline is null)
+        {
+            int points = PointsAcross(reach);
+            if (over.Length < points) throw new ArgumentException($"room for {points} points needed", nameof(over));
+            over[..points].Fill(double.NaN);
+            return;
+        }
+        OverEach(outline, toolCentre, toolHeading, reach, over, scratch, mostEdges, mostScratchEdges);
+    }
+
+    /// <summary><see cref="OverEach(FenceOutline, Vec3, double, double, Span{double}, OverScratch?)"/> with the most
+    /// edges one look measures, and the most edges its room holds, given: the tests give small ones, so a fence of more
+    /// corners than that needs no millions of them. Fork only.</summary>
+    internal static void OverEach(FenceOutline outline, Vec3 toolCentre, double toolHeading, double reach, Span<double> over,
+        OverScratch? scratch, long mostEdges, int mostScratchEdges = MostScratchEdges)
+    {
+        int points = PointsAcross(reach);
+        if (over.Length < points) throw new ArgumentException($"room for {points} points needed", nameof(over));
+        var each = over[..points];
+        if (reach > MostReach)
+        {
+            each.Fill(double.NaN);
+            return;
+        }
+        if (!double.IsFinite(toolCentre.Easting) || !double.IsFinite(toolCentre.Northing) || !double.IsFinite(toolHeading))
+        {
+            each.Fill(double.NaN);
+            return;
+        }
+        // The edges and the inside test are the copy's: one outline, whatever the fence is now.
+        var pts = outline.Corners;
+        if (pts.Length < 3)
+        {
+            each.Clear();
+            return;
+        }
+
+        reach = ReachOf(reach);
+        double rightE = Math.Cos(toolHeading), rightN = -Math.Sin(toolHeading);
+        bool anyOutside = false;
+        // The edges walked so far, the inside tests' and the distances' together, held to mostEdges: one inside test
+        // walks every edge of its strip, and a fence that runs back and forth within one strip puts them all in it, so
+        // the widest implement's 12 801 points could walk 65 536 edges each (Sourcery on fork #686). The points not
+        // tested by then are NaN.
+        long measured = 0;
+        for (int i = 0; i < points; i++)
+        {
+            var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
+            if (!double.IsFinite(e) || !double.IsFinite(n))
+            {
+                each[i] = double.NaN;
+                continue;
+            }
+            int insideEdges = outline.InsideEdges(e, n);
+            if (measured + insideEdges > mostEdges)
+            {
+                each[i..].Fill(double.NaN);
+                break;
+            }
+            measured += insideEdges;
+            if (outline.IsInside(e, n)) each[i] = 0;
+            else
+            {
+                each[i] = -1; // outside: measured below
+                anyOutside = true;
+            }
+        }
+        if (!anyOutside) return;
+        // A fence of more corners than one look still measures is not walked at all, nor its room made: one walk of it
+        // from the first block's middle is already past the limit. Each point outside is NaN, a point inside stays 0
+        // (the inside test reads the copy's index, built once with it; Sourcery on fork #686).
+        if (measured + pts.Length > mostEdges)
+        {
+            NotMeasured(each, 0);
+            return;
+        }
+
+        if (pts.Length > mostScratchEdges)
+        {
+            WithoutRoom(pts, toolCentre, rightE, rightN, reach, each, mostEdges, measured);
+            return;
+        }
+
+        scratch ??= new OverScratch();
+        scratch.Hold(pts.Length);
+        var toMiddle = scratch.ToMiddle;
+        var near = scratch.Near;
+        for (int first = 0; first < points; first += BlockPoints)
+        {
+            int last = Math.Min(first + BlockPoints, points) - 1;
+            bool blockOutside = false;
+            for (int i = first; i <= last && !blockOutside; i++) blockOutside = each[i] < 0;
+            if (!blockOutside) continue;
+            if (measured + pts.Length > mostEdges)
+            {
+                NotMeasured(each, first);
+                return;
+            }
+
+            var (fe, fn) = PointAt(toolCentre, rightE, rightN, reach, first, points);
+            var (le, ln) = PointAt(toolCentre, rightE, rightN, reach, last, points);
+            double me = (fe + le) / 2, mn = (fn + ln) / 2;
+            double half = Math.Sqrt((le - fe) * (le - fe) + (ln - fn) * (ln - fn)) / 2;
+
+            // The outline once from the block's middle.
+            double nearest2 = double.MaxValue;
+            for (int k = 0, j = pts.Length - 1; k < pts.Length; j = k++)
+            {
+                double d2 = ToEdge2(pts[j], pts[k], me, mn);
+                toMiddle[k] = d2;
+                nearest2 = Math.Min(nearest2, d2); // a NaN stays NaN, as in ToOutline
+            }
+            measured += pts.Length;
+            EdgesMeasured += pts.Length;
+            if (double.IsNaN(nearest2))
+            {
+                for (int i = first; i <= last; i++) if (each[i] < 0) each[i] = double.NaN;
+                continue;
+            }
+
+            // The edges that can be a point's nearest, with room for the rounding of the points' places.
+            double limit = (Math.Sqrt(nearest2) + 2 * half) * (1 + 1e-9) + 1e-6;
+            double limit2 = limit * limit;
+            int nearCount = 0;
+            for (int k = 0; k < pts.Length; k++)
+                if (!(toMiddle[k] > limit2)) near[nearCount++] = k;
+
+            for (int i = first; i <= last; i++)
+            {
+                if (!(each[i] < 0)) continue;
+                if (measured + nearCount > mostEdges)
+                {
+                    NotMeasured(each, i);
+                    return;
+                }
+                var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
+                double best = double.MaxValue;
+                for (int c = 0; c < nearCount; c++)
+                {
+                    int k = near[c];
+                    best = Math.Min(best, ToEdge2(pts[k == 0 ? pts.Length - 1 : k - 1], pts[k], e, n));
+                }
+                measured += nearCount;
+                EdgesMeasured += nearCount;
+                each[i] = Math.Sqrt(best);
+            }
+        }
+    }
+
+    /// <summary>A fence of more corners than <see cref="MostScratchEdges"/>: each point outside measured against the
+    /// whole outline, as <see cref="OutsideBy"/> measures it, with no room made for the corners; past
+    /// <paramref name="mostEdges"/>, <paramref name="measured"/> of them walked already, the points outside left are
+    /// NaN.</summary>
+    private static void WithoutRoom(BoundaryPoint[] pts, Vec3 toolCentre, double rightE, double rightN, double reach,
+        Span<double> each, long mostEdges, long measured)
+    {
+        int points = each.Length;
+        for (int i = 0; i < points; i++)
+        {
+            if (!(each[i] < 0)) continue;
+            if (measured + pts.Length > mostEdges)
+            {
+                NotMeasured(each, i);
+                return;
+            }
+            var (e, n) = PointAt(toolCentre, rightE, rightN, reach, i, points);
+            double best = double.MaxValue;
+            for (int k = 0, j = pts.Length - 1; k < pts.Length; j = k++)
+                best = Math.Min(best, ToEdge2(pts[j], pts[k], e, n)); // a NaN stays NaN, as in ToOutline
+            measured += pts.Length;
+            EdgesMeasured += pts.Length;
+            each[i] = Math.Sqrt(best);
+        }
+    }
+
+    /// <summary>The points outside from <paramref name="from"/> on, not measured: NaN.</summary>
+    private static void NotMeasured(Span<double> each, int from)
+    {
+        for (int i = from; i < each.Length; i++)
+            if (each[i] < 0) each[i] = double.NaN;
+    }
+
+    private static double ReachOf(double reach) => reach > 0 && reach <= MostReach ? reach : 0;
+
+    /// <summary>Point <paramref name="i"/> of <paramref name="points"/> across the implement, from its left end.</summary>
+    private static (double E, double N) PointAt(Vec3 toolCentre, double rightE, double rightN, double reach, int i, int points)
+    {
+        double across = -reach + 2 * reach * i / (points - 1);
+        return (toolCentre.Easting + across * rightE, toolCentre.Northing + across * rightN);
+    }
+
+    /// <summary>
+    /// A trailed or TBT implement, for the look-ahead to pull along the curve: its <see cref="Geometry"/>
+    /// (<see cref="RigGeometry.Geometry"/>) and, for a TBT tool, the tank's heading now (radians). The
+    /// implement's own heading is the one the look-ahead is given. Its working centre follows the hitch as
+    /// the tool position has it (Torriem's: the tool's wheels pulled toward the hitch, the drawbar held to
+    /// <see cref="ToolGeometry.MaxAngle"/>), so round a bend it cuts in. Turned with the tractor, as a
+    /// rear implement is, a trailed drill 5.9 m behind the rear axle was 1.3 to 2.8 m outside where it goes
+    /// on a 6 m bend over 2 s of travel at 4 to 12 km/h, and an obstacle on the inside of the bend was seen
+    /// late or not at all (Sourcery on fork #291). Fork only.
+    /// </summary>
+    public readonly record struct Trail(ToolGeometry Geometry, double TankHeading = 0);
+
+    /// <summary>The trailed implement is pulled this far at a time along the look-ahead.</summary>
+    private const double TrailStep = 0.1;
+
+    /// <summary>Where the implement is as the tractor drives the look-ahead: along the tool's heading going
+    /// straight, else turned with the tractor about its turning centre, or for a trailed implement pulled
+    /// along behind its hitch. Distances only go forward (<see cref="To"/>).</summary>
+    private ref struct RigSweep
+    {
+        private readonly bool _straight, _trailed;
+        private readonly double _curvature, _ce, _cn;
+        private readonly Vec3 _pivot;
+        private readonly double _e0, _n0, _h0;
+        private readonly ToolGeometry _g;
+        private readonly double _along, _across; // the given centre from the model's, in the tool's frame
+        private double _d, _toolPivotE, _toolPivotN, _tankE, _tankN, _tankH;
+
+        /// <summary>The implement's centre (as given, moved with it) and heading at the distance reached.</summary>
+        public double CentreE, CentreN, Heading;
+
+        /// <summary>Right of the implement's heading: (cos h, -sin h).</summary>
+        public double RightE => Math.Cos(Heading);
+        public double RightN => -Math.Sin(Heading);
+
+        public RigSweep(Vec3 toolCentre, double toolHeading, Vec3 pivot, double curvature, Trail? trail)
         {
             _straight = !double.IsFinite(curvature) || Math.Abs(curvature) < Straight;
-            _curvature = curvature;
-            _fe = Math.Sin(toolHeading);
-            _fn = Math.Cos(toolHeading);
+            _curvature = _straight ? 0 : curvature;
+            _pivot = pivot;
             // The turning centre, on the pivot's right for a right turn (curvature > 0), its left for a left one.
             double radius = _straight ? 0 : 1 / curvature;
             _ce = pivot.Easting + radius * Math.Cos(pivot.Heading);
             _cn = pivot.Northing - radius * Math.Sin(pivot.Heading);
+            _e0 = toolCentre.Easting; _n0 = toolCentre.Northing; _h0 = toolHeading;
+            CentreE = _e0; CentreN = _n0; Heading = _h0;
+            _d = 0;
+            _g = trail?.Geometry ?? default;
+            _trailed = trail.HasValue && _g.Mount is ToolMount.Trailing or ToolMount.TBT;
+            _along = _across = _toolPivotE = _toolPivotN = _tankE = _tankN = _tankH = 0;
+            if (!_trailed) return;
+            // The rig now, from the pivot and the headings: the tool's wheels and its centre behind the hitch
+            // (behind the tank for a TBT tool) along the tool's heading.
+            var (hitchE, hitchN) = Hitch(pivot.Easting, pivot.Northing, pivot.Heading);
+            double fromE = hitchE, fromN = hitchN;
+            if (_g.Mount == ToolMount.TBT)
+            {
+                _tankH = trail!.Value.TankHeading;
+                _tankE = hitchE - Math.Sin(_tankH) * _g.TankTrailingHitchLength;
+                _tankN = hitchN - Math.Cos(_tankH) * _g.TankTrailingHitchLength;
+                fromE = _tankE; fromN = _tankN;
+            }
+            _toolPivotE = fromE - Math.Sin(_h0) * _g.TrailingHitchLength;
+            _toolPivotN = fromN - Math.Cos(_h0) * _g.TrailingHitchLength;
+            double behind = _g.TrailingHitchLength + _g.TrailingToolToPivotLength;
+            double dE = _e0 - (fromE - Math.Sin(_h0) * behind), dN = _n0 - (fromN - Math.Cos(_h0) * behind);
+            _along = dE * Math.Sin(_h0) + dN * Math.Cos(_h0);
+            _across = dE * Math.Cos(_h0) - dN * Math.Sin(_h0);
         }
 
-        public (double E, double N) At(double e0, double n0, double d)
+        /// <summary>The pivot <paramref name="d"/> metres on along the curve: its place and heading.</summary>
+        private readonly (double E, double N, double H) PivotAt(double d)
         {
-            if (_straight) return (e0 + _fe * d, n0 + _fn * d);
-            // Turned clockwise (a right turn) by d × curvature about the centre.
-            double a = d * _curvature, c = Math.Cos(a), s = Math.Sin(a);
-            double de = e0 - _ce, dn = n0 - _cn;
+            if (_straight)
+                return (_pivot.Easting + Math.Sin(_pivot.Heading) * d, _pivot.Northing + Math.Cos(_pivot.Heading) * d, _pivot.Heading);
+            var (e, n) = Turned(_pivot.Easting, _pivot.Northing, d * _curvature);
+            return (e, n, _pivot.Heading + d * _curvature);
+        }
+
+        /// <summary>A point turned clockwise (a right turn) by <paramref name="a"/> radians about the turning centre.</summary>
+        private readonly (double E, double N) Turned(double e, double n, double a)
+        {
+            double c = Math.Cos(a), s = Math.Sin(a), de = e - _ce, dn = n - _cn;
             return (_ce + de * c + dn * s, _cn - de * s + dn * c);
         }
+
+        private readonly (double E, double N) Hitch(double e, double n, double h) =>
+            (e + Math.Sin(h) * _g.AttachX, n + Math.Cos(h) * _g.AttachX);
+
+        /// <summary>On to <paramref name="d"/> metres along the look-ahead (never back).</summary>
+        public void To(double d)
+        {
+            if (!(d > _d)) return;
+            if (!_trailed)
+            {
+                _d = d;
+                if (_straight) { CentreE = _e0 + Math.Sin(_h0) * d; CentreN = _n0 + Math.Cos(_h0) * d; return; }
+                (CentreE, CentreN) = Turned(_e0, _n0, d * _curvature);
+                Heading = _h0 + d * _curvature;
+                return;
+            }
+            while (_d < d)
+            {
+                _d = Math.Min(d, _d + TrailStep);
+                var (pe, pn, ph) = PivotAt(_d);
+                var (hitchE, hitchN) = Hitch(pe, pn, ph);
+                double fromE = hitchE, fromN = hitchN;
+                if (_g.Mount == ToolMount.TBT)
+                {
+                    _tankH = RigGeometry.HoldTrailedAngle(Toward(_tankE, _tankN, hitchE, hitchN, _tankH), ph, _g.MaxAngle);
+                    _tankE = hitchE - Math.Sin(_tankH) * _g.TankTrailingHitchLength;
+                    _tankN = hitchN - Math.Cos(_tankH) * _g.TankTrailingHitchLength;
+                    fromE = _tankE; fromN = _tankN;
+                    Heading = Toward(_toolPivotE, _toolPivotN, fromE, fromN, Heading);
+                }
+                else Heading = RigGeometry.HoldTrailedAngle(Toward(_toolPivotE, _toolPivotN, fromE, fromN, Heading), ph, _g.MaxAngle);
+                double sinH = Math.Sin(Heading), cosH = Math.Cos(Heading);
+                _toolPivotE = fromE - sinH * _g.TrailingHitchLength;
+                _toolPivotN = fromN - cosH * _g.TrailingHitchLength;
+                double behind = _g.TrailingHitchLength + _g.TrailingToolToPivotLength;
+                CentreE = fromE - sinH * behind + _along * sinH + _across * cosH;
+                CentreN = fromN - cosH * behind + _along * cosH - _across * sinH;
+            }
+        }
+
+        /// <summary>The heading from a trailed point to what pulls it; <paramref name="fallback"/> when they meet.</summary>
+        private static double Toward(double fromE, double fromN, double toE, double toN, double fallback)
+        {
+            double dx = toE - fromE, dy = toN - fromN;
+            return Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9 ? fallback : Math.Atan2(dx, dy);
+        }
+    }
+
+    /// <summary>A polygon's bounding box, for the points of the implement nowhere near it.</summary>
+    private readonly struct Box
+    {
+        private readonly double _minE, _maxE, _minN, _maxN;
+        private Box(double minE, double maxE, double minN, double maxN) { _minE = minE; _maxE = maxE; _minN = minN; _maxN = maxN; }
+
+        public static Box Of(BoundaryPolygon polygon)
+        {
+            double minE = double.MaxValue, maxE = double.MinValue, minN = double.MaxValue, maxN = double.MinValue;
+            foreach (var p in polygon.Points)
+            {
+                minE = Math.Min(minE, p.Easting); maxE = Math.Max(maxE, p.Easting);
+                minN = Math.Min(minN, p.Northing); maxN = Math.Max(maxN, p.Northing);
+            }
+            return new Box(minE, maxE, minN, maxN);
+        }
+
+        /// <summary>Could a point within <paramref name="reach"/> of (e, n) be in the box?</summary>
+        public bool Near(double e, double n, double reach) =>
+            e >= _minE - reach && e <= _maxE + reach && n >= _minN - reach && n <= _maxN + reach;
     }
 
     /// <summary>
@@ -223,14 +687,19 @@ public static class HardFenceGuard
         var pts = polygon.Points;
         double best = double.MaxValue;
         for (int i = 0, j = pts.Count - 1; i < pts.Count; j = i++)
-        {
-            double ax = pts[j].Easting, ay = pts[j].Northing;
-            double dx = pts[i].Easting - ax, dy = pts[i].Northing - ay;
-            double len2 = dx * dx + dy * dy;
-            double t = len2 > 0 ? Math.Clamp(((e - ax) * dx + (n - ay) * dy) / len2, 0, 1) : 0;
-            double px = ax + t * dx - e, py = ay + t * dy - n;
-            best = Math.Min(best, px * px + py * py);
-        }
+            best = Math.Min(best, ToEdge2(pts[j], pts[i], e, n));
         return Math.Sqrt(best);
+    }
+
+    /// <summary>The square of the distance from (e, n) to the edge from <paramref name="a"/> to <paramref name="b"/>:
+    /// one formula for <see cref="ToOutline"/> and <see cref="OverEach"/>, so both give the same distance to the bit.</summary>
+    private static double ToEdge2(BoundaryPoint a, BoundaryPoint b, double e, double n)
+    {
+        double ax = a.Easting, ay = a.Northing;
+        double dx = b.Easting - ax, dy = b.Northing - ay;
+        double len2 = dx * dx + dy * dy;
+        double t = len2 > 0 ? Math.Clamp(((e - ax) * dx + (n - ay) * dy) / len2, 0, 1) : 0;
+        double px = ax + t * dx - e, py = ay + t * dy - n;
+        return px * px + py * py;
     }
 }

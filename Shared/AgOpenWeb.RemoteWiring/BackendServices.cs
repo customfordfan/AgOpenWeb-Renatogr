@@ -2,6 +2,7 @@
 // Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+using AgOpenWeb.Models;
 using AgOpenWeb.Models.Pipeline;
 using AgOpenWeb.Services;
 using AgOpenWeb.Services.AutoSteer;
@@ -101,6 +102,11 @@ public static class BackendServices
 
         // Smart WAS calibration (statistical WAS zero analyzer)
         services.AddSingleton<ISmartWasCalibrationService, SmartWasCalibrationService>();
+        // Each implement's own steer angle in work (fork only; Fork Extras › steerTrim): added to the guidance's while
+        // the work switch says in work, and what Smart WAS reads to tell the tractor's readings from the implement's.
+        // Started and stopped by WebBackend.
+        services.AddSingleton<AgOpenWeb.Services.AutoSteer.SteerTrimService>();
+        services.AddSingleton<ISteerTrimState>(sp => sp.GetRequiredService<AgOpenWeb.Services.AutoSteer.SteerTrimService>());
 
         // Track copying between fields (transforms via source plane → WGS84 → target plane)
         services.AddSingleton<ITrackCopierService, TrackCopierService>();
@@ -122,6 +128,20 @@ public static class BackendServices
         services.AddSingleton<YouTurnGuidanceService>();
         services.AddSingleton<YouTurnPathingService>();
         services.AddSingleton<YouTurnStateMachine>();
+        // The search planner (Plans/UTURN_PLANNER_BUILD_PLAN.md, Phase 2) makes the U-turns: the GPS pipeline takes it.
+        // With the method before it turned on (AGOPENWEB_FEATURES=oldturn) there is none, and the pipeline plans as before.
+        // Fork: or with Fork Extras › U-turns by the search planner switched off, saved in the settings, so it is decided
+        // when the pipeline is made, after the settings are loaded (WebBackend.StartAsync), not here: none (null) then,
+        // and a change waits for the next start. Its worker is made only with its first question, so nothing runs before.
+        // The choice is made once (UTurnPlannerAtStart), as a planner of none is not kept by the container and is asked
+        // for again by the Fork Extras service.
+        services.AddSingleton(sp => new AgOpenWeb.Services.Extras.UTurnPlannerAtStart(ForkExtras.PlannerAtStart(
+            sp.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>().ForkExtras.Off,
+            System.Environment.GetEnvironmentVariable(FeatureSwitches.EnvironmentVariable))));
+        services.AddSingleton<TurnPlannerService>(sp =>
+            sp.GetRequiredService<AgOpenWeb.Services.Extras.UTurnPlannerAtStart>().On
+                ? ActivatorUtilities.CreateInstance<TurnPlannerService>(sp)
+                : null!);
 
         // Low obstacles (a ditch): an obstacle's level, and whether the implement passes over them (fork only)
         // It is given the open field only, not the whole application state (ThreadingModelTests).
@@ -139,6 +159,12 @@ public static class BackendServices
 
         // Each implement's own headland in a field (fork only): the field's files hold the one in use
         services.AddSingleton<AgOpenWeb.Services.Headland.PerImplementService>();
+
+        // A line chosen with a nudge nobody may have made is asked about (fork only): given the two parts of the state
+        // it watches, not the whole application state (ThreadingModelTests).
+        services.AddSingleton(sp => ActivatorUtilities.CreateInstance<AgOpenWeb.Services.Track.LineNudgeQuestionService>(
+            sp, sp.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>().Field,
+            sp.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>().UI));
 
         // Tool position service (for trailing implements)
         services.AddSingleton<IToolPositionService, ToolPositionService>();
@@ -199,6 +225,13 @@ public static class BackendServices
         // the steering's link by WebBackend.WireCrossServices, started and stopped by WebBackend.
         services.AddSingleton(sp => new AgOpenWeb.Services.Implement.ImplementModelTrainer(
             sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+        // ... and the turn it gives a trailed implement's sections and painted area, set by that service and read by the
+        // control tick (fork only; Sections and painting where it really is, off by default).
+        services.AddSingleton<AgOpenWeb.Services.Implement.ImplementSectionHeading>();
+        // The tractor's roll zero by turning round, in the steer wizard's Roll step and on the Tractor Roll Zero card
+        // (fork only; started and stopped by WebBackend, the wizard given it as it opens, the card's commands routed to it
+        // by RemoteServerWiring).
+        services.AddSingleton<AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService>();
         services.AddSingleton<IGpsPipelineService, GpsPipelineService>();
 
         // No native map control in the web build — the browser/CanvasKit client renders the map.
@@ -225,6 +258,14 @@ public static class BackendServices
             sp.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(),
             sp.GetRequiredService<IUiDispatcher>(),
             sp.GetService<IConfigurationService>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
+
+        // The whole day's logs on the disk, every GPS cycle and every line of the app's log, for a report to Renato at
+        // the end of a job (fork only; Fork Extras › Whole day's logs).
+        services.AddSingleton(sp => new AgOpenWeb.Services.Logging.DayLogService(
+            AgOpenWeb.Services.Logging.GpsDataRecorder.Instance,
+            AgOpenWeb.Services.Logging.LogStore.Instance,
+            sp.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(),
             sp.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
 
         return services;

@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Lower-right cluster (roll gauge, camera pad), the clock, charts, the tool panels (roll correction, offset fix, import tracks, recorded path, boundary recording), card dragging.
+// Lower-right cluster (roll gauge, camera pad), the clock, charts, the tool panels (roll correction and the tractor's roll zero card, offset fix, import tracks, recorded path, boundary recording), card dragging.
 
 // ---- Lower-right cluster: roll gauge + camera/mode pad + clock ----
 const rollBar = document.getElementById('roll-bar');
@@ -312,6 +312,82 @@ function renderRollCorr() {
   if (inv) { const on = !!roll.isRollInvert; inv.classList.toggle('on', on); inv.textContent = on ? tr('On') : tr('Off'); }
 }
 
+// ---- The tractor's roll zero by turning round: its own card (fork only; a tester asked for the steer wizard's button in
+// Tools › Roll Correction too, and in Vehicle › Roll, 12 Dec 2026). Both open #tractorturn, with no scrim so the map shows
+// while the tractor is turned round: the checks, the turn and the rear axle's spot as the wizard's Roll step draws them,
+// from the Status frame's tail (tractorTurn), one button for both ways and Cancel. The host runs it
+// (TractorRollTurnZeroService) and looks at the tractor's fixes only while the card is open on the screen in control,
+// which says so about every second (roll.turnRound|watch); closed, it says so at once (close), and a run started here
+// stops then, as leaving the wizard's step stops one started there. A zero kept here is saved at once, as Zero Roll's. ----
+const TT_WATCH_MS = 1000;   // how often the open card tells the host (it takes it as closed 5 s after the last)
+const TT_NO_SERVICE = 255;   // the Status frame's place from a host without the service (TractorRollTurnDto.NoService)
+const ttPanel = document.getElementById('tractorturn');
+let ttParent = 'rollcorr', ttWasOpen = false, ttWatchSent = -Infinity;
+function openTractorTurn(parent) {
+  ttParent = parent;
+  ttWatchSent = -Infinity;   // told at the first frame
+  lnOpen('tractorturn', parent === 'vehiclecfg' ? 'ln-vehicle' : 'ln-tools', renderTractorTurn);
+}
+document.getElementById('rc-turn').addEventListener('pointerdown', e => { e.stopPropagation(); openTractorTurn('rollcorr'); });
+document.getElementById('vc-rollturn').addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation(); openTractorTurn('vehiclecfg');
+});
+document.getElementById('tt-back').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (ttParent === 'vehiclecfg') lnOpen('vehiclecfg', 'ln-vehicle', () => populateVehicleCfg(true));
+  else lnOpen('rollcorr', 'ln-tools', renderRollCorr);
+});
+document.getElementById('tt-x').addEventListener('pointerdown', e => { e.stopPropagation(); lnCloseAll(); });
+document.getElementById('tt-go').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const t = statusBar && statusBar.tractorTurn;
+  if (!iHoldControl || !t || t.place === TT_NO_SERVICE) return;
+  if (t.step === 0) transport.send('roll.turnRound|start');
+  else if (t.step === 2) transport.send('roll.turnRound|second');
+});
+document.getElementById('tt-cancel').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (iHoldControl) transport.send('roll.turnRound|cancel');
+});
+// Every frame (frame.js): tells the host the card is open or has closed, then draws it while it is open.
+function renderTractorTurn() {
+  const open = ttPanel.classList.contains('open');
+  if (!open) {
+    if (ttWasOpen && iHoldControl) transport.send('roll.turnRound|close');
+    ttWasOpen = false;
+    return;
+  }
+  ttWasOpen = true;
+  const now = performance.now();
+  if (iHoldControl && now - ttWatchSent >= TT_WATCH_MS) { ttWatchSent = now; transport.send('roll.turnRound|watch'); }
+  // a host without the service (a rig's own backend) sends the place TT_NO_SERVICE: no Start that does nothing (Sourcery
+  // on fork #674)
+  const sent = statusBar && statusBar.tractorTurn, none = !!sent && sent.place === TT_NO_SERVICE;
+  const t = none ? null : sent, step = t ? t.step || 0 : 0;
+  const texts = t ? tractorTurnTexts(t) : null;
+  const set = (id, text) => { document.getElementById(id).textContent = text; };
+  set('tt-step', !statusBar ? '' : none ? tr('This AgOpenWeb has no roll zero by turning round.')
+    : !t ? tr('This AgOpenWeb does not send the roll zero by turning round: update it.')
+    : t.place === 1 ? tr('Under way in the steer wizard: {s}', { s: texts.step }) : texts.step);
+  drawRollTurnBox('tt-', t && tractorTurnBox(t));
+  const go = document.getElementById('tt-go');
+  go.textContent = texts ? texts.button : tr('Zero by turning round');
+  go.classList.toggle('disabled', !iHoldControl || !t || step === 1 || step === 3);
+  const cancel = document.getElementById('tt-cancel');
+  cancel.hidden = !step;
+  cancel.classList.toggle('disabled', !iHoldControl);
+  // closing the card stops a run started on it only: one started in the steer wizard goes on there (Sourcery on fork #674)
+  set('tt-hint', !texts ? '' : texts.hint + (!step ? ''
+    : t.place === 1 ? ' ' + tr('Closing this card does not stop it: it goes on in the steer wizard.')
+    : ' ' + tr('Keep this card open until both ways are measured: closing it stops.')));
+  const roll = (config && config.roll) || {};
+  // where a zero found now is saved, never said as done: a run in the wizard is saved as it ends, and the card's toast
+  // says whether a zero found here was (a newer build's vehicle profile is left as it is; Sourcery on fork #674)
+  set('tt-zero', tr('Roll zero in use: {z}°', { z: (typeof roll.rollZero === 'number' ? roll.rollZero : 0).toFixed(2) })
+    + ' ' + (t && t.place === 1 ? tr('A zero found in the steer wizard is saved when the wizard ends.')
+      : tr('A zero found here is saved with the vehicle profile at once: a message says if it could not be.')));
+}
+
 // Offset Fix: reflect the live drift offset into the manual inputs (unless the user is
 // editing that field). Drift rides the Status frame.
 function renderOffsetFix() {
@@ -563,8 +639,28 @@ const bmCircD = document.getElementById('bm-circ-d');
 function bmSelItem() {
   return boundary && boundary.selectedIndex >= 0 ? boundary.items.find(i => i.index === boundary.selectedIndex) || null : null;
 }
+// The circle a Move or a diameter being typed is for, as it was when it began: its row and how many rows the
+// list had. It is still that circle while the list has as many rows, that row is still a circle and, unless
+// `anySelected`, still the one selected: an obstacle deleted shifts the rows after it, and the row's number
+// then names another obstacle (Sourcery on fork #60). Null for no circle (the diameter for new circles).
+function bmCircleOf(it, b) {
+  return it && b && it.isInner && it.circleD > 0 ? { index: it.index, rows: b.items.length } : null;
+}
+function bmStillTheCircle(c, b, anySelected) {
+  if (!c || !b || b.items.length !== c.rows || (!anySelected && b.selectedIndex !== c.index)) return null;
+  const it = b.items.find(i => i.index === c.index);
+  return it && it.isInner && it.circleD > 0 ? it : null;
+}
+// What the diameter box is being typed for, taken as it gets the focus: a circle, or null for new circles.
+let bmCircEditing = null;
 function renderCircleBar() {
   const it = bmSelItem(), inner = !!(it && it.isInner), circle = inner && it.circleD > 0;
+  // Another row selected while the box is being typed in (a tap on the map leaves the box the focus): what was
+  // typed goes where it was typed for, and the box then shows the row selected now.
+  if (document.activeElement === bmCircD
+      && (bmCircEditing ? !bmStillTheCircle(bmCircEditing, boundary) : bmCircleOf(it, boundary) !== null)) bmCircD.blur();
+  // A Move whose circle is no longer that row, or no longer selected, ends: its tap would move another one.
+  if (mapTap && mapTap.bmTool === 'move' && !bmStillTheCircle(mapTap.circle, boundary)) endMapTap();
   document.getElementById('bm-circ-lbl').textContent = circle ? it.boundaryType : tr('New circles');
   if (document.activeElement !== bmCircD) writeUnitInput(bmCircD, circle ? it.circleD : bmNewD);
   document.getElementById('bm-circ-add').classList.toggle('on', !!(mapTap && mapTap.bmTool === 'add'));
@@ -573,17 +669,21 @@ function renderCircleBar() {
   document.getElementById('bm-circ-round').disabled = !inner || circle;
 }
 function circleDiameterOk(d) { return d >= 0.5 && d <= 100; }
+bmCircD.addEventListener('focus', () => { bmCircEditing = bmCircleOf(bmSelItem(), boundary); });
 bmCircD.addEventListener('change', () => {
-  const d = readUnitInput(bmCircD);
+  const d = readUnitInput(bmCircD), editing = bmCircEditing;
   if (!circleDiameterOk(d)) {
     showToast(tr('A circle is {min} to {max} across', { min: fmtUnit(0.5, 'm', 1), max: fmtUnit(100, 'm', 0) }));
     renderCircleBar(); return;
   }
   bmNewD = d;
   try { localStorage.setItem(CIRCLE_D_KEY, String(d)); } catch (_) {}
-  const it = bmSelItem();
-  if (it && it.isInner && it.circleD > 0 && Math.abs(it.circleD - d) > 0.001) transport.send('boundary.circle.diameter|' + it.index + ':' + d);
+  // The circle the box held when the typing began, not the one selected now (Sourcery on fork #60): the change
+  // comes as the box loses the focus, another row selected by then. A row that is no longer that circle gets nothing.
+  const it = bmStillTheCircle(editing, boundary, true);
+  if (it && Math.abs(it.circleD - d) > 0.001) transport.send('boundary.circle.diameter|' + it.index + ':' + d);
 });
+bmCircD.addEventListener('blur', () => { bmCircEditing = null; });
 function endCircleTaps() { endMapTap(); renderCircleBar(); }
 document.getElementById('bm-circ-add').addEventListener('pointerdown', ev => {
   ev.stopPropagation();
@@ -674,11 +774,13 @@ document.getElementById('bm-circ-move').addEventListener('pointerdown', ev => {
   if (!it || !(it.circleD > 0)) return;
   if (mapTap && mapTap.bmTool === 'move') { endCircleTaps(); return; }
   if (mapTap) endMapTap();
+  const circle = bmCircleOf(it, boundary);
   startMapTap({
-    bmTool: 'move', hint: tr('Tap the new centre of {name}', { name: it.boundaryType }), onCancel: endCircleTaps,
+    bmTool: 'move', circle, hint: tr('Tap the new centre of {name}', { name: it.boundaryType }), onCancel: endCircleTaps,
     onTap: (te, tn) => {
+      const still = bmStillTheCircle(circle, boundary);
       endCircleTaps();
-      transport.send('boundary.circle.move|' + it.index + ':' + te.toFixed(2) + ',' + tn.toFixed(2));
+      if (still) transport.send('boundary.circle.move|' + still.index + ':' + te.toFixed(2) + ',' + tn.toFixed(2));
     },
   });
   renderCircleBar();

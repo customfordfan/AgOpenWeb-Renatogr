@@ -120,9 +120,10 @@ function drawSatelliteSk(canvas) {
   for (const [img, tx, ty] of ready) drawSatTileSk(canvas, img, tx, ty, z);
 }
 // Coverage offscreen → SkImage, re-snapshotted only when the cell grid changed
-// (cov.dirty). The world blit uses Linear (bilinear) sampling so the cell-grid edge
-// reads smooth instead of stair-stepped; see the blit call below for the mip-free
-// rationale. The snapshot lives on the cov object so a new coverage-init naturally
+// (cov.dirty). The world blit uses Linear (bilinear) sampling, cut where half painted
+// (drawCoverageSharpSk), so the cell-grid edge reads smooth and sharp instead of
+// stair-stepped; see the blit call below for the mip-free rationale. The snapshot
+// lives on the cov object so a new coverage-init naturally
 // starts with a fresh (null) image.
 // Fallback-path throttle (2D canvas → full re-upload): cap the expensive whole-texture
 // rebuild at ~4 Hz. The GPU render-target path below has no such cost.
@@ -295,9 +296,10 @@ function drawCoverageSk(canvas) {
   const maxE = cov.originE + cov.width * cs, maxN = cov.originN + cov.height * cs;
   if (drawCoverageWorkSk(canvas, minE, minN, maxE, maxN)) return;
   if (drawCoverageSharpSk(canvas, minE, minN, maxE, maxN)) return;
-  // Bilinear (Linear), mip-free: smooths the cell-grid stair-step at the worked-area edge
-  // without the per-update mip-regen cost. The surface is cleared to premultiplied
-  // TRANSPARENT, so the boundary fades cleanly to transparent (no dark fringe).
+  // A screen that draws on the CPU, or no shader: bilinear (Linear), mip-free: smooths the
+  // cell-grid stair-step at the worked-area edge without the per-update mip-regen cost. The
+  // surface is cleared to premultiplied TRANSPARENT, so the boundary fades cleanly to
+  // transparent (no dark fringe).
   drawImageWorldSk(canvas, cov.skImg, minE, minN, maxE, maxN, CK.FilterMode.Linear, CK.MipmapMode.None);
 }
 
@@ -318,33 +320,46 @@ function covEdgeSoftness() {
   const pxPerCell = cov.cellSize * pxPerM * dpr;
   return Math.min(1 - COV_HALF, Math.max(0.005, 0.5 / Math.max(pxPerCell, 1e-6)));
 }
-let covPlainPaint = null, covNoTex = null;
-// The painted area in its plain colour, cut sharp (mode 2 of COV_WORK_SKSL). False when the screen draws on the CPU or
-// the shader is not there: then the image is drawn with bilinear sampling, as before.
+let covPlainPaint = null, covNoTex = null, covShaderFailed = false;
+// A shader draw of the painted area that failed (made or drawn) is said once: a failure that stays would say it every
+// frame. The frame then draws the image as before.
+function covShaderFailure(e) {
+  if (covShaderFailed) return;
+  covShaderFailed = true;
+  console.warn('painted area: the shader failed, drawn as before: ' + (e && e.message || e));
+}
+// The painted area in its plain colour, cut sharp (mode 2 of COV_WORK_SKSL). False when the screen draws on the CPU,
+// the shader is not there, or making or drawing it fails this frame: then the image is drawn with bilinear sampling,
+// as before.
 function drawCoverageSharpSk(canvas, minE, minN, maxE, maxN) {
   if (drawnByCpu() || !covWorkEffect()) return false;
   const img = cov.skImg, w = img.width(), h = img.height();
   if (!covNoTex) covNoTex = CK.Shader.MakeColor(CK.Color(0, 0, 0, 0), CK.ColorSpace.SRGB);
   if (!covPlainPaint) { covPlainPaint = new CK.Paint(); covPlainPaint.setAntiAlias(false); }
-  // The canvas, the paint and the shaders are put back whatever happens: skFrame catches a throw and draws the next
-  // frame on the same canvas (as drawCoverageEdgeSk), and a shader not deleted stays in CanvasKit's memory.
+  // The canvas, the paint and the shaders are put back whatever happens: a throw that left this draw would end the
+  // frame with renderSkia's own save still on the canvas, and skFrame draws the next frame on the same canvas (as
+  // drawCoverageEdgeSk); a shader not deleted stays in CanvasKit's memory.
   const saves = canvas.getSaveCount();
   let covSh = null, sh = null;
   try {
     covSh = img.makeShaderOptions(CK.TileMode.Decal, CK.TileMode.Decal, CK.FilterMode.Linear, CK.MipmapMode.None);
-    sh = covWorkFx.makeShaderWithChildren([2, 1, covEdgeSoftness()], [covSh, covNoTex]);
+    sh = covSh && covNoTex && covWorkFx.makeShaderWithChildren([2, 1, covEdgeSoftness()], [covSh, covNoTex]);
+    if (!sh) return false; // no shader this frame: a paint without one would fill the whole image
     covPlainPaint.setShader(sh);
     canvas.save();
     canvas.concat(perspM);
     canvas.concat([(maxE - minE) / w, 0, minE - camE, 0, -(maxN - minN) / h, maxN - camN, 0, 0, 1]);
     canvas.drawRect(CK.LTRBRect(0, 0, w, h), covPlainPaint);
+    return true;
+  } catch (e) {
+    covShaderFailure(e);
+    return false;
   } finally {
     canvas.restoreToCount(saves);
     covPlainPaint.setShader(null);
     if (sh) sh.delete();
     if (covSh) covSh.delete();
   }
-  return true;
 }
 
 // ---- The painted area's texture (Tool > Type > Painted area; fork only) ----
@@ -391,18 +406,31 @@ function coverageWork() {
   // As the picture: only with the tool and vehicle type it is made for.
   const pic = IMPLEMENT_PICTURES.find(q => q.id === (tl.picture | 0));
   if (!pic || !pic.work || pic.type !== (tl.type | 0) || !pic.vehicles.includes(veh.type | 0)) return null;
-  const tex = workTile(pic.work, toolWidthM() - (tl.overlap || 0));
-  return tex ? { tex, mode: (tl.paintedArea | 0) === PAINTED_AREA.colourWithPattern ? 1 : 0 } : null;
+  const tex = workTile(pic.work, toolWidthM() - (tl.overlap || 0),
+    { track: pic.work === 'sprayed' ? Number(veh.trackWidth) || 0 : 0, pair: !!pic.swathSide });
+  const way = pic.work === 'rolled' ? 'rolled' : pic.swathSide || null;
+  return tex ? { tex, mode: (tl.paintedArea | 0) === PAINTED_AREA.colourWithPattern ? 1 : 0, way } : null;
 }
 // Where the passes lie: a point on a pass's centre line and their direction (a unit vector), from the pass the tool
 // runs on (the Scene's toolPass); the last one kept while no line is in use. The direction is always the one
 // pointing north (or east), so a pass driven either way gives the same tile. The point is moved a whole number of
 // passes to the pass nearest the line's reference (the active track's first point), so it is the same whatever pass
 // is in use: a tile two passes wide (rolled) swapped the shades of every pass painted when the line moved a pass over.
+// The frame is made again with another pass width too (the tool's width or overlap changed, the pass the same), and
+// the way each pass was driven (covWay, covShift) is let go with another field, line or pass width (Sourcery on fork
+// #579, #580): kept, the last field's shades and windrows were laid on the next one until the tool ran along a pass.
+let _covWorkPw = null, _covWorkKey = null;
 function coverageWorkFrame() {
   const tp = scene && scene.toolPass, name = tick && tick.activeTrackName;
-  if (tp && tp.length >= 2 && (tp !== _covWorkPass || name !== _covWorkTrack)) {
-    _covWorkPass = tp; _covWorkTrack = name;
+  const pw0 = toolWidthM() - ((config && config.tool && config.tool.overlap) || 0), pw = Number.isFinite(pw0) ? pw0 : 0;
+  const key = ((scene && scene.fieldName) || '') + '\n' + (name || '') + '\n' + pw;
+  if (key !== _covWorkKey) {
+    _covWorkKey = key;
+    for (const w in covWay) delete covWay[w];
+    covShift.n = 0;
+  }
+  if (tp && tp.length >= 2 && (tp !== _covWorkPass || name !== _covWorkTrack || pw !== _covWorkPw)) {
+    _covWorkPass = tp; _covWorkTrack = name; _covWorkPw = pw;
     const a = tp[0];
     let b = tp[tp.length - 1];
     if (tp.length > 2) { let far = -1; for (const q of tp) { const d = (q.e - a.e) ** 2 + (q.n - a.n) ** 2; if (d > far) { far = d; b = q; } } }
@@ -413,15 +441,49 @@ function coverageWorkFrame() {
       if (dN < -1e-9 || (Math.abs(dN) <= 1e-9 && dE < 0)) { dE = -dE; dN = -dN; }
       let e = a.e, n = a.n;
       const ref = name && scene.tracks && scene.tracks.find(t => t.name === name);
-      const pw = toolWidthM() - ((config && config.tool && config.tool.overlap) || 0);
+      let passes = 0;
       if (ref && ref.points.length && pw > 0.05) {
         const r = ref.points[0], k = Math.round(((r.e - e) * dN - (r.n - n) * dE) / pw);
-        if (Number.isFinite(k)) { e += k * pw * dN; n -= k * pw * dE; }
+        if (Number.isFinite(k)) { e += k * pw * dN; n -= k * pw * dE; passes = k; }
       }
-      covWorkFrame = { e, n, dE, dN };
+      covWorkFrame = { e, n, dE, dN, passes }; // passes: from the tool's pass to this one
     }
   }
   return covWorkFrame || { e: 0, n: 0, dE: 0, dN: 1 };
+}
+// A tile two passes wide laid by the way each pass was driven (fork only). Rolled: its first pass light, under the
+// passes driven along the frame's direction (north or east), the second dark, under the others, as a rolled field
+// shows its stripes. A rake that lays its swath to one side ('left' or 'right' of it as it goes): the windrow where the
+// tile's two passes meet, on that side of the pass the rake is on, so two passes going back and forth lay their swaths
+// side by side, one windrow (a tester, 6 Dec 2026: some rakes gather to the middle, others to the side). Set from the
+// tool's own pass and the way it goes while it runs along it, not in a turn, and kept: driving back and forth, every
+// pass keeps its shade or its windrow. The page has only the pass the tool runs on, not the way each pass was driven,
+// so passes driven the same way side by side take the shade or windrow of their order.
+// A plough or a mower conditioner works on the side of the ground still to work (the host moves its sections,
+// ImplementWorkSide): every pass's strip lies that far across its line, the same way in the field, so the tile goes with
+// it (m, + right of the frame's direction). Taken while the tool runs along a pass, not in a turn nor in reverse (its
+// heading is then the opposite of the way it goes), and kept (fork only).
+const covShift = { n: 0 };
+function coverageWorkShift(f) {
+  const t = tick && tick.tool, k = tick, tl = config && config.tool;
+  if (t && k && tl && !(k.op && (k.op.executing || k.op.reverse)) && Number.isFinite(t.heading)) {
+    const along = Math.sin(t.heading) * f.dE + Math.cos(t.heading) * f.dN;
+    if (Math.abs(along) > 0.9) covShift.n = (implSectionsMiddle(tl) - (tl.offset || 0)) * Math.sign(along);
+  }
+  return covShift.n;
+}
+const covWay = {};
+function coverageWayFlip(f, way) {
+  const t = tick && tick.tool, k = tick;
+  if (t && k && k.pose && Math.abs(k.pose.speed || 0) > 0.3 && !(k.op && (k.op.executing || k.op.reverse)) && Number.isFinite(t.heading)) {
+    const along = Math.sin(t.heading) * f.dE + Math.cos(t.heading) * f.dN;
+    if (Math.abs(along) > 0.9) {
+      const even = Math.abs(f.passes || 0) % 2 === 0;  // the tool's pass the tile's first (its windrow on its right edge)
+      covWay[way] = way === 'rolled' ? (!even === (along > 0) ? 1 : 0)
+        : (even !== ((along > 0) === (way === 'right')) ? 1 : 0);
+    }
+  }
+  return covWay[way] || 0;
 }
 // The crisp edge over a texture (drawCoverageEdgeSk): the tile laid on the ground as the painted area's (world
 // coordinates less the camera's), the look and the tile; null with the plain colour. Its 0.6 m stroke along each side
@@ -441,25 +503,36 @@ function drawCoverageWorkSk(canvas, minE, minN, maxE, maxN) {
   const f = coverageWorkFrame(), W = t.width, H = WORK_TILE_M, ppm = t.canvas.width / W;
   const nE = f.dN, nN = -f.dE;                       // right of the direction
   const pw = toolWidthM() - (config.tool.overlap || 0);
-  // The tile's corner nearest the camera (whole tiles from the pass's left edge), so the numbers stay small.
-  const e0 = f.e - nE * pw / 2, n0 = f.n - nN * pw / 2;
+  // The tile's corner nearest the camera (whole tiles from the pass's left edge), so the numbers stay small; a tile of
+  // the way driven starts a pass over when the tool's pass is to be its other half.
+  const shift = (look.way ? coverageWayFlip(f, look.way) * pw : 0) + coverageWorkShift(f);
+  const e0 = f.e - nE * (pw / 2 - shift), n0 = f.n - nN * (pw / 2 - shift);
   const across = (camE - e0) * nE + (camN - n0) * nN, along = (camE - e0) * f.dE + (camN - n0) * f.dN;
   const k = Math.floor(across / W), j = Math.floor(along / H);
   const oE = e0 + k * W * nE + j * H * f.dE, oN = n0 + k * W * nN + j * H * f.dN;
   const s = 1 / (ppm * cs);
   const lm = [nE * s, f.dE * s, (oE - minE) / cs, -nN * s, -f.dN * s, (maxN - oN) / cs, 0, 0, 1];
   if (!covWorkPaint) { covWorkPaint = new CK.Paint(); covWorkPaint.setAntiAlias(false); }
-  const saves = canvas.getSaveCount(); // put back whatever happens, as in drawCoverageSharpSk
+  // Put back whatever happens, and false when the shader is not made or the draw throws this frame, as in
+  // drawCoverageSharpSk (the frame then tries the plain colour cut sharp, then the image as before).
+  const saves = canvas.getSaveCount();
   let covSh = null, texSh = null, sh = null;
   try {
     covSh = img.makeShaderOptions(CK.TileMode.Decal, CK.TileMode.Decal, CK.FilterMode.Linear, CK.MipmapMode.None);
     texSh = t.skImg.makeShaderOptions(CK.TileMode.Repeat, CK.TileMode.Repeat, CK.FilterMode.Linear, CK.MipmapMode.Linear, lm);
-    sh = covWorkFx.makeShaderWithChildren([look.mode, t.luma, covEdgeSoftness()], [covSh, texSh]);
+    sh = covSh && texSh && covWorkFx.makeShaderWithChildren([look.mode, t.luma, covEdgeSoftness()], [covSh, texSh]);
+    if (!sh) return false; // no shader this frame: a paint without one would fill the whole image
     covWorkPaint.setShader(sh);
     canvas.save();
     canvas.concat(perspM);
     canvas.concat([(maxE - minE) / w, 0, minE - camE, 0, -(maxN - minN) / h, maxN - camN, 0, 0, 1]);
     canvas.drawRect(CK.LTRBRect(0, 0, w, h), covWorkPaint);
+    covEdgeWork = { mode: look.mode, luma: t.luma, img: t.skImg,
+                    lm: [nE / ppm, f.dE / ppm, oE - camE, nN / ppm, f.dN / ppm, oN - camN, 0, 0, 1] };
+    return true;
+  } catch (e) {
+    covShaderFailure(e);
+    return false;
   } finally {
     canvas.restoreToCount(saves);
     covWorkPaint.setShader(null);
@@ -467,9 +540,6 @@ function drawCoverageWorkSk(canvas, minE, minN, maxE, maxN) {
     if (texSh) texSh.delete();
     if (covSh) covSh.delete();
   }
-  covEdgeWork = { mode: look.mode, luma: t.luma, img: t.skImg,
-                  lm: [nE / ppm, f.dE / ppm, oE - camE, nN / ppm, f.dN / ppm, oN - camN, 0, 0, 1] };
-  return true;
 }
 // Crisp worked-area edge — the server-fed vector perimeter (only segments that don't adjoin
 // another pass), drawn in the coverage colour over the raster so the soft alpha-AA feather
@@ -477,7 +547,7 @@ function drawCoverageWorkSk(canvas, minE, minN, maxE, maxN) {
 // sends the line 0.3 m inside the swept edge (EDGE_STROKE_WIDTH in CoverageMapService), so the
 // band ends at the edge of the tool, and its ends are square so it doesn't run past the ends of
 // a pass either (#325). Lines are cut at the near plane (see below). Reloaded fields have no
-// perimeter (graceful fall back to feather).
+// perimeter: the painted area's own cut (drawCoverageSharpSk) keeps their edge sharp, a CPU screen's feathers.
 // One mesh, not a stroke per line (fork only): Skia strokes an anti-aliased path through a CPU
 // mask the size of its box on the screen, every frame, and the edge of a job painted live
 // grows with the job: a tester's sprayer in an olive grove had 7 to 3 frames a second with

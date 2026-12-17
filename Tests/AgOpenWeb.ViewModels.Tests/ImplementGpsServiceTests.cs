@@ -42,10 +42,25 @@ public class ImplementGpsServiceTests
         Directory.CreateDirectory(_dataRoot);
         Environment.SetEnvironmentVariable(AppDataRoot.EnvVar, _dataRoot);   // the day's file: not in the developer's own folder
         _config = new ConfigurationStore();   // its own: nothing here reads the static one
+        _plane = null;   // one fixture for every test: each service starts with none
         _timers = new List<ManualUiTimer>();
         _service = new ImplementGpsService(_config, new InlineUiDispatcher(),
             new RecordingTimerFactory(_timers), NullLogger<ImplementGpsService>.Instance);
     }
+
+    // The plane last pushed to the service, as the view model pushes the field's: the pipeline names the plane each
+    // cycle's metres are in, and the service leaves out a cycle of another plane, one that names none too.
+    private LocalPlane? _plane;
+
+    private void SetPlane(LocalPlane? plane)
+    {
+        _plane = plane;
+        _service.SetLocalPlane(plane);
+    }
+
+    // A tractor fix as the pipeline gives it: in the plane pushed last (the real cycle is held to naming it by
+    // CycleInputsTests.A_cycles_result_names_the_plane_its_metres_are_in_a_plane_pushed_while_it_runs_too).
+    private void Cycle(GpsCycleResult result) => _service.OnCycle(result with { Plane = _plane });
 
     [TearDown]
     public void TearDown()
@@ -88,7 +103,7 @@ public class ImplementGpsServiceTests
     {
         _config.Connections.ImplementGpsWorkSwitch = true;   // the option alone, Implement GPS off: not in force
         _service.StatusTick();
-        _service.OnCycle(new GpsCycleResult());
+        Cycle(new GpsCycleResult());
 
         Assert.That(_service.View, Is.SameAs(ImplementGpsView.Off));
         Assert.That(_service.OwnsWorkSwitch, Is.False);
@@ -177,7 +192,7 @@ public class ImplementGpsServiceTests
     {
         GpsValid = true, IsToolPositionReady = true, FixTimeCentiseconds = (10 * 3600 + 15 * 60) * 100 + tenths * 10,
         HitchEasting = 0, HitchNorthing = 3, ToolEasting = 0, ToolNorthing = 0, ToolHeadingRadians = 0,
-        Easting = 0, Northing = 5, Heading = 0, Speed = 2, FixQuality = 4,
+        Easting = 0, Northing = 5, Heading = 0, Speed = 2, FixQuality = 4, SatelliteCount = 20,
     };
 
     // the board's fix of the same instant, heard agoMs ago
@@ -203,7 +218,7 @@ public class ImplementGpsServiceTests
         Assume.That(_service.View.Listening, Is.True, _service.View.Error);
 
         // no plane pushed yet (no field, no first fix): heard, with nothing to draw
-        _service.OnCycle(TractorFix(0));
+        Cycle(TractorFix(0));
         BoardFix(0);
         _service.StatusTick();
         Assert.That(_service.View.Heard, Is.True);
@@ -211,8 +226,8 @@ public class ImplementGpsServiceTests
         Assert.That(_service.View.Why, Is.EqualTo("no_plane"));
 
         // the view model pushes the field's plane: the next pair of fixes is solved on it
-        _service.SetLocalPlane(PlaneAtTheAntenna());
-        _service.OnCycle(TractorFix(1));
+        SetPlane(PlaneAtTheAntenna());
+        Cycle(TractorFix(1));
         BoardFix(1);
         _service.StatusTick();
         Assert.That(_service.View.HasPose, Is.True, _service.View.Why);
@@ -220,7 +235,7 @@ public class ImplementGpsServiceTests
         Assert.That(_service.View.AntennaAcrossM, Is.EqualTo(0).Within(0.01), "the antenna is on the model's centre line here");
 
         // another field: its plane is another one, and the tractor's fixes kept are in the old one's metres
-        _service.SetLocalPlane(PlaneAtTheAntenna());
+        SetPlane(PlaneAtTheAntenna());
         BoardFix(2, agoMs: ImplementGpsTracker.HoldMs + 100);   // it has waited for its tractor fix long enough
         _service.StatusTick();
         Assert.That(_service.View.HasPose, Is.False, "not put beside a tractor fix of the old plane");
@@ -228,9 +243,9 @@ public class ImplementGpsServiceTests
 
         // the same plane pushed again (a property raised twice) forgets nothing
         var plane = PlaneAtTheAntenna();
-        _service.SetLocalPlane(plane);
-        _service.OnCycle(TractorFix(3));
-        _service.SetLocalPlane(plane);
+        SetPlane(plane);
+        Cycle(TractorFix(3));
+        SetPlane(plane);
         BoardFix(3);
         _service.StatusTick();
         Assert.That(_service.View.HasPose, Is.True, _service.View.Why);
@@ -246,10 +261,10 @@ public class ImplementGpsServiceTests
         _config.Connections.ImplementGpsEnabled = true;
         _service.StatusTick();
         Assume.That(_service.View.Listening, Is.True, _service.View.Error);
-        _service.SetLocalPlane(PlaneAtTheAntenna());
+        SetPlane(PlaneAtTheAntenna());
 
         // the fix checks turned it down (its corrections older than Max differential age), the app steers by it
-        _service.OnCycle(TractorFix(0) with { GpsValid = false, DifferentialAge = 12.0 });
+        Cycle(TractorFix(0) with { GpsValid = false, DifferentialAge = 12.0 });
         BoardFix(0);
         _service.StatusTick();
         Assert.That(_service.View.HasPose, Is.True, _service.View.Why);
@@ -257,7 +272,7 @@ public class ImplementGpsServiceTests
 
         // a cycle with no position at all is still not a tractor fix: half a second on, the board's fix has only
         // the one above beside it, too far off for a pose
-        _service.OnCycle(TractorFix(5) with { GpsValid = false, FixQuality = 0 });
+        Cycle(TractorFix(5) with { GpsValid = false, FixQuality = 0 });
         BoardFix(5, agoMs: ImplementGpsTracker.HoldMs + 100);
         _service.StatusTick();
         Assert.That(_service.View.HasPose, Is.False);
@@ -278,10 +293,10 @@ public class ImplementGpsServiceTests
         _config.Connections.ImplementGpsEnabled = true;
         _service.StatusTick();
         Assume.That(_service.View.Listening, Is.True, _service.View.Error);
-        _service.SetLocalPlane(PlaneAtTheAntenna());
+        SetPlane(PlaneAtTheAntenna());
         for (int t = 0; t < 3; t++)
         {
-            _service.OnCycle(TractorFix(t));
+            Cycle(TractorFix(t));
             BoardFix(t);
             _service.StatusTick();
         }
@@ -315,14 +330,14 @@ public class ImplementGpsServiceTests
         _config.Connections.ImplementGpsEnabled = true;
         _service.StatusTick();
         Assume.That(_service.View.Listening, Is.True, _service.View.Error);
-        _service.SetLocalPlane(PlaneAtTheAntenna());
+        SetPlane(PlaneAtTheAntenna());
         for (int t = 0; t < 2; t++)
         {
-            _service.OnCycle(TractorFix(t));
+            Cycle(TractorFix(t));
             BoardFix(t);
             _service.StatusTick();
         }
-        _service.OnCycle(TractorFix(2));
+        Cycle(TractorFix(2));
         BoardFix(2);   // heard, its tractor fix there, no look since
 
         var lines = _service.RecentCsv()!.TrimEnd('\n').Split('\n');
@@ -341,23 +356,41 @@ public class ImplementGpsServiceTests
         _config.Connections.ImplementGpsEnabled = true;
         _service.StatusTick();
         Assume.That(_service.View.Listening, Is.True, _service.View.Error);
-        _service.SetLocalPlane(PlaneAtTheAntenna());
+        SetPlane(PlaneAtTheAntenna());
 
-        // on a line: the cycle says so with HasGuidance (the snapshot's IsGuidanceActive is never set by the cycle)
-        _service.OnCycle(TractorFix(0) with
+        // on a line: the cycle says so with HasGuidance (the snapshot's IsGuidanceActive is never set by the cycle), and
+        // the distance is to the pass; the pass as named, without the label's arrow (Sourcery on fork #477)
+        Cycle(TractorFix(0) with
         {
-            Guidance = new GuidanceSnapshot { HasGuidance = true, CrossTrackError = 0.123, CurrentLineLabel = "3R" },
+            Guidance = new GuidanceSnapshot
+            {
+                HasGuidance = true, XteToPass = true, CrossTrackError = 0.123, HowManyPathsAway = 2, CurrentLineLabel = "↑3R",
+            },
         });
         BoardFix(0);
         _service.StatusTick();
-        // no line: both columns empty
-        _service.OnCycle(TractorFix(5) with
+        // a U-turn (a way onto a line, contour, a recorded route): the distance is to its own path, so no pass beside it
+        Cycle(TractorFix(5) with
         {
-            Guidance = new GuidanceSnapshot { HasGuidance = false, CrossTrackError = 0.456, CurrentLineLabel = "4R" },
+            Guidance = new GuidanceSnapshot { HasGuidance = true, CrossTrackError = 0.789, HowManyPathsAway = 3, CurrentLineLabel = "↓4R" },
         });
         BoardFix(5);
         _service.StatusTick();
-        _service.Stop();   // the file flushed and closed
+        // AutoSteer off: the light bar's distance to the pass shown, and that pass
+        Cycle(TractorFix(10) with
+        {
+            Guidance = new GuidanceSnapshot { HasGuidance = false, XteToPass = true, CrossTrackError = -0.5, HowManyPathsAway = -2 },
+        });
+        BoardFix(10);
+        _service.StatusTick();
+        // no line: both columns empty
+        Cycle(TractorFix(15) with
+        {
+            Guidance = new GuidanceSnapshot { HasGuidance = false, CrossTrackError = 0.456, CurrentLineLabel = "↑4R" },
+        });
+        BoardFix(15);
+        _service.StatusTick();
+        Assert.That(_service.StopAndWaitForTheFile(TimeSpan.FromSeconds(30)), Is.True, "the file written and closed");
 
         string file = Directory.GetFiles(_dataRoot, "ImplementGps_*.csv", SearchOption.AllDirectories).Single();
         string[] lines = File.ReadAllLines(file);
@@ -365,12 +398,71 @@ public class ImplementGpsServiceTests
         int xte = Array.IndexOf(header, "xte_cm"), pass = Array.IndexOf(header, "pass");
         Assume.That(xte, Is.GreaterThan(0));
         Assume.That(pass, Is.GreaterThan(0));
-        Assert.That(lines, Has.Length.EqualTo(3), "a row for each fix of the board");
-        string[] onLine = lines[1].Split(','), offLine = lines[2].Split(',');
-        Assert.That(onLine[xte], Is.EqualTo("12.3"));
-        Assert.That(onLine[pass], Is.EqualTo("3R"));
-        Assert.That(offLine[xte], Is.Empty);
-        Assert.That(offLine[pass], Is.Empty);
+        Assert.That(lines, Has.Length.EqualTo(5), "a row for each fix of the board");
+        string[] onLine = lines[1].Split(','), turn = lines[2].Split(','), byHand = lines[3].Split(','), offLine = lines[4].Split(',');
+        Assert.Multiple(() =>
+        {
+            Assert.That(onLine[xte], Is.EqualTo("12.3"));
+            Assert.That(onLine[pass], Is.EqualTo("3R"));
+            Assert.That(turn[xte], Is.EqualTo("78.9"));
+            Assert.That(turn[pass], Is.Empty, "the distance is not to a pass");
+            Assert.That(byHand[xte], Is.EqualTo("-50.0"));
+            Assert.That(byHand[pass], Is.EqualTo("2L"));
+            Assert.That(offLine[xte], Is.Empty);
+            Assert.That(offLine[pass], Is.Empty);
+        });
+    }
+
+    // Sourcery on fork #467: any tractor fix above quality 0 was kept and paired, one the fix checks turned down for its
+    // HDOP or its fix quality too. Kept: one turned down for its corrections' age alone, and the file says so.
+    [Test]
+    public void Only_a_tractor_fix_turned_down_for_its_corrections_age_alone_is_kept_and_the_file_says_so()
+    {
+        _config.Tool.IsToolTrailing = true;
+        _config.Tool.IsToolTBT = false;
+        _config.Tool.IsToolRearFixed = false;
+        _config.Tool.IsToolFrontFixed = false;
+        _config.Connections.MaxHdop = 2;
+        _config.Connections.MaxDifferentialAge = 5;
+        _config.Connections.ImplementGpsEnabled = true;
+        _service.StatusTick();
+        Assume.That(_service.View.Listening, Is.True, _service.View.Error);
+        SetPlane(PlaneAtTheAntenna());
+
+        Cycle(TractorFix(0));                                                        // taken
+        BoardFix(0);
+        _service.StatusTick();
+        Cycle(TractorFix(10) with { GpsValid = false, Hdop = 0.8, DifferentialAge = 12 });  // old corrections
+        BoardFix(10);
+        _service.StatusTick();
+        Cycle(TractorFix(20) with { GpsValid = false, Hdop = 9, DifferentialAge = 1 });     // its HDOP
+        BoardFix(20, agoMs: 1000);   // past the wait for its own tractor fix
+        _service.StatusTick();
+        Cycle(TractorFix(30) with { GpsValid = false, Hdop = 9, DifferentialAge = 12 });    // both
+        BoardFix(30, agoMs: 1000);
+        _service.StatusTick();
+        // old corrections with 3 satellites: no fix by GpsData's own rule (Sourcery on fork #660)
+        Cycle(TractorFix(40) with { GpsValid = false, Hdop = 0.8, DifferentialAge = 12, SatelliteCount = 3 });
+        BoardFix(40, agoMs: 1000);
+        _service.StatusTick();
+        Assert.That(_service.StopAndWaitForTheFile(TimeSpan.FromSeconds(30)), Is.True, "the file written and closed");
+
+        string file = Directory.GetFiles(_dataRoot, "ImplementGps_*.csv", SearchOption.AllDirectories).Single();
+        string[] lines = File.ReadAllLines(file);
+        string[] header = lines[0].Split(',');
+        int tractorTime = Array.IndexOf(header, "tractor_time"), checks = Array.IndexOf(header, "tractor_checks");
+        Assert.That(lines, Has.Length.EqualTo(6), "a row for each fix of the board");
+        string[] Row(int i) => lines[i].Split(',');
+        Assert.Multiple(() =>
+        {
+            Assert.That(Row(1)[tractorTime], Is.EqualTo("10:15:00.00"));
+            Assert.That(Row(1)[checks], Is.EqualTo("ok"));
+            Assert.That(Row(2)[tractorTime], Is.EqualTo("10:15:01.00"), "kept beside its own implement fix");
+            Assert.That(Row(2)[checks], Is.EqualTo("old_corrections"));
+            Assert.That(Row(3)[tractorTime], Is.Not.EqualTo("10:15:02.00"), "turned down for its HDOP: not kept");
+            Assert.That(Row(4)[tractorTime], Is.Not.EqualTo("10:15:03.00"), "turned down for its HDOP too: not kept");
+            Assert.That(Row(5)[tractorTime], Is.Not.EqualTo("10:15:04.00"), "3 satellites, on old corrections: not kept");
+        });
     }
 
     // ---- Another implement: the tractor fixes kept for pairing are forgotten ----
@@ -405,7 +497,7 @@ public class ImplementGpsServiceTests
         string work = "W1")
     {
         var fix = OnThePass(tenths);
-        _service.OnCycle(cycle == null ? fix : cycle(fix));
+        Cycle(cycle == null ? fix : cycle(fix));
         HearTheBoard(plane, tenths, slipM, work);
         _service.StatusTick();
     }
@@ -446,7 +538,7 @@ public class ImplementGpsServiceTests
     {
         ADrillOnAPass();
         var plane = PlaneAtTheAntenna();
-        _service.SetLocalPlane(plane);
+        SetPlane(plane);
         for (int t = 0; t < 20; t++) Drive(plane, t, slipM: -0.08);
         Assume.That(_service.View.HasPose, Is.True, _service.View.Why);
 
@@ -491,17 +583,17 @@ public class ImplementGpsServiceTests
         _config.Connections.ImplementGpsEnabled = true;
         _service.StatusTick();
         Assume.That(_service.View.Listening, Is.True, _service.View.Error);
-        _service.SetLocalPlane(PlaneAtTheAntenna());
+        SetPlane(PlaneAtTheAntenna());
 
-        _service.OnCycle(TractorFix(0));
+        Cycle(TractorFix(0));
         BoardFix(0);
         _service.StatusTick();
         _service.Told("Toast: AutoSteer off: implement fix lost");
-        _service.OnCycle(TractorFix(1) with { AutoSteerDisengagedThisCycle = true, DisengageReason = "Implement fix lost" });
+        Cycle(TractorFix(1) with { AutoSteerDisengagedThisCycle = true, DisengageReason = "Implement fix lost" });
         link.View = ImplementSteerView.Off with { On = true };
         BoardFix(1);
         _service.StatusTick();
-        _service.OnCycle(TractorFix(2));
+        Cycle(TractorFix(2));
         link.Settings = link.Settings with { On = false };
         BoardFix(2);
         _service.StatusTick();

@@ -233,6 +233,64 @@ public class LineTuneViewModelTests
         Assert.That(_store.Guidance.GoalPointLookAheadHold, Is.EqualTo(4.0), "the value found is not written");
     }
 
+    // The dead zone holds the wheels near the line; the implement's offset, width and overlap and another
+    // tool profile move the line the run steers: a value measured before and after them does not compare,
+    // and one found is not the operator's to take (Sourcery on the review copy of official #805).
+    [TestCase("deadzoneHeading")]
+    [TestCase("deadzoneDelay")]
+    [TestCase("toolOffset")]
+    [TestCase("toolWidth")]
+    [TestCase("toolOverlap")]
+    [TestCase("toolProfile")]
+    // The pass spacing is the sections' widths less the overlap, and how the implement hangs moves the line
+    // round a bend or by a trailed implement's slip (Sourcery on fork #642).
+    [TestCase("sectionWidth")]
+    [TestCase("sectionCount")]
+    [TestCase("toolMount")]
+    [TestCase("frontReach")]
+    [TestCase("trailedLength")]
+    [TestCase("drawbar")]
+    [TestCase("frontHitch")]
+    public void A_dead_zone_or_a_tool_change_stops_the_run_and_drops_a_value_found(string what)
+    {
+        _store.ActiveVehicleProfileName = "Maxxum";
+        _store.ActiveToolProfileName = "Drill";
+        _vm.StartCommand.Execute(null);
+        Run(5);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Measuring));
+        Change(what);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Stopped), what);
+        Assert.That(_sim.Override, Is.Null);
+
+        _vm.StartCommand.Execute(null);
+        Run(900);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Result), _vm.ResultText);
+        Change(what);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Stopped), what);
+        _vm.AcceptCommand.Execute(null);
+        Assert.That(_store.Guidance.GoalPointLookAheadHold, Is.EqualTo(4.0), "the value found is not written");
+
+        void Change(string w)
+        {
+            switch (w)
+            {
+                case "deadzoneHeading": _store.AutoSteer.DeadzoneHeading += 0.1; break;
+                case "deadzoneDelay": _store.AutoSteer.DeadzoneDelay += 1; break;
+                case "toolOffset": _store.Tool.Offset += 0.2; break;
+                case "toolWidth": _store.Tool.Width += 0.5; break;
+                case "toolOverlap": _store.Tool.Overlap += 0.1; break;
+                case "sectionWidth": _store.Tool.SetSectionWidth(0, _store.Tool.GetSectionWidth(0) + 20); break;
+                case "sectionCount": _store.NumSections += 1; break;
+                case "toolMount": _store.Tool.IsToolFrontFixed = !_store.Tool.IsToolFrontFixed; break;
+                case "frontReach": _store.Tool.WorkingPointFromHitch += 0.5; break;
+                case "trailedLength": _store.Tool.TrailingHitchLength += 0.5; break;
+                case "drawbar": _store.Vehicle.HitchLength += 0.2; break;
+                case "frontHitch": _store.Vehicle.FrontHitchLength += 0.2; break;
+                default: _store.ActiveToolProfileName += " 2"; break;
+            }
+        }
+    }
+
     [Test]
     public void A_setting_that_is_not_steering_leaves_the_run_alone()
     {
@@ -241,6 +299,38 @@ public class LineTuneViewModelTests
         _store.AutoSteer.LightbarEnabled = !_store.AutoSteer.LightbarEnabled;
         _store.Vehicle.AntennaHeight += 0.1;
         Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Measuring));
+    }
+
+    // The page and a profile set the sections' widths again whole, often to what they were: the pass spacing
+    // unchanged, the line has not moved.
+    [Test]
+    public void The_sections_widths_set_again_as_they_were_leave_the_run_alone()
+    {
+        _vm.StartCommand.Execute(null);
+        Run(5);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Measuring));
+        _store.Tool.SetSectionWidth(0, _store.Tool.GetSectionWidth(0));
+        _store.Tool.SetAllSectionWidths(_store.Tool.GetSectionWidth(0));
+        _store.Tool.SetSectionWidth(5, _store.Tool.GetSectionWidth(5) + 30); // a section the tool does not have
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Measuring));
+    }
+
+    // The page stops the run whenever its panel closes, whatever its last Status frame said (Sourcery on fork
+    // #642): with a value found waiting for an answer that stop changes nothing.
+    [Test]
+    public void A_stop_with_a_value_found_waiting_keeps_it()
+    {
+        _store.ActiveVehicleProfileName = "Maxxum";
+        _vm.StartCommand.Execute(null);
+        Run(900);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Result), _vm.ResultText);
+        string result = _vm.ResultText;
+        _vm.StopCommand.Execute(null);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Result));
+        Assert.That(_vm.ResultText, Is.EqualTo(result));
+        _vm.AcceptCommand.Execute(null);
+        Assert.That(_vm.Stage, Is.EqualTo(LineTuneStage.Accepted));
+        Assert.That(_store.Guidance.GoalPointLookAheadHold, Is.Not.EqualTo(4.0), "the value found is written");
     }
 
     [Test]

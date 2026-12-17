@@ -195,10 +195,18 @@ public class AutoSteerConfig : ObservableObject
     /// <see cref="MaxLowerSideMinPwm"/>. So the side that needs more goes up to 250 (the tune step finds
     /// one when a steering starts only above 200 one way), and is kept when either side is changed. The
     /// Gain tab's sliders take this range too (<c>cfgSideRange</c> in <c>js/cfg-controls.js</c>), so a
-    /// slider never asks for a value the host would not keep.
+    /// slider never asks for a value the host would not keep. The other side is first held to what a
+    /// side can be (1 to 250): a Min PWM written above that by hand in a profile file gave a lowest
+    /// value above the highest, and setting a side threw (Sourcery on the review copy of official #1007).
     /// </summary>
-    public static (int Min, int Max) SideMinPwmRange(int other) =>
-        (Math.Max(1, other - SideLimit), other <= MaxLowerSideMinPwm ? other + SideLimit : MaxLowerSideMinPwm);
+    public static (int Min, int Max) SideMinPwmRange(int other)
+    {
+        other = HeldSide(other);
+        return (Math.Max(1, other - SideLimit), other <= MaxLowerSideMinPwm ? other + SideLimit : MaxLowerSideMinPwm);
+    }
+
+    /// <summary>One side's Minimum To Move held to what a side can be: 1 to <see cref="MaxLowerSideMinPwm"/> + <see cref="SideLimit"/>.</summary>
+    private static int HeldSide(int value) => Math.Clamp(value, 1, MaxLowerSideMinPwm + SideLimit);
 
     /// <summary>
     /// Sets one side's Minimum To Move and keeps the other's (the Gain tab's two sliders). The lower of
@@ -208,7 +216,7 @@ public class AutoSteerConfig : ObservableObject
     /// </summary>
     public void SetSideMinPwm(bool right, int value)
     {
-        int other = right ? MinPwmLeft : MinPwmRight;
+        int other = HeldSide(right ? MinPwmLeft : MinPwmRight);
         var (lo, hi) = SideMinPwmRange(other);
         int v = Math.Clamp(value, lo, hi);
         MinPwm = Math.Min(v, other);

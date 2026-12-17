@@ -54,11 +54,21 @@ public sealed class BugReportOutbox
     private readonly HttpClient _http;
     private readonly Func<DateTime> _utcNow;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Func<string, string?>? _whyNotToOwnService;
 
+    /// <summary>The most a report may be: the services' own limit (Tools/bugreport-worker, <c>MAX_BYTES</c>, 50 MB,
+    /// the official one's and Renato's version's), less room for contact.txt. A larger one is refused before it is
+    /// queued: sent, it went up whole over a mobile link and the service turned it away.</summary>
+    public const long MaxSentBytes = 50L * 1024 * 1024 - 64 * 1024;
+
+    /// <param name="whyNotToOwnService">Fork only: why a report queued for the outbox's own service (no endpoint of
+    /// its own) may not go there, or null; asked before each try, so one queued by a build that did not ask is not
+    /// sent either. A report it refuses is taken out of the outbox and told as rejected.</param>
     public BugReportOutbox(string reportsDirectory, HttpMessageHandler? handler = null,
-        Uri? endpoint = null, Func<DateTime>? utcNow = null)
+        Uri? endpoint = null, Func<DateTime>? utcNow = null, Func<string, string?>? whyNotToOwnService = null)
     {
         _dir = reportsDirectory;
+        _whyNotToOwnService = whyNotToOwnService;
         _endpoint = endpoint ?? DefaultEndpoint;
         _http = handler != null ? new HttpClient(handler) : new HttpClient();
         _http.Timeout = TimeSpan.FromMinutes(2); // a few MB over a weak mobile link
@@ -96,7 +106,10 @@ public sealed class BugReportOutbox
     {
         if (zipName != Path.GetFileName(zipName) || !File.Exists(Path.Combine(_dir, zipName)))
             throw new FileNotFoundException("No such bug report", zipName);
-        WriteContact(Path.Combine(_dir, zipName), meta.Email.Trim());
+        string zipPath = Path.Combine(_dir, zipName);
+        RefuseTooLarge(zipPath);
+        WriteContact(zipPath, meta.Email.Trim());
+        RefuseTooLarge(zipPath); // with the email in it too (Sourcery on fork #646)
         Directory.CreateDirectory(OutboxDir);
         var now = _utcNow();
         Save(new Entry
@@ -137,6 +150,12 @@ public sealed class BugReportOutbox
                 if (!due) continue;
                 e.LastAttemptUtc = now;
 
+                if (e.Endpoint.Length == 0 && _whyNotToOwnService?.Invoke(zip) is { } why)
+                {
+                    Remove(path);
+                    results.Add((e.Zip, new BugReportSendResult(BugReportOutcome.Rejected, Message: why)));
+                    continue;
+                }
                 var r = await PostAsync(zip, e, ct).ConfigureAwait(false);
                 if (r.Outcome == BugReportOutcome.Retry)
                 {
@@ -161,6 +180,15 @@ public sealed class BugReportOutbox
     }
 
     // contact.txt in the dump holds the email as of this send; an empty one removes it.
+    // Fork only: a report the service would turn away for its size is not queued (it went up whole and was refused).
+    private static void RefuseTooLarge(string zipPath)
+    {
+        long size = new FileInfo(zipPath).Length;
+        if (size > MaxSentBytes)
+            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                $"The report is {size / 1048576.0:0.0} MB, and the report service takes 50 MB at most. Create it again without the field's background image or the attachments, or keep it and send it another way."));
+    }
+
     private static void WriteContact(string zipPath, string email)
     {
         using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Update);

@@ -199,6 +199,15 @@ public class SectionControlService : ISectionControlService
     private volatile bool _isReversing;
     public bool IsReversing { get => _isReversing; set => _isReversing = value; }
 
+    // Written by the GPS pipeline thread each cycle, read by the control loop, the cycle and the map (fork only).
+    private double _workSideShift;
+    /// <inheritdoc/>
+    public double WorkSideShift
+    {
+        get => Volatile.Read(ref _workSideShift);
+        set => Volatile.Write(ref _workSideShift, double.IsFinite(value) ? value : 0);
+    }
+
     private volatile bool _holdPainting;
     /// <inheritdoc/>
     public bool HoldPainting { get => _holdPainting; set => _holdPainting = value; }
@@ -287,11 +296,14 @@ public class SectionControlService : ISectionControlService
         // doesn't re-arm SectionOnRequest at speed=0 (lookOnDist collapses to
         // the section center, which evaluates as shouldBeOn inside the
         // boundary, leaving the section pinned in TURNING_ON forever).
+        // The side a plough or a mower conditioner works, read once: the GPS cycle sets it from its own thread, and
+        // every section of this update goes by the same one (Sourcery on fork #580; fork only).
+        double workSideShift = WorkSideShift;
         for (int i = 0; i < numSections; i++)
         {
             if (isSlowSpeedCutoff && _sectionStates[i].ButtonState == SectionButtonState.Auto)
                 continue;
-            UpdateSection(i, toolPosition, toolHeading, speed);
+            UpdateSection(i, toolPosition, toolHeading, speed, workSideShift);
         }
 
         // Flush coverage updates after all sections processed (fires event once, not 16 times)
@@ -313,13 +325,13 @@ public class SectionControlService : ISectionControlService
     /// <summary>
     /// Update a single section's state
     /// </summary>
-    private void UpdateSection(int index, Vec3 toolPosition, double toolHeading, double speed)
+    private void UpdateSection(int index, Vec3 toolPosition, double toolHeading, double speed, double workSideShift)
     {
         var section = _sectionStates[index];
         var tool = _configStore.Tool;
 
         // Get section world position
-        var (leftEdge, rightEdge) = GetSectionWorldPosition(index, toolPosition, toolHeading);
+        var (leftEdge, rightEdge) = SectionWorldPosition(index, toolPosition, toolHeading, workSideShift);
         var sectionCenter = new Vec2(
             (leftEdge.Easting + rightEdge.Easting) / 2,
             (leftEdge.Northing + rightEdge.Northing) / 2
@@ -931,6 +943,10 @@ public class SectionControlService : ISectionControlService
     }
 
     public (Vec2 left, Vec2 right) GetSectionWorldPosition(int sectionIndex, Vec3 toolPosition, double toolHeading)
+        => SectionWorldPosition(sectionIndex, toolPosition, toolHeading, WorkSideShift);
+
+    // shift: a plough or a mower conditioner on the side where it works this pass (fork only)
+    private (Vec2 left, Vec2 right) SectionWorldPosition(int sectionIndex, Vec3 toolPosition, double toolHeading, double shift)
     {
         if (sectionIndex < 0 || sectionIndex >= _sectionStates.Length)
             return (new Vec2(0, 0), new Vec2(0, 0));
@@ -941,13 +957,13 @@ public class SectionControlService : ISectionControlService
         double perpHeading = toolHeading + Math.PI / 2.0;
 
         var left = new Vec2(
-            toolPosition.Easting + Math.Sin(perpHeading) * section.PositionLeft,
-            toolPosition.Northing + Math.Cos(perpHeading) * section.PositionLeft
+            toolPosition.Easting + Math.Sin(perpHeading) * (section.PositionLeft + shift),
+            toolPosition.Northing + Math.Cos(perpHeading) * (section.PositionLeft + shift)
         );
 
         var right = new Vec2(
-            toolPosition.Easting + Math.Sin(perpHeading) * section.PositionRight,
-            toolPosition.Northing + Math.Cos(perpHeading) * section.PositionRight
+            toolPosition.Easting + Math.Sin(perpHeading) * (section.PositionRight + shift),
+            toolPosition.Northing + Math.Cos(perpHeading) * (section.PositionRight + shift)
         );
 
         return (left, right);

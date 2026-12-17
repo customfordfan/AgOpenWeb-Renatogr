@@ -348,6 +348,124 @@ public class SteerWizardTuneTests
         });
     }
 
+    // A tester's Maxxum (7 Dec 2026), the left side about 13 % faster, and the emulated module in
+    // four runs of five (8 Dec 2026): a module with the firmware that takes the left / right values was
+    // said not to ("its firmware does not know them"). With a valve that answers late, a short run's
+    // speed is read low, the faster run's the most, so the drop the balance gave read as a fraction of
+    // what it was; and the side's Minimum To Move was read while the wheels moved on towards the set
+    // point, under what the setting alone gives. The PWM the module reports shows both, whatever the
+    // valve does. Each case failed before (the balance, or the side's Minimum To Move, "not taken").
+    [TestCase(1.25, 60, 100, 0.1, 50, 47, true, true, TestName = "A_late_valve_on_a_module_that_takes_the_values_keeps_them_balance_lag_100")]
+    [TestCase(1.25, 100, 100, 0.1, 50, 47, true, true, TestName = "A_late_valve_on_a_module_that_takes_the_values_keeps_them_balance_dead_100")]
+    [TestCase(1.13, 100, 100, 0.025, 50, 47, true, true, TestName = "A_late_valve_on_a_module_that_takes_the_values_keeps_them_minimum_dead_100")]
+    [TestCase(1.25, 60, 60, 0.025, 50, 47, true, true, TestName = "A_late_valve_on_a_module_that_takes_the_values_keeps_them_minimum_dead_60")]
+    [TestCase(1.0, 100, 100, 0.025, 50, 47, false, true, TestName = "A_late_valve_on_a_module_that_takes_the_values_keeps_them_minimum_alone_dead_100")]
+    [TestCase(1.25, 100, 100, 0.1, 50, 47, true, true, false, TestName = "A_late_valve_on_an_older_firmware_still_leaves_the_sides_at_0")]
+    [TestCase(1.0, 100, 100, 0.025, 52, 47, false, true, false, TestName = "A_late_valve_on_an_older_firmware_still_leaves_a_sides_minimum_at_0")]
+    public async Task A_late_valve_is_judged_by_what_the_module_drives(double leftFaster, int deadMs, int lagMs, double noiseDeg,
+        int rightPwm, int leftPwm, bool balanceFound, bool extraFound, bool takesSides = true)
+    {
+        _fake.BreakawayRight = rightPwm;
+        _fake.BreakawayLeft = leftPwm;
+        _fake.DegPerSecPerPwm = 0.45;
+        _fake.RateAtBreakaway = 1.8;
+        _fake.MaxRate = 40;
+        _fake.RightRateScale = 1 / leftFaster;
+        _fake.DeadTimeMs = deadMs;
+        _fake.LagMs = lagMs;
+        _fake.NoiseDeg = noiseDeg;
+        _fake.TakesSides = takesSides;
+        _store.AutoSteer.ProportionalGain = 14;
+        _store.AutoSteer.MaxPwm = 89;
+        _store.AutoSteer.MinPwm = 44;
+        var step = CreateStep();
+
+        await RunAsync(step);
+
+        // Each value on its own (Sourcery on fork #652): one found and checked is not the other.
+        string balanceLine = _log.FirstOrDefault(l => l.Contains("left / right check at PWM")) ?? "";
+        string extraLine = _log.FirstOrDefault(l => l.Contains("left / right check, Minimum To Move")) ?? "";
+        Assert.Multiple(() =>
+        {
+            Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
+            Assert.That(balanceLine, balanceFound ? Is.Not.Empty : Is.Empty, "a balance found is checked");
+            if (takesSides)
+            {
+                Assert.That(step.FoundSideBalance != 0, Is.EqualTo(balanceFound), step.PhaseResult);
+                Assert.That(step.FoundSideMinExtra != 0, Is.EqualTo(extraFound), step.PhaseResult);
+                Assert.That(extraLine, extraFound ? Is.Not.Empty : Is.Empty, "a side's Minimum To Move found is checked");
+                Assert.That(step.PhaseResult, Does.Not.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+                Assert.That(step.PhaseResult, Does.Not.Contain("could not be checked"));
+                Assert.That(balanceLine + extraLine, Does.Not.Contain("not taken").And.Not.Contain("not checked"));
+                // The faster side driven at what the firmware gives it, read as such.
+                if (balanceFound)
+                    Assert.That(balanceLine, Does.Match(@"side at PWM (\d+) .*\(\1 with it"), balanceLine);
+            }
+            else
+            {
+                Assert.That((step.FoundSideBalance, step.FoundSideMinExtra), Is.EqualTo((0, 0)), step.PhaseResult);
+                Assert.That(step.PhaseResult, Does.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+                // Each value checked on its own, whatever the other's verdict (Sourcery on fork #652).
+                if (balanceFound)
+                    Assert.That(balanceLine, Does.Contain(": not taken"));
+                if (extraFound)
+                    Assert.That(extraLine, Does.Contain(": not taken"));
+            }
+        });
+    }
+
+    [Test]
+    public async Task A_module_whose_data_stops_coming_in_the_check_is_not_judged_on_its_last_reading()
+    {
+        // PGN 253 no longer comes while a side's Minimum To Move is checked (a link lost, a module restarting): the
+        // last reading stays in the app, and read again at every look it counted as many readings, here one with a
+        // PWM high enough to pass for the extra on a module that does not take it (Sourcery on fork #652). Each
+        // reading counts once: with too few the check says it could not be made, and the value found is kept, as
+        // a value the firmware did or did not take is never read from a module that has gone quiet.
+        _fake.BreakawayRight = 52;
+        _fake.BreakawayLeft = 47;
+        _fake.DegPerSecPerPwm = 0.45;
+        _fake.RateAtBreakaway = 1.8;
+        _fake.MaxRate = 40;
+        _fake.TakesSides = false;
+        _store.AutoSteer.ProportionalGain = 14;
+        _store.AutoSteer.MaxPwm = 89;
+        _store.AutoSteer.MinPwm = 44;
+        var step = CreateStep();
+        long stamp = 0;
+        bool Silent() => step.PhaseDescription.StartsWith("Left / right", StringComparison.Ordinal)
+            && _fake.SidesSent.Count > 0 && _fake.SidesSent[^1].Extra != 0 && _fake.Steering;
+        AgOpenWeb.Models.SteerModuleData? last = null;
+        step.ReadModuleArrival = () => Silent() ? (stamp, 0) : (++stamp, 0);
+        step.ReadModuleData = () =>
+        {
+            if (!Silent()) { last = null; return _fake.Read(); }
+            return last ??= _fake.Read() with { PwmDisplay = 60, SteerSwitchActive = false };
+        };
+
+        await RunAsync(step);
+
+        string extraLine = _log.FirstOrDefault(l => l.Contains("left / right check, Minimum To Move")) ?? "";
+        Assert.Multiple(() =>
+        {
+            Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
+            Assert.That(extraLine, Does.Contain(": not checked (too few readings of the module"), string.Join("\n", _log));
+            Assert.That(step.PhaseResult, Does.Contain("could not be checked"));
+            Assert.That(step.PhaseResult, Does.Not.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+            Assert.That(step.FoundSideMinExtra, Is.Not.EqualTo(0), "the value found is kept");
+        });
+        // The record says it could not be checked, not that the value was refused (Sourcery on fork #652).
+        var r = _store.Calibrations.Latest(CalibrationKinds.TuneSteering)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(r.Get("sidesFound"), Is.EqualTo(1));
+            Assert.That(r.Get("sideMinExtraMeasured"), Is.EqualTo(step.FoundSideMinExtra));
+            Assert.That(r.Get("sideCheckMinVerdict"), Is.EqualTo((int)TuneSteeringStepViewModel.SideCheck.NotChecked));
+            Assert.That(r.Get("sideCheckMinTaken"), Is.Null, "unknown is not a refusal");
+            Assert.That(r.Get("sidesTaken"), Is.Null);
+        });
+    }
+
     [Test]
     public async Task A_balance_the_module_does_not_take_leaves_a_max_limit_for_the_two_sides_together()
     {
@@ -371,10 +489,11 @@ public class SteerWizardTuneTests
     }
 
     [Test]
-    public async Task A_module_that_takes_the_balance_and_not_a_sides_minimum_to_move_gets_neither()
+    public async Task A_module_that_takes_the_balance_and_not_a_sides_minimum_to_move_keeps_only_the_balance()
     {
         // Each value found is checked on its own (Sourcery on fork #407): with both found, only the
-        // balance was checked, and a side's Minimum To Move the module ignores was kept.
+        // balance was checked, and a side's Minimum To Move the module ignores was kept. Each is kept or
+        // left out by its own check (Sourcery on fork #652): the balance the module takes was lost with it.
         _fake.BreakawayRight = 40;
         _fake.BreakawayLeft = 58;
         _fake.RightRateScale = 1.5;
@@ -386,17 +505,22 @@ public class SteerWizardTuneTests
         Assert.Multiple(() =>
         {
             Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
-            Assert.That((step.FoundSideBalance, step.FoundSideMinExtra), Is.EqualTo((0, 0)), step.PhaseResult);
-            Assert.That(step.PhaseResult, Does.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+            Assert.That(step.FoundSideBalance, Is.Not.EqualTo(0), step.PhaseResult);
+            Assert.That(step.FoundSideMinExtra, Is.EqualTo(0), step.PhaseResult);
+            Assert.That(step.PhaseResult, Does.Contain("The module did not take the left side's own Minimum To Move, so it stays at 0; Slow the Faster Side is kept."));
+            Assert.That(step.PhaseResult, Does.Not.Contain(TuneSteeringStepViewModel.OldFirmwareText));
             Assert.That(_log.Any(l => l.Contains("left / right check at PWM") && !l.Contains("not taken")), Is.True, "the balance taken");
             Assert.That(_log.Any(l => l.Contains("left / right check, Minimum To Move") && l.Contains("not taken")), Is.True, "the side's minimum not taken");
+            Assert.That(_log.Any(l => l.Contains("Max Limit judged again")), Is.False, "the balance kept, the Max Limit as judged with it");
         });
     }
 
     [Test]
-    public async Task A_module_that_takes_a_sides_minimum_to_move_and_not_the_balance_gets_neither()
+    public async Task A_module_that_takes_a_sides_minimum_to_move_and_not_the_balance_keeps_only_its_minimum()
     {
-        // The other way round (Sourcery on fork #464): the balance is checked on its own too.
+        // The other way round (Sourcery on fork #464): the balance is checked on its own too. The side's
+        // Minimum To Move is checked after a balance not taken, and kept when taken (Sourcery on fork #652):
+        // it was not checked, and left out with the balance.
         _fake.BreakawayRight = 40;
         _fake.BreakawayLeft = 58;
         _fake.RightRateScale = 1.5;
@@ -408,10 +532,60 @@ public class SteerWizardTuneTests
         Assert.Multiple(() =>
         {
             Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
-            Assert.That((step.FoundSideBalance, step.FoundSideMinExtra), Is.EqualTo((0, 0)), step.PhaseResult);
-            Assert.That(step.PhaseResult, Does.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+            Assert.That(step.FoundSideBalance, Is.EqualTo(0), step.PhaseResult);
+            Assert.That(step.FoundSideMinExtra, Is.Not.EqualTo(0), step.PhaseResult);
+            Assert.That(step.PhaseResult, Does.Contain("The module did not take Slow the Faster Side, so it stays at 0; the left side's own Minimum To Move is kept."));
+            Assert.That(step.PhaseResult, Does.Not.Contain(TuneSteeringStepViewModel.OldFirmwareText));
             Assert.That(_log.Any(l => l.Contains("left / right check at PWM") && l.Contains("not taken")), Is.True, "the balance not taken");
+            Assert.That(_log.Any(l => l.Contains("left / right check, Minimum To Move") && !l.Contains("not taken")), Is.True, "the side's minimum taken");
+            Assert.That(_log.Any(l => l.Contains("Max Limit judged again by the mean of the two sides")), Is.True, "no balance: the Max Limit of both");
         });
+    }
+
+    [Test]
+    public async Task A_module_that_reads_the_left_right_values_the_other_way_round_is_not_said_to_lack_them()
+    {
+        // A firmware that lowers the slower side and adds the extra to the other side drove as if it did not know
+        // the values, on the side they are for, and the result said to update the firmware (Sourcery on fork #652).
+        // Both are still left out (steered on, they would make the sides further apart), as driven otherwise.
+        _fake.BreakawayRight = 40;
+        _fake.BreakawayLeft = 58;
+        _fake.RightRateScale = 1.5;
+        _fake.SidesReversed = true;
+        var step = CreateStep();
+
+        await RunAsync(step);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
+            Assert.That((step.FoundSideBalance, step.FoundSideMinExtra), Is.EqualTo((0, 0)), step.PhaseResult);
+            Assert.That(step.PhaseResult, Does.Contain(TuneSteeringStepViewModel.OtherFirmwareText));
+            Assert.That(step.PhaseResult, Does.Not.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+            Assert.That(_log.Any(l => l.Contains("left / right check at PWM") && l.Contains("the slower side was driven")), Is.True, "the balance on the other side");
+            Assert.That(_log.Any(l => l.Contains("the same looked for on the right side") && l.Contains("the extra is there")), Is.True,
+                "the side's minimum found on the other side: " + string.Join(" | ", _log.Where(l => l.Contains("left / right check"))));
+            var r = _store.Calibrations.Latest(CalibrationKinds.TuneSteering)!;
+            Assert.That((r.Get("sideCheckBalanceVerdict"), r.Get("sideCheckMinVerdict")), Is.EqualTo(((double?)2, (double?)2)));
+        });
+    }
+
+    [Test]
+    public async Task An_older_firmware_is_looked_at_on_the_other_side_too_and_still_said_not_to_know_them()
+    {
+        // The look on the other side finds nothing there either: the firmware does not know the values.
+        _fake.BreakawayRight = 40;
+        _fake.BreakawayLeft = 58;
+        _fake.RightRateScale = 1.5;
+        _fake.TakesSides = false;
+        var step = CreateStep();
+
+        await RunAsync(step);
+
+        Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
+        Assert.That(step.PhaseResult, Does.Contain(TuneSteeringStepViewModel.OldFirmwareText));
+        Assert.That(_log.Any(l => l.Contains("the same looked for on the right side") && !l.Contains("the extra is there") && !l.Contains("(not read)")), Is.True,
+            "read on the other side, and not there: " + string.Join(" | ", _log.Where(l => l.Contains("left / right check"))));
     }
 
     [Test]
@@ -433,6 +607,9 @@ public class SteerWizardTuneTests
         Assert.That(sent, Is.Not.Empty);
         Assert.That(sent.First(p => p.Balance != 0).Extra, Is.EqualTo(0), "the balance checked alone: " + string.Join(", ", sent));
         Assert.That(sent.First(p => p.Extra != 0).Balance, Is.EqualTo(0), "the side's minimum checked alone: " + string.Join(", ", sent));
+        var r = _store.Calibrations.Latest(CalibrationKinds.TuneSteering)!;
+        Assert.That((r.Get("sidesFound"), r.Get("sidesTaken")), Is.EqualTo(((double?)1, (double?)1)), "found, and each one taken");
+        Assert.That((r.Get("sideCheckBalanceVerdict"), r.Get("sideCheckMinVerdict")), Is.EqualTo(((double?)0, (double?)0)));
     }
 
     [Test]
@@ -563,10 +740,13 @@ public class SteerWizardTuneTests
         await RunAsync(step);
 
         Assert.That(step.Stage, Is.EqualTo(TuneStage.Result), step.PhaseResult);
-        // 18°/s is reached at 50 + 18 / 0.3 = 110; 90 % of it, 16.2°/s, at 104 to 110 read between the levels. The levels
-        // above only heat the valve's coil, so the knee is taken, not a PWM near the top.
-        Assert.That(step.FoundMaxPwm, Is.InRange(98, 115), step.PhaseResult);
-        Assert.That(step.FoundWheelSpeed, Is.InRange(15.0, 17.5), step.PhaseResult);
+        // 18°/s is reached at 50 + 18 / 0.3 = 110; 90 % of it, 16.2°/s, read between the levels measured (10.1°/s at 82,
+        // 16.4°/s at 103, 18°/s at 129) is at 103. The levels above only heat the valve's coil, so the knee is taken, not
+        // a PWM near the top, and never one under 90 % of the top: the level before the knee, or a PWM rounded down to
+        // 102, turn the wheels slower (Sourcery on fork #275).
+        Assert.That(step.FoundMaxPwm, Is.InRange(103, 110), step.PhaseResult);
+        Assert.That(step.FoundWheelSpeed, Is.GreaterThanOrEqualTo(TuneSteeringStepViewModel.KneeShare * 18).And.LessThanOrEqualTo(18),
+            step.PhaseResult);
         Assert.That(step.PhaseResult, Does.Contain("the wheels turn hardly any faster"));
     }
 
@@ -697,6 +877,23 @@ public class SteerWizardTuneTests
     }
 
     [Test]
+    public async Task A_max_limit_under_the_modules_lowest_is_said_before_anything_moves()
+    {
+        // PGN 252 sends Max Limit at 50 or more whatever it is set to, so the test's cap of 40 was not the module's: the
+        // speeds measured under it and the limit found were for a PWM the module never drove at (Sourcery on fork #275).
+        _store.AutoSteer.MaxPwm = 40;
+        var step = CreateStep();
+        await step.RunStopCheckAsync();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(step.Stage, Is.EqualTo(TuneStage.Idle));
+            Assert.That(step.PhaseResult, Does.Contain("Max Limit is 40, and the module is sent at least 50"));
+            Assert.That(_fake.FreeDriveOn, Is.False, "the module was never asked to hold the wheels");
+        });
+    }
+
+    [Test]
     public async Task Turn_counts_at_0_do_not_stop_the_test_when_a_pressure_sensor_sets_the_trip_point()
     {
         // The module is sent one trip byte: the pressure sensor's when it is on, whatever the turn
@@ -811,6 +1008,38 @@ public class SteerWizardTuneTests
         Assert.That(stopped, Is.GreaterThanOrEqualTo(0), string.Join("\n", _log));
         Assert.That(_log[stopped + 1], Does.EndWith("Measured before it stopped:"));
         Assert.That(_log.Skip(stopped + 2).Count(l => l.Contains("first movement ")), Is.EqualTo(2), "both sides were measured by then");
+    }
+
+    [Test]
+    public async Task A_run_stopped_while_the_Max_Limit_is_measured_keeps_the_sides_extra_minimum_to_move()
+    {
+        // Sourcery on fork #652: the side's extra Minimum To Move needs only the two first movements, and was kept
+        // only after the Max Limit had been measured, the first movements at the run's end: a run stopped there lost
+        // all three.
+        _fake.BreakawayRight = 40;
+        _fake.BreakawayLeft = 58;
+        bool pressed = false;
+        int loops = 0;
+        var step = await RunWithAsync((f, s) =>
+        {
+            if (pressed || !s.PhaseDescription.StartsWith("Max Limit", StringComparison.Ordinal) || !f.Steering || ++loops < 40) return;
+            pressed = true;
+            s.StopTestCommand.Execute(null);
+        });
+        Assume.That(pressed, Is.True, "the run reached Max Limit");
+
+        var r = _store.Calibrations.Latest(CalibrationKinds.TuneSteering)!;
+        double? right = r.Get("rightFirstMovementPwm"), left = r.Get("leftFirstMovementPwm");
+        Assert.That((right, left), Is.Not.EqualTo(((double?)null, (double?)null)), "each side's first movement kept");
+        int extra = TuneSteeringStepViewModel.SideExtraFor((int)right!.Value, (int)left!.Value);
+        Assume.That(extra, Is.Not.EqualTo(0), $"the sides start apart: {right} right, {left} left");
+        Assert.Multiple(() =>
+        {
+            Assert.That(r.Outcome, Is.EqualTo(CalibrationOutcomes.Stopped));
+            Assert.That(r.Get("sideMinExtraMeasured"), Is.EqualTo(extra));
+            Assert.That(r.Get("sidesFound"), Is.EqualTo(1));
+            Assert.That(r.Get("sideBalanceMeasured"), Is.Null, "the balance needs the Max Limit's levels");
+        });
     }
 
     [Test]
@@ -1149,6 +1378,37 @@ public class SteerWizardTuneTests
         Assert.That(TuneSteeringStepViewModel.StopKindFor(b), Is.EqualTo(TuneStopKind.Switch));
     }
 
+    // The module reads every sensor against one trip point, the pressure sensor's when it is on
+    // (PgnBuilder.SensorTripByte): a current sensor set to trip beside a pressure sensor at 0 never
+    // lets go, and the step waited for it until it gave up (Sourcery on the review copy of official #765).
+    [Test]
+    public void A_current_sensor_beside_a_pressure_sensor_with_no_trip_point_is_no_stop_at_the_wheel()
+    {
+        var a = new AutoSteerConfig { ExternalEnable = 0, PressureSensorEnabled = true, PressureTripPoint = 0,
+            CurrentSensorEnabled = true, CurrentTripPoint = 40 };
+        Assert.That(TuneSteeringStepViewModel.StopKindFor(a), Is.EqualTo(TuneStopKind.Screen));
+        a.PressureSensorEnabled = false;
+        Assert.That(TuneSteeringStepViewModel.StopKindFor(a), Is.EqualTo(TuneStopKind.Sensor), "the current sensor alone, at 40 %");
+        a.PressureSensorEnabled = true;
+        a.PressureTripPoint = 30;
+        Assert.That(TuneSteeringStepViewModel.StopKindFor(a), Is.EqualTo(TuneStopKind.Sensor), "both read against the pressure's 30 %");
+        var t = new AutoSteerConfig { ExternalEnable = 0, TurnSensorEnabled = true, PressureSensorEnabled = true, PressureTripPoint = 0 };
+        Assert.That(TuneSteeringStepViewModel.StopKindFor(t), Is.EqualTo(TuneStopKind.Sensor), "a turn sensor counts up to 255 at most");
+    }
+
+    // Judged by the trip point set, not by the byte it is sent as (Sourcery on fork #642): every trip point
+    // from 1 to 99 % is a stop, whichever sensor it is.
+    [TestCase(true, 1)]
+    [TestCase(true, 99)]
+    [TestCase(false, 1)]
+    [TestCase(false, 99)]
+    public void Every_trip_point_set_is_a_stop_at_the_wheel(bool pressure, int percent)
+    {
+        var a = new AutoSteerConfig { ExternalEnable = 0, PressureSensorEnabled = pressure, CurrentSensorEnabled = !pressure };
+        if (pressure) a.PressureTripPoint = percent; else a.CurrentTripPoint = percent;
+        Assert.That(TuneSteeringStepViewModel.StopKindFor(a), Is.EqualTo(TuneStopKind.Sensor));
+    }
+
     [Test]
     public async Task Leaving_the_step_in_the_middle_stops_it()
     {
@@ -1268,6 +1528,177 @@ public class SteerWizardTuneTests
         Assert.That(SteerTuneMath.SideMin(25, 10, false), Is.EqualTo(25));
         Assert.That(SteerTuneMath.SidePct(-20, false), Is.EqualTo(80));
         Assert.That(SteerTuneMath.SidePct(-20, true), Is.EqualTo(100));
+    }
+
+    [Test]
+    public void The_pwm_a_run_drove_at_is_its_limit_read_twice()
+    {
+        // A run: the module not yet driving, then at its limit (84) before the wheels get going, then less as
+        // they catch up with the set point (most of the run), a lone 89 (a packet come late, from another
+        // moment), and let go. Its median (66) and its upper quartile (70) are both under the limit.
+        var run = new List<int> { 0, 12, 84, 84, 84, 70, 66, 66, 66, 66, 66, 66, 89, 66, 66, 30, 0 };
+        Assert.That(SteerTuneMath.DrivenPwm(run), Is.EqualTo(84));
+        Assert.That(SteerTuneMath.DrivenPwm(new List<int> { 50, 60, 70 }), Is.EqualTo(-1), "no value read twice: nothing read");
+        Assert.That(SteerTuneMath.DrivenPwm(new List<int>()), Is.EqualTo(-1));
+        Assert.That(SteerTuneMath.DrivenPwm(new List<int> { 0, 12, 0, 30 }), Is.EqualTo(0), "0 read twice: the side was not driven");
+    }
+
+    [Test]
+    public void The_balance_is_taken_when_the_faster_side_is_driven_at_its_share()
+    {
+        static TuneSteeringStepViewModel.SideCheck Judge(int fast, int slow, int min, int balance, bool danfoss = false) =>
+            TuneSteeringStepViewModel.JudgeBalance(fast, slow, min, balance, danfoss).Verdict;
+        const TuneSteeringStepViewModel.SideCheck Taken = TuneSteeringStepViewModel.SideCheck.Taken,
+            NotTaken = TuneSteeringStepViewModel.SideCheck.NotTaken, Other = TuneSteeringStepViewModel.SideCheck.Other,
+            NotChecked = TuneSteeringStepViewModel.SideCheck.NotChecked;
+        // Minimum To Move 46, Max Limit 89, balance left 11: the left side at 46 + 43 x 0.89 = 84.
+        Assert.That(Judge(84, 89, 46, -11), Is.EqualTo(Taken), "the firmware takes it");
+        Assert.That(Judge(89, 89, 46, -11), Is.EqualTo(NotTaken), "an older firmware drives both sides alike");
+        Assert.That(Judge(88, 89, 46, -11), Is.EqualTo(NotTaken), "under halfway: not the balance");
+        // Lowered much more than the balance lowers it, or not driven at all, is not the balance either
+        // (Sourcery on fork #652): not said to be an older firmware.
+        Assert.That(Judge(81, 89, 46, -11), Is.EqualTo(Other), "8 lower where the balance lowers it by 4.7");
+        Assert.That(Judge(46, 89, 46, -11), Is.EqualTo(Other), "the faster side not driven above Minimum To Move");
+        Assert.That(Judge(30, 89, 46, -11), Is.EqualTo(Other));
+        // The slower side lowered instead: a firmware that reads the sides the other way round, not one that does
+        // not know the balance (Sourcery on fork #652).
+        Assert.That(Judge(89, 84, 46, -11), Is.EqualTo(Other), "the other side 5 lower, where the balance lowers this one by 4.2");
+        Assert.That(TuneSteeringStepViewModel.JudgeBalance(89, 84, 46, -11, false).Why, Does.Contain("the slower side was driven 5 PWM lower"));
+        Assert.That(Judge(90, 89, 46, -11), Is.EqualTo(NotTaken), "1 the other way is within what the readings read off");
+        // A soft start in the module lowers both sides alike: judged against the slower side, not the Max Limit.
+        Assert.That(Judge(70, 70, 46, -11), Is.EqualTo(NotTaken));
+        Assert.That(Judge(67, 70, 46, -11), Is.EqualTo(Taken));
+        Assert.That(Judge(0, 0, 46, -11), Is.EqualTo(NotChecked), "nothing read shows nothing");
+        Assert.That(Judge(-1, 89, 46, -11), Is.EqualTo(NotChecked), "the faster side not read twice");
+        // The faster side read at 0 with the slower side driven: not driven, which no balance does (Sourcery on
+        // fork #652): the balance found is left out, not kept as one the readings could not tell about.
+        Assert.That(Judge(0, 89, 46, -11), Is.EqualTo(Other), "the faster side read at 0");
+        Assert.That(TuneSteeringStepViewModel.JudgeBalance(0, 89, 46, -11, false).Why, Does.Contain("not driven (PWM 0)"));
+        Assert.That(Judge(0, 51, 46, -11), Is.EqualTo(Other), "however small the balance's lowering");
+        // A Max Limit just above Minimum To Move: balance left 11 lowers the faster side by 0.5 PWM, which the
+        // firmware rounds away. What the module drives can't show it either way.
+        Assert.That(Judge(51, 51, 46, -11), Is.EqualTo(NotChecked));
+        // A Danfoss valve's display is the drive to within 3 PWM: 4.7 lower can't be told from both alike, 14 can.
+        Assert.That(Judge(84, 88, 46, -11, danfoss: true), Is.EqualTo(NotChecked));
+        Assert.That(Judge(88, 88, 46, -11, danfoss: true), Is.EqualTo(NotChecked));
+        Assert.That(Judge(162, 176, 46, -11, danfoss: true), Is.EqualTo(Taken), "130 above Minimum To Move: 14.3 lower");
+        Assert.That(Judge(176, 176, 46, -11, danfoss: true), Is.EqualTo(NotTaken));
+        Assert.That(TuneSteeringStepViewModel.JudgeBalance(84, 88, 46, -11, true).Why, Does.Contain("Danfoss"));
+    }
+
+    [Test]
+    public void A_check_that_could_not_tell_is_not_recorded_as_a_value_refused()
+    {
+        // Sourcery on fork #652: a check not made (too few readings, a change the display can't show) keeps the value
+        // found, so the history must not say it was refused: sidesTaken is left out then, unless another was refused.
+        static (TuneSteeringStepViewModel.SideCheck, string)? V(TuneSteeringStepViewModel.SideCheck v) => (v, "");
+        const TuneSteeringStepViewModel.SideCheck Taken = TuneSteeringStepViewModel.SideCheck.Taken,
+            NotTaken = TuneSteeringStepViewModel.SideCheck.NotTaken, Other = TuneSteeringStepViewModel.SideCheck.Other,
+            NotChecked = TuneSteeringStepViewModel.SideCheck.NotChecked;
+        Assert.Multiple(() =>
+        {
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(null, null), Is.Null, "nothing found, nothing checked");
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(V(Taken), null), Is.True);
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(V(Taken), V(Taken)), Is.True);
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(V(NotChecked), null), Is.Null, "unknown is not a refusal");
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(V(Taken), V(NotChecked)), Is.Null);
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(null, V(NotTaken)), Is.False);
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(V(NotChecked), V(Other)), Is.False, "one refused is a refusal");
+            Assert.That(TuneSteeringStepViewModel.SidesTaken(V(Taken), V(NotTaken)), Is.False);
+        });
+    }
+
+    [Test]
+    public void The_extra_minimum_to_move_is_taken_from_halfway_and_not_checked_under_what_the_display_shows()
+    {
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(49, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Taken));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(45, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.NotTaken));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(null, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.NotChecked),
+            "too few readings: not said to be an older firmware");
+        // A Danfoss valve's display: 4 more is within what it reads off, 10 more is not.
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(45, 45, 4, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.NotChecked));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(53, 45, 10, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Taken));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(48, 45, 10, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.NotTaken));
+        // Driven with much more than the extra adds is not the extra either (Sourcery on fork #652): up to one and
+        // a half times it and the reading's own error above the setting.
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(51, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Taken));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(52, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Other));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(60, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Other));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(60, 45, 4, false).Why, Does.Contain("15 above the setting, where the extra adds 4"));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(63, 45, 10, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Taken));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(64, 45, 10, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Other));
+        // Taken off that side, half the extra or more under the setting: a firmware that reads the sides the other
+        // way round (Sourcery on fork #652), not an older one.
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(41, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Other));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(41, 45, 4, false).Why, Does.Contain("4 under the setting, where the extra adds 4"));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(44, 45, 4, false).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.NotTaken));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(40, 45, 10, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.Other));
+        Assert.That(TuneSteeringStepViewModel.JudgeMinExtra(41, 45, 10, true).Verdict, Is.EqualTo(TuneSteeringStepViewModel.SideCheck.NotTaken));
+    }
+
+    [Test]
+    public void The_notes_say_which_left_right_value_is_left_out_and_which_kept()
+    {
+        const TuneSteeringStepViewModel.SideCheck Taken = TuneSteeringStepViewModel.SideCheck.Taken,
+            NotTaken = TuneSteeringStepViewModel.SideCheck.NotTaken, Other = TuneSteeringStepViewModel.SideCheck.Other,
+            NotChecked = TuneSteeringStepViewModel.SideCheck.NotChecked;
+        static List<string> Notes(int balance, TuneSteeringStepViewModel.SideCheck? b, int extra, TuneSteeringStepViewModel.SideCheck? e) =>
+            TuneSteeringStepViewModel.SidesNotes(balance, b is { } bv ? (bv, "why b") : null, extra, e is { } ev ? (ev, "why e") : null);
+
+        Assert.That(Notes(0, null, 0, null), Is.Empty, "nothing found, nothing said");
+        Assert.That(Notes(-11, Taken, 3, Taken), Is.Empty);
+        Assert.That(Notes(-11, NotTaken, 3, NotTaken), Is.EqualTo(new[] { TuneSteeringStepViewModel.OldFirmwareText }));
+        Assert.That(Notes(-11, NotTaken, 0, null), Is.EqualTo(new[] { TuneSteeringStepViewModel.OldFirmwareText }));
+        Assert.That(Notes(-11, Other, 3, NotTaken), Is.EqualTo(new[] { TuneSteeringStepViewModel.OtherFirmwareText }));
+        Assert.That(Notes(0, null, -3, Other), Is.EqualTo(new[] { TuneSteeringStepViewModel.OtherFirmwareText }));
+        Assert.That(Notes(-11, Taken, -3, Other).Single(), Does.StartWith(
+            "The module drove with the left side's own Minimum To Move differently from the firmware it is made for (AiO_WEB of 30 Nov 2026), so it stays at 0; Slow the Faster Side is kept."));
+        Assert.That(Notes(-11, NotChecked, 3, NotTaken), Is.EqualTo(new[]
+        {
+            TuneSteeringStepViewModel.PartlyTakenText("the right side's own Minimum To Move", NotTaken, "Slow the Faster Side"),
+            TuneSteeringStepViewModel.NotCheckedText("why b", "Slow the Faster Side"),
+        }));
+        Assert.That(Notes(-11, NotChecked, 3, NotChecked), Is.EqualTo(new[] { TuneSteeringStepViewModel.NotCheckedText("why b; why e") }));
+        Assert.That(Notes(-11, Taken, 3, NotChecked).Single(), Does.StartWith("The right side's own Minimum To Move could not be checked (why e), so it is kept as found."));
+    }
+
+    [Test]
+    public void A_sample_reads_the_modules_data_and_the_time_it_came_as_one()
+    {
+        // Read one after the other, a PGN 253 coming between the data and its time paired the last reading's PWM
+        // with the next one's stamp, and the check counted that PWM as the next reading (Sourcery on fork #652).
+        // The step reads them as one from the service.
+        // Its age is by the monotonic stamp it came off its socket with, not the time of day: here the time of
+        // day says it came an hour from now (a clock set back since), which read as just come (Sourcery on fork #652).
+        var at = DateTime.UtcNow.AddHours(1);
+        long received = System.Diagnostics.Stopwatch.GetTimestamp() - System.Diagnostics.Stopwatch.Frequency / 5; // 200 ms ago
+        var read = new AgOpenWeb.Models.SteerModuleData(1.5, 0, 0, false, false, false, false, 61);
+        _autoSteer.LastSteerReading.Returns((read, at, received));
+        _autoSteer.LastSteerData.Returns(read with { PwmDisplay = 62 });
+        _autoSteer.LastSteerDataUtc.Returns(at.AddMilliseconds(10));
+        var step = new TuneSteeringStepViewModel(_configService, new InlineUiDispatcher(), _autoSteer);
+
+        var (data, stamp, ageMs) = step.ReadModule();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((data.PwmDisplay, stamp), Is.EqualTo(((byte)61, received)));
+            Assert.That(ageMs, Is.InRange(200.0, 2000.0), "200 ms old, whatever the time of day says");
+        });
+    }
+
+    [Test]
+    public void The_minimum_to_move_the_module_drove_with_is_its_pwm_less_gain_times_error()
+    {
+        // Gain 2: the PWM is the whole part of 2 x error plus the side's Minimum To Move (48 here).
+        var held = new List<(double, int)> { (0.75, 49), (0.74, 49), (0.76, 49), (0.71, 49), (0.75, 49) };
+        Assert.That(SteerTuneMath.MinToMoveSeen(held, 2, 1.5), Is.EqualTo(48));
+        // Wheels that moved on towards the set point: the module drives less, the minimum is the same.
+        var moving = new List<(double, int)> { (0.75, 49), (0.6, 49), (0.52, 49), (1.1, 50), (1.0, 50) };
+        Assert.That(SteerTuneMath.MinToMoveSeen(moving, 2, 1.5), Is.EqualTo(48));
+        // Under gain x error 1 the firmware asks nothing; past the set point, or no PWM, is not read.
+        var none = new List<(double, int)> { (0.4, 0), (-0.2, 46), (0.3, 49), (0.75, 0) };
+        Assert.That(SteerTuneMath.MinToMoveSeen(none, 2, 1.5), Is.Null);
     }
 
     [Test]
@@ -1444,6 +1875,10 @@ public class SteerWizardTuneTests
             Assert.That(found.Tables["wheelSpeed"].Rows, Is.Not.Empty);
             Assert.That(found.Tables["gains"].Rows.Select(r => r[0]), Does.Contain((double)step.FoundKp));
             Assert.That(found.Notes, Has.Some.StartsWith("first movement right: PWM"));
+            // Both sides alike here: no left / right value found, so none checked or said taken (Sourcery on fork #652).
+            Assert.That((step.FoundSideBalance, step.FoundSideMinExtra), Is.EqualTo((0, 0)));
+            Assert.That(found.Get("sidesFound"), Is.EqualTo(0));
+            Assert.That(found.Get("sidesTaken"), Is.Null);
         });
 
         step.AcceptCommand.Execute(null);
@@ -1490,6 +1925,69 @@ public class SteerWizardTuneTests
         Assert.That(_store.Calibrations.Records, Has.Count.EqualTo(1), "one record a run");
     }
 
+    [TestCase(true, TestName = "A_run_stopped_in_the_left_right_check_keeps_what_it_had_read(balance)")]
+    [TestCase(false, TestName = "A_run_stopped_in_the_left_right_check_keeps_what_it_had_read(minimum to move)")]
+    public async Task A_run_stopped_in_the_left_right_check_keeps_what_it_had_read(bool balance)
+    {
+        // Sourcery on fork #652: a check stopped part way (Stop, a kickout, the screen gone) kept nothing of the
+        // module's PWM it had read; a check that ends keeps it, and every value a calibration measures is kept.
+        if (balance)
+        {
+            _fake.BreakawayRight = _fake.BreakawayLeft = 40;
+            _fake.RightRateScale = 1.5;
+        }
+        else
+        {
+            _fake.BreakawayRight = 40;
+            _fake.BreakawayLeft = 58;
+        }
+        bool pressed = false;
+        int loops = 0;
+        var reported = new HashSet<int>(); // every PWM the module reported in the check
+        var step = await RunWithAsync((f, s) =>
+        {
+            if (pressed || !s.PhaseDescription.StartsWith("Left / right", StringComparison.Ordinal) || !f.Steering
+                || f.SidesSent.Count == 0 || (balance ? f.SidesSent[^1].Balance : f.SidesSent[^1].Extra) == 0) return;
+            reported.Add(Math.Abs(f.Pwm)); // PGN 253 shows the size of the drive
+            // The balance: well into its drives; the extra: into its hold, the set point held 0.75° off the wheels.
+            if (!balance && Math.Abs(Math.Abs(f.SetPoint - f.Angle) - TuneSteeringStepViewModel.SideCheckDeg) > 0.25) return;
+            if (++loops < (balance ? 60 : 14)) return;
+            pressed = true;
+            s.StopTestCommand.Execute(null);
+        });
+        Assume.That(pressed, Is.True, step.PhaseResult);
+
+        var r = _store.Calibrations.Latest(CalibrationKinds.TuneSteering)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(r.Outcome, Is.EqualTo(CalibrationOutcomes.Stopped));
+            Assert.That(r.Get("sideCheckStopped"), Is.EqualTo(1));
+            if (balance)
+            {
+                Assert.That(r.Get("sideCheckRightReadings")!.Value + r.Get("sideCheckLeftReadings")!.Value, Is.GreaterThan(0), "the module's readings counted");
+                // What the module drove at, as it reported it: each side a PWM it reported (or -1, none read twice yet),
+                // one of them read, never above the Max Limit checked at (Sourcery on fork #652: not a placeholder).
+                double pr = r.Get("sideCheckRightPwm")!.Value, pl = r.Get("sideCheckLeftPwm")!.Value;
+                Assert.That(Math.Max(pr, pl), Is.GreaterThan(0), "a PWM it drove at");
+                foreach (double p in new[] { pr, pl })
+                    Assert.That(p == -1 || (reported.Contains((int)p) && p <= r.Get("sideCheckPwm")), Is.True,
+                        $"{p} is a PWM the module reported ({string.Join(", ", reported.Order())}), at most {r.Get("sideCheckPwm")}");
+                Assert.That(r.Notes, Has.Some.Contains("left / right check at PWM").And.Contains("stopped part way"));
+            }
+            else
+            {
+                Assert.That(r.Get("sideCheckSamples"), Is.GreaterThan(0), "the module's readings counted");
+                // The module takes the extra here, so the Minimum To Move it drove that side with is the setting and
+                // the extra: worked out from its readings, not the -1 of none (Sourcery on fork #652).
+                Assert.That(r.Get("sideCheckMinSeen"),
+                    Is.EqualTo(r.Get("sideCheckMinWithout")!.Value + Math.Abs(r.Get("sideCheckMinExtra")!.Value)),
+                    string.Join(" | ", r.Notes));
+                Assert.That(r.Notes, Has.Some.Contains("left / right check, Minimum To Move").And.Contains("stopped part way"));
+            }
+            Assert.That(_store.Calibrations.Records, Has.Count.EqualTo(1), "one record a run");
+        });
+    }
+
     [Test]
     public async Task A_run_stopped_after_its_drives_keeps_how_late_the_steering_answered()
     {
@@ -1510,5 +2008,19 @@ public class SteerWizardTuneTests
         var r = _store.Calibrations.Latest(CalibrationKinds.TuneSteering)!;
         Assert.That(r.Outcome, Is.EqualTo(CalibrationOutcomes.Stopped));
         Assert.That(r.Get("reactionS"), Is.Not.Null.And.InRange(0.30, 0.40), "the Max Limit drives timed the steering before the stop");
+    }
+
+    [Test]
+    public async Task A_log_that_throws_never_leaves_the_stop_check_stuck()
+    {
+        // Sourcery on fork #287: the stop check's start is logged before its try, and a log that threw there left
+        // the step running with the stop check set: Start did nothing after it.
+        var step = CreateStep();
+        step.Log = _ => throw new InvalidOperationException("the log is full");
+        _fake.Script = f => { if (f.Steering && step.PhaseDescription.StartsWith("Stop check: switch", StringComparison.Ordinal)) f.SwitchOn = false; };
+
+        await step.RunStopCheckAsync();
+
+        Assert.That(step.Stage, Is.EqualTo(TuneStage.StopChecked), step.PhaseResult);
     }
 }

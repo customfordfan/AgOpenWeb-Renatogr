@@ -9,11 +9,121 @@ using System.Linq;
 using System.Threading.Tasks;
 using AgOpenWeb.Services.Interfaces;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace AgOpenWeb.RemoteWiring;
 
 public static partial class RemoteServerWiring
 {
+    /// <summary>A dialog already in front of the operator when the log is joined is written then: the start-up
+    /// recovery prompt is posted by the view model's constructor and runs before the server is wired, and its answer
+    /// was in the log with no dialog before it (Sourcery on fork #282). Fork only.</summary>
+    internal static void LogDialogAlreadyUp(AgOpenWeb.ViewModels.MainViewModel vm,
+        AgOpenWeb.Services.Logging.OperatorMessageLog log)
+    {
+        if (vm.State.UI.ActiveDialog == AgOpenWeb.Models.State.DialogType.Confirmation)
+            log.Dialog(vm.ConfirmationDialogTitle, vm.ConfirmationDialogMessage);
+        else if (vm.State.UI.ActiveDialog == AgOpenWeb.Models.State.DialogType.Error)
+            log.Dialog(vm.ErrorDialogTitle, vm.ErrorDialogMessage);
+    }
+
+    /// <summary>One of the Vehicle &amp; Tool picker's <c>profile.*</c> commands, as a screen sends it: the picker runs it
+    /// on the store with the container's <c>Profiles</c> log, where every pair it loads is written. What the operator
+    /// must be told, or null. A door of its own so a test goes through it with the log the wiring gives (Sourcery on
+    /// fork #598: the picker's test gave it a log itself, and would pass with the wiring giving none). Fork only.</summary>
+    internal static string? ApplyProfileCommand(IServiceProvider services, IConfigurationService configService,
+        string cmd, string arg)
+        => AgOpenWeb.Services.Profile.ProfilePicker.Apply(
+            services.GetRequiredService<AgOpenWeb.Models.Configuration.ConfigurationStore>(), configService, cmd, arg,
+            services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("Profiles"));
+
+    /// <summary>The implement GPS's own commands, before the wiring's switch (fork only): <c>implGps.rollZeroTurn</c>
+    /// (<c>start</c>, <c>second</c>, <c>cancel</c>) to its service, and a <c>config.set</c> of a setting the roll zero by
+    /// turning round goes by (the zero, <i>Antenna right of centre</i>, <i>Invert roll</i>) refused while it is under way,
+    /// from any screen (the page's own button waits too, but another screen, or a set sent before the run began, does
+    /// not): its end would put its own zero over the one set, or work the two ways out with different measures. True when
+    /// the command was taken here; <paramref name="refused"/> is what the operator is told. A door of its own so a test
+    /// goes through what a screen's command reaches (Sourcery on fork #651). On the host loop.</summary>
+    internal static bool ApplyImplementGpsCommand(AgOpenWeb.Services.Implement.ImplementGpsService implementGps,
+        string cmd, string arg, out string? refused)
+    {
+        refused = null;
+        switch (cmd)
+        {
+            // a `case`, as every command the page sends has one (CodePathContinuityTests.EveryClientCommand_HasAHostHandler)
+            case "implGps.rollZeroTurn":
+                implementGps.RollZeroTurn(arg);
+                return true;
+            case "config.set" when implementGps.RollZeroTurnUnderWay:
+            {
+                int ci = arg.IndexOf(':');
+                switch (ci > 0 ? arg[..ci] : "")
+                {
+                    case "conn.implementGpsRollZero":
+                    case "conn.implementGpsAntennaRight":
+                    case "conn.implementGpsRollInvert":
+                        refused = "Roll zero by turning round is under way: Cancel it to change the implement's roll or antenna settings.";
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The roll's commands as the page sends them (fork: one door, so the tests go through it, Sourcery on fork
+    /// #674): <c>roll.turnRound|...</c> (<see cref="ApplyTractorRollTurnCommand"/>) and <c>roll.zeroCalibrate</c>, Tools ›
+    /// Roll Correction's <i>Zero Roll</i> and Vehicle › Roll's <i>Zero Now</i>
+    /// (<see cref="AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService.ZeroNow"/>, which takes the level from the rolls
+    /// the fixes carried as sent, never from the roll a screen shows). What the operator is told (a toast), or null. Every
+    /// head registers the service (<c>BackendServices</c>); a backend without it (a rig's own) says so and changes nothing,
+    /// as it has no roll heard to take the level from (Sourcery on fork #674). On the host loop.</summary>
+    internal static string? ApplyRollCommand(IServiceProvider services,
+        AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn, string cmd, string arg)
+    {
+        switch (cmd)
+        {
+            case "roll.turnRound":
+                return ApplyTractorRollTurnCommand(turn, arg);
+            case "roll.zeroCalibrate":
+                if (turn != null) return turn.ZeroNow();
+                services.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()?.CreateLogger("RemoteServerWiring")
+                    .LogWarning("[Roll zero] Zero Now refused: this backend has no TractorRollTurnZeroService to hear the roll with");
+                return NoRollZeroService;
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>What Zero Roll says on a backend without the roll zero service (a rig's own).</summary>
+    internal const string NoRollZeroService = "Zero Roll is not available here: this AgOpenWeb hears no roll to take the level from. The roll zero is not changed.";
+
+    /// <summary>The Tractor Roll Zero card's commands (fork only; Tools › Roll Correction and Vehicle › Roll open it):
+    /// <c>roll.turnRound|watch</c> (the card open on the screen in control, sent about every second), <c>close</c>,
+    /// <c>start</c>, <c>second</c> and <c>cancel</c>, to the tractor's roll zero by turning round. What the operator is
+    /// told (a toast), or null; nothing without the service (a rig's backend). On the host loop.</summary>
+    internal static string? ApplyTractorRollTurnCommand(AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? turn,
+        string arg)
+    {
+        if (turn == null) return null;
+        switch (arg)
+        {
+            case "watch": turn.WatchCard(); return null;
+            case "close": turn.CloseCard(); return null;
+            case "start": return turn.Begin(AgOpenWeb.Services.AutoSteer.TractorRollTurnPlace.RollCard);
+            case "second": return turn.Second();
+            case "cancel": turn.Cancel(); return null;
+            default: return null;
+        }
+    }
+
+    /// <summary>The Status frame's tail for the Tractor Roll Zero card (fork only), from the service's view.</summary>
+    internal static AgOpenWeb.RemoteServer.TractorRollTurnDto TractorRollTurnDtoOf(
+        AgOpenWeb.Services.AutoSteer.TractorRollTurnView v)
+        => new((byte)v.Place, (byte)v.Step, v.FirstDeg, v.SecondsLeft, (byte)v.Checks, v.OffRoundDeg, v.AcrossM, v.AlongM);
+
     // A browser without control is an observer: it sees everything and changes nothing
     // (#397). Only these ids run for it; the hub handles control.*, diag.ping and diag.client itself.
     // Fail-closed: a new id needs control unless it is added here, and only a request
@@ -128,6 +238,7 @@ public static partial class RemoteServerWiring
             case "conn.implementGpsRollInvert": con.ImplementGpsRollInvert = B(); cfg.SaveAppSettings(); return;
             case "conn.implementGpsRollZero": if (D(out var igz)) { con.ImplementGpsRollZero = igz; cfg.SaveAppSettings(); } return;
             case "conn.implementGpsWorkSwitch": con.ImplementGpsWorkSwitch = B(); cfg.SaveAppSettings(); return;
+            case "conn.implementGpsSections": con.ImplementGpsSections = B(); cfg.SaveAppSettings(); return;
             case "conn.sendCorrectedPosition": con.SendCorrectedPosition = B(); cfg.SaveAppSettings(); return;
             case "conn.ntripEnabled": con.NtripEnabled = B(); cfg.SaveAppSettings(); return; // the VM connects / disconnects
             case "conn.ntripProfilePerField": con.NtripProfilePerField = B(); cfg.SaveAppSettings(); return; // the VM applies the mode
@@ -145,7 +256,9 @@ public static partial class RemoteServerWiring
             case "vehicle.color": if (uint.TryParse(val, System.Globalization.NumberStyles.HexNumber, inv, out var vcol)) veh.Color = vcol; return;
             // Dual wheels on the map: 0 single, 1 on the drive axle, 2 on both (fork only).
             case "vehicle.dualWheels": if (I(out var dw)) veh.DualWheels = dw; return;
-            // A tractor's tyres as written on them, "" for the picture's (fork only; VehicleToolLimits refuses the rest).
+            // The vehicle's tyres as written on them, "" for the picture's: a tractor's front and rear, a combine's drive
+            // (front) and steering (rear) wheels, an articulated tractor's front and rear half (fork only; VehicleToolLimits
+            // refuses the rest).
             case "vehicle.frontTyre": veh.FrontTyre = val; return;
             case "vehicle.rearTyre": veh.RearTyre = val; return;
             // A tractor's cab roof on the map, metres; 0 for the picture's (fork only).
@@ -207,6 +320,9 @@ public static partial class RemoteServerWiring
             // The largest angle a trailed implement makes with the tractor, degrees, where its drawbar touches a rear
             // tyre; 0 = no limit (ToolConfig.TrailingMaxAngle; fork only).
             case "tool.trailingMaxAngle": if (D(out var maxAngle)) tool.TrailingMaxAngle = maxAngle; return;
+            // The steer angle the implement needs in work, degrees + right, added while the work switch says in work
+            // (ToolConfig.SteerTrimInWork, SteerTrimService; fork only).
+            case "tool.steerTrimInWork": if (D(out var trim)) tool.SteerTrimInWork = trim; return;
             case "tool.workingPointFromHitch": if (D(out var t1)) tool.WorkingPointFromHitch = t1; return;
             case "tool.trailingHitchLength": if (D(out var t2)) tool.TrailingHitchLength = t2; return;
             case "tool.tankTrailingHitchLength": if (D(out var t3)) tool.TankTrailingHitchLength = t3; return;
@@ -270,6 +386,7 @@ public static partial class RemoteServerWiring
             // The teardrop U-turn where an obstacle stops the pass (fork only).
             case "uturn.teardrop": gd.UTurnTeardrop = B(); return;
             case "uturn.nearCrop": gd.UTurnNearCrop = B(); return;
+            case "uturn.maxTurnLength": if (D(out var u13)) gd.MaxTurnLength = u13; return;
             // --- Tram (ConfigStore.Guidance + Tram.TramWidth; saved with the tool profile, #330) ---
             case "tram.passes": if (I(out var tp)) gd.TramPasses = tp; return;
             case "tram.display": gd.TramDisplay = B(); return;
@@ -339,7 +456,7 @@ public static partial class RemoteServerWiring
             // Tab 4 — Gain / PWM
             case "autosteer.proportionalGain": if (I(out var a13)) { ast.ProportionalGain = a13; store.MarkChanged(); } return;
             case "autosteer.maxPwm": if (I(out var a14)) { ast.MaxPwm = a14; store.MarkChanged(); } return;
-            case "autosteer.minPwm": if (I(out var a15)) { ast.MinPwm = a15; store.MarkChanged(); } return;
+            case "autosteer.minPwm": if (I(out var a15)) { ast.MinPwm = Math.Clamp(a15, 1, AgOpenWeb.Models.Configuration.AutoSteerConfig.MaxLowerSideMinPwm); store.MarkChanged(); } return; // what PGN 252 sends (fork)
             // Fork: the left / right balance (PGN 251 bytes 10 and 11; the steer wizard's Tune the Wheel Response
             // finds them): each side's Minimum To Move sets MinPwm (the lower) and SideMinExtra (the difference)
             case "autosteer.sideBalance": if (I(out var aSb)) { ast.SideBalance = aSb; store.MarkChanged(); } return;
@@ -460,6 +577,8 @@ public static partial class RemoteServerWiring
         string GPs(string n) { var p = s?.GetType().GetProperty(n); return p?.GetValue(s)?.ToString() ?? ""; }
         int GPi(string n) { var p = s?.GetType().GetProperty(n); return p?.GetValue(s) is { } v ? System.Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture) : 0; }
         var sb = w.StatusBar;
+        // the Roll step's zero by turning round (fork only): none on another step, or without the service
+        var turn = (step as AgOpenWeb.ViewModels.Wizards.SteerWizard.RollCalibrationStepViewModel)?.TurnView;
         string phaseResult = GPs("PhaseResult");
         bool testActive = GPb("IsRecording") || GPb("IsMeasuring") || GPb("IsPhaseA1");
         return new AgOpenWeb.RemoteServer.WizardDto(
@@ -472,7 +591,9 @@ public static partial class RemoteServerWiring
             GP("Progress"), testActive,
             GPb("IsRtkFixed"), GPs("FixQualityLabel"), GP("Diameter"),
             GPs("RecordHint"), GPb("CanRecord"),
-            GPi("TestStage"), GP("TestChoice"));
+            GPi("TestStage"), GP("TestChoice"),
+            RollTurn: turn == null ? null : new AgOpenWeb.RemoteServer.WizardRollTurnDto((byte)turn.Step, turn.FirstDeg,
+                turn.SecondsLeft, (byte)turn.Checks, turn.OffRoundDeg, turn.AcrossM, turn.AlongM));
     }
 
     // Vehicle & Tool picker hub (Phase 9). Mirrors LoadVehicleToolDialogViewModel's
@@ -589,6 +710,31 @@ public static partial class RemoteServerWiring
         }
     }
 
+    /// <summary>
+    /// Fields and Jobs' Set on Job (fork): the job picked in the list gets the work type typed or picked in the Work
+    /// Type box (<c>field \t taskName \t workType</c>). A job started without one, or with the wrong one, had no way
+    /// to get another (a tester, 16 Dec 2026). The job service writes it; the jobs list is sent again as its folder
+    /// changed. Returns what the screen is told.
+    /// </summary>
+    internal static string ApplyJobWorkType(IJobService jobs, string arg)
+    {
+        // Three parts at most: a tab pasted into the work type stays in it (as a space, below), not cut off there.
+        var a = arg.Split('\t', 3);
+        string field = a.ElementAtOrDefault(0) ?? "", task = a.ElementAtOrDefault(1) ?? "";
+        var type = string.Join(' ', (a.ElementAtOrDefault(2) ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (type.Length == 0) return "Type or pick a work type first";
+        bool done;
+        try { done = jobs.SetWorkType(field, task, type); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                                       or System.Text.Json.JsonException or System.IO.InvalidDataException)
+        {
+            // The whole exception in the host's log, its message on the screen (a save or load that fails says why).
+            Console.WriteLine($"[Jobs] Work type of {OneLine(field)} / {OneLine(task)} not saved: {ex}");
+            return $"The work type of {task} could not be changed: {OneLine(ex.Message)}";
+        }
+        return done ? $"{task}: work type {type}" : $"The work type of {task} could not be changed";
+    }
+
     // Field Operations write-side. New Field uses the VM's create command directly
     // (name + current GPS); everything else drives the host-side Fields-and-Jobs VM
     // (EnsureRemoteStartWorkSession) which reuses MainViewModel's field/job orchestration.
@@ -683,11 +829,14 @@ public static partial class RemoteServerWiring
                 configService.SaveAppSettings();
                 return;
             case "app.bugReport": // arg = title \t description \t 1 to include the field's background image
+                                  //       \t 1 to add the day's logs not sent yet (a report for Renato, fork only)
             {
                 var t = arg.Split('\t');
                 var title = t.ElementAtOrDefault(0) ?? "";
                 var desc = t.ElementAtOrDefault(1) ?? "";
                 var withBackground = t.ElementAtOrDefault(2) == "1";
+                var dayLogs = t.ElementAtOrDefault(3) == "1" && store.ForkExtras.IsOn(AgOpenWeb.Models.ForkExtra.DayLogs)
+                    ? services.GetService<AgOpenWeb.Services.Logging.DayLogService>() : null;
                 var state = services.GetRequiredService<AgOpenWeb.Models.State.ApplicationState>();
                 state.BugReportStatus = "Creating bug report…";
                 BugReportRemote.NewReport(null);
@@ -737,7 +886,8 @@ public static partial class RemoteServerWiring
                         catch { /* the dump is written without it */ }
                         zip = AgOpenWeb.Services.DebugDumpService.WriteDump(snap,
                             additionalNotes: notes, outputDirectory: dir, filePrefix: "bugreport_" + slug,
-                            activeJobTaskName: job?.Task, includeBackgroundImage: withBackground, deviceInfo: device);
+                            activeJobTaskName: job?.Task, includeBackgroundImage: withBackground, deviceInfo: device,
+                            moreParts: dayLogs == null ? null : dayLogs.AddToReport);
                         status = "Saved: " + zip;
                     }
                     catch (Exception ex) { status = "Error: " + ex.Message; }
@@ -848,7 +998,8 @@ public static partial class RemoteServerWiring
     // a second or two, listed at once while the search goes on), then every address of the host's networks
     // (WebPageScanner), for the pages that announce nothing; a page the sweep found whose module the mDNS
     // question did not reach is asked for its name directly; a page found both ways is listed once.
-    // What was asked and who answered goes to the log (logs.txt in a bug report).
+    // What was asked and who answered goes to the log (logs.txt in a bug report). A search with a half
+    // that failed ends "partial", with what the rest found.
     private static async Task ScanWebPagesAsync(IUiDispatcher dispatcher,
         AgOpenWeb.Models.State.ApplicationState state, AgOpenWeb.Services.Interfaces.ILocalNetworkInfoProvider net,
         Microsoft.Extensions.Logging.ILogger? log)
@@ -861,8 +1012,17 @@ public static partial class RemoteServerWiring
             var (targets, networks) = AgOpenWeb.Services.Network.WebPageScanner.Targets(local);
             string nets = string.Join(", ", networks);
             state.Connections.WebPageScan = new AgOpenWeb.Models.WebPageScan(seq, "searching", nets, []);
+            // What this search found, only while it is the last one started: its answer is posted, and a
+            // search started before that ran (the press queued as this one ended) had its "searching"
+            // replaced by this older answer (Sourcery on fork #45 and #49).
+            void Show(string status, List<AgOpenWeb.Models.FoundWebPage> list) => dispatcher.Post(() =>
+            {
+                if (Volatile.Read(ref _webScanSeq) == seq)
+                    state.Connections.WebPageScan = new AgOpenWeb.Models.WebPageScan(seq, status, nets, list);
+            });
             var own = new HashSet<System.Net.IPAddress>(local.Select(a => a.Address));
             var pages = new List<AgOpenWeb.Models.FoundWebPage>();
+            bool whole = true;
             Action<string> note = line =>
             {
                 if (log != null) Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(log, "{Line}", line);
@@ -871,35 +1031,43 @@ public static partial class RemoteServerWiring
             try
             {
                 pages = await AgOpenWeb.Services.Network.MdnsHttpBrowser.BrowseAsync(local, own, cts.Token, note);
-                if (pages.Count > 0)
-                {
-                    var announced = pages;
-                    dispatcher.Post(() => state.Connections.WebPageScan = new AgOpenWeb.Models.WebPageScan(seq, "searching", nets, announced));
-                }
+                if (pages.Count > 0) Show("searching", pages);
             }
             catch (Exception e)
             {
                 note("mDNS failed: " + e.Message);
                 pages = [];
+                whole = false;
             }
             try
             {
                 var swept = await Task.Run(() => AgOpenWeb.Services.Network.WebPageScanner.ScanAsync(targets, own, cts.Token));
                 note($"sweep of {nets}: " + (swept.Count == 0 ? "no pages" : string.Join(", ", swept.Select(p => $"{p.Title} {p.Url}"))));
+                // The sweep's pages are kept whatever the questions to the modules below do (Sourcery on fork #183).
+                var listed = AgOpenWeb.Services.Network.WebPageScanner.Merge(pages, swept);
                 var unnamed = AgOpenWeb.Services.Network.MdnsHttpBrowser.Unnamed(pages, swept);
                 if (unnamed.Count > 0)
                 {
-                    var asked = await AgOpenWeb.Services.Network.MdnsHttpBrowser.AskHostsAsync(local, own, unnamed, cts.Token, note);
-                    pages = AgOpenWeb.Services.Network.WebPageScanner.Merge(pages, asked);
+                    try
+                    {
+                        var asked = await AgOpenWeb.Services.Network.MdnsHttpBrowser.AskHostsAsync(local, own, unnamed, cts.Token, note);
+                        listed = AgOpenWeb.Services.Network.WebPageScanner.Merge(
+                            AgOpenWeb.Services.Network.WebPageScanner.Join(pages, asked), swept);
+                    }
+                    catch (Exception e)
+                    {
+                        note("asking the modules for their names failed: " + e.Message);
+                        whole = false;
+                    }
                 }
-                pages = AgOpenWeb.Services.Network.WebPageScanner.Merge(pages, swept);
+                pages = listed;
             }
             catch (Exception e)
             {
                 note("sweep failed: " + e.Message);   // what mDNS found stays
+                whole = false;
             }
-            var found = pages;
-            dispatcher.Post(() => state.Connections.WebPageScan = new AgOpenWeb.Models.WebPageScan(seq, "done", nets, found));
+            Show(whole ? "done" : "partial", pages);
         }
         finally
         {

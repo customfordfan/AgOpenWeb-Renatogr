@@ -200,7 +200,7 @@ public class ResumeJobWorkTypeTests
 
     private static string ResumeJobRender() => Render("renderResumeJob");
 
-    private static string Render(string name) => Render(name, File.ReadAllText(Path.Combine(WwwRoot(), "js", "fields.js")));
+    internal static string Render(string name) => Render(name, File.ReadAllText(Path.Combine(WwwRoot(), "js", "fields.js")));
 
     private static string Render(string name, string js, string args = "")
     {
@@ -209,7 +209,7 @@ public class ResumeJobWorkTypeTests
         return m.Groups[1].Value;
     }
 
-    private static SceneProjector Projector(IJobService jobs, IFieldService fieldService, string fieldsDir)
+    internal static SceneProjector Projector(IJobService jobs, IFieldService fieldService, string fieldsDir)
     {
         var settings = Substitute.For<ISettingsService>();
         settings.Settings.Returns(new AppSettings { FieldsDirectory = fieldsDir });
@@ -222,7 +222,7 @@ public class ResumeJobWorkTypeTests
     }
 
     /// <summary>The FieldOps frame's jobs, read as <c>transport.js</c> reads them.</summary>
-    private static List<(string Field, string Task, string WorkType, int Status)> ReadJobs(byte[] frame)
+    internal static List<(string Field, string Task, string WorkType, int Status)> ReadJobs(byte[] frame)
     {
         using var r = new BinaryReader(new MemoryStream(frame), Encoding.UTF8);
         Assert.That(r.ReadByte(), Is.EqualTo(WireCodec.FieldOps));
@@ -253,7 +253,7 @@ public class ResumeJobWorkTypeTests
         return decls;
     }
 
-    private static string WwwRoot()
+    internal static string WwwRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "AgOpenWeb.sln"))) dir = dir.Parent;

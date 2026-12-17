@@ -14,6 +14,7 @@ using System.Windows.Input;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Calibration;
 using AgOpenWeb.Models.Configuration;
+using AgOpenWeb.Services.AutoSteer;
 using AgOpenWeb.Services.Interfaces;
 
 using CommunityToolkit.Mvvm.Input;
@@ -165,12 +166,71 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     /// <summary>The first movements differ by at least this (and <see cref="SideMinShare"/> of the lower) for a side's extra.</summary>
     internal const int SideMinPwm = 3;
     internal const double SideMinShare = 0.05;
-    /// <summary>The extra Minimum To Move check: the set point this far off the wheels, to the side with more.</summary>
-    internal const double SideCheckDeg = 0.5;
-    internal const int SideCheckMs = 450;
+    /// <summary>
+    /// The extra Minimum To Move check: the set point this far off the wheels, to the side with more, at
+    /// gain <see cref="SideCheckKp"/>. Gain × error is 1.5, so the module asks that side's Minimum To
+    /// Move plus 1: under the PWM that moves it (Minimum To Move is found a few PWM under each side's
+    /// first movement), so the wheels stay where they are while it is read.
+    /// </summary>
+    internal const double SideCheckDeg = 0.75;
+    internal const int SideCheckKp = 2;
+    internal const int SideCheckMs = 600;
+    /// <summary>
+    /// An extra Minimum To Move not taken on its side is looked for on the other side (a firmware that reads the
+    /// sides the other way round): the set point this far off the wheels there. That side moves at less than the
+    /// extra adds, so the wheels go towards the set point; from this far off, the readings still have gain × error
+    /// of 1 or more (<see cref="SteerTuneMath.MinToMoveSeen"/>) while they get there.
+    /// </summary>
+    internal const double SideCheckOtherSideDeg = 2.0;
+    /// <summary>The extra Minimum To Move check reads the module from this long after the set point is sent.</summary>
+    internal const int SideCheckSettleMs = 150;
+    /// <summary>
+    /// The fewest readings of the module (PGN 253, each one sent once) a run of the left / right check must
+    /// have: with fewer its data stopped coming, and the check says it could not be made.
+    /// </summary>
+    internal const int SideCheckMinReadings = 3;
+    /// <summary>
+    /// How far a Danfoss valve's PWM display can be from the drive: the firmware sends 128 + the drive / 4
+    /// (AutosteerPID.ino, the drive shifted right by 2), so the drive read back is within 3 of it.
+    /// </summary>
+    internal const int DanfossReadOffPwm = 3;
     internal const string OldFirmwareText =
         "The module did not take the left / right values (its firmware does not know them), so they stay at 0. " +
         "Update the steer module's firmware (AiO_WEB of 30 Nov 2026 or newer), then run this step again.";
+    internal const string OtherFirmwareText =
+        "The module drove with the left / right values differently from the firmware they are made for (AiO_WEB " +
+        "of 30 Nov 2026), so they stay at 0. Check which firmware the steer module runs, then run this step again.";
+    /// <summary>
+    /// The left / right values kept without the check (<see cref="SideCheck.NotChecked"/>), and why; with a name,
+    /// that one value, the other checked.
+    /// </summary>
+    internal static string NotCheckedText(string why, string? name = null) => (name == null
+            ? $"The left / right values could not be checked ({why}), so they are kept as found. "
+            : $"{char.ToUpperInvariant(name[0])}{name[1..]} could not be checked ({why}), so it is kept as found. ") +
+        "A steer module with firmware older than AiO_WEB of 30 Nov 2026 leaves them out, which changes nothing.";
+
+    /// <summary>
+    /// One left / right value left out (<paramref name="name"/>: not taken, or driven otherwise) and the other kept
+    /// (<paramref name="keptName"/>): each value is kept or left out by its own check (Sourcery on fork #652).
+    /// </summary>
+    internal static string PartlyTakenText(string name, SideCheck verdict, string keptName) =>
+        (verdict == SideCheck.NotTaken
+            ? $"The module did not take {name}, so it stays at 0; {keptName} is kept. "
+            : $"The module drove with {name} differently from the firmware it is made for (AiO_WEB of 30 Nov 2026), so it stays at 0; {keptName} is kept. ") +
+        "That firmware takes both: check which firmware the steer module runs.";
+
+    /// <summary>What the left / right check found for the values (fork); kept in the calibration history by number.</summary>
+    internal enum SideCheck
+    {
+        /// <summary>The module drives with them as the firmware they are made for does.</summary>
+        Taken = 0,
+        /// <summary>The module drives as if they were 0: its firmware does not know them.</summary>
+        NotTaken = 1,
+        /// <summary>The module drives with them, but not as that firmware does.</summary>
+        Other = 2,
+        /// <summary>What the module reported can't tell (too few readings, or a difference too small to show).</summary>
+        NotChecked = 3,
+    }
 
     // ------------------------------------------------------------ Proportional Gain
 
@@ -254,6 +314,9 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     /// </summary>
     private int PwmCap => Math.Clamp(_origMax, 1, 255);
 
+    /// <summary>The lowest Max Limit the module is sent (PGN 252, <c>PgnBuilder</c>): a lower one is sent as this.</summary>
+    internal const int ModuleLowestMaxPwm = 50;
+
     /// <summary>Where the search for the first movement stops: <see cref="ProbeLimitPwm"/>, or the Max Limit.</summary>
     private int ProbeLimit => Math.Min(ProbeLimitPwm, PwmCap);
     private readonly List<double> _reactionMs = new();
@@ -271,7 +334,11 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     /// <summary>A test stopped for a reason the operator has to read.</summary>
     private sealed class TuneAbort(string message) : Exception(message);
 
-    private readonly record struct Sample(double T, double Angle, int Pwm);
+    /// <summary>
+    /// One look at the module: when (ms), the wheel angle and PWM it reported, and the PGN 253 they came in
+    /// (<c>Stamp</c>, the same for every look until the next one comes; <c>DataT</c>, when it came).
+    /// </summary>
+    private readonly record struct Sample(double T, double Angle, int Pwm, long Stamp, double DataT);
     /// <summary>
     /// One gain tried. <c>ShortDeg</c>: how far short of the target the wheels came to rest (the
     /// PWM asked for so near the target no longer moves that side).
@@ -285,6 +352,12 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     /// <summary>Injectable feedback reader for tests. Production reads <see cref="IAutoSteerService.LastSteerData"/>.</summary>
     internal Func<SteerModuleData>? ReadModuleData { get; set; }
 
+    /// <summary>
+    /// Injectable for tests: a stamp that changes with each PGN 253 the module sends, and how long ago (ms) the
+    /// last one came; null, not known. Production reads <see cref="IAutoSteerService.LastSteerDataUtc"/>.
+    /// </summary>
+    internal Func<(long Stamp, double AgeMs)?>? ReadModuleArrival { get; set; }
+
     /// <summary>Injectable clock (milliseconds) for tests; they advance it from <c>DelayFunc</c>.</summary>
     internal Func<double> NowMs { get; set; } = () => Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
 
@@ -297,7 +370,7 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
         "Finds Minimum To Move, Max Limit and Proportional Gain by moving the wheels and measuring how they answer. " +
         "Engine at working speed, oil warm, wheels about straight, nobody near the front wheels; best while rolling " +
         "slowly on open ground. The wheels move by themselves for one to two minutes: small moves first, then swings " +
-        "of up to 15°. Nothing is kept until you press Use these values. You can also leave this step out with Next.";
+        $"of up to {WindowDeg - 2:F0}° from where they started (wheels that go on past {WindowDeg:F0}° stop the test). Nothing is kept until you press Use these values. You can also leave this step out with Next.";
 
     // Left out with GPS only, and with Fork Extras › Steering tests off (the official wizard has no such step).
     public override bool ShouldSkip => _hardwareStep?.HardwareLevel == 0 || !ConfigService.Store.ForkExtras.IsOn(ForkExtra.SteerTests);
@@ -413,10 +486,20 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
 
     internal static TuneStopKind StopKindFor(AutoSteerConfig a)
     {
-        // A pressure or current sensor with no trip point never lets go (PgnBuilder.SensorTripByte).
-        bool sensor = a.TurnSensorEnabled
-            || (a.PressureSensorEnabled && a.PressureTripPoint > 0)
-            || (a.CurrentSensorEnabled && a.CurrentTripPoint > 0);
+        // The module has one trip point for its sensors, PGN 251 byte 6 (PgnBuilder.SensorTripByte): the
+        // pressure sensor's when it is on, else the current sensor's, else the turn sensor's counts. A
+        // pressure or current trip point of 0 is no trip point: with the pressure sensor on at 0 a current
+        // sensor set to trip is no stop either, as the module reads it against the pressure's (taken one by
+        // one, the step waited for it and gave up: Sourcery on the review copy of official #765). It is
+        // judged by the setting, not by the byte it is sent as (0 is sent as 255, 1 to 99 % as 3 to 252):
+        // the module trips at a reading of 255 or more, which a sensor at full scale reaches (AiO_WEB
+        // Autosteer.ino), so a byte of 255 is no sign of "no stop" (Sourcery on fork #642). A turn sensor
+        // counts up to that trip point, 255 at most: a stop.
+        int tripPercent = a.PressureSensorEnabled ? a.PressureTripPoint
+                        : a.CurrentSensorEnabled ? a.CurrentTripPoint
+                        : 0;
+        bool kickSensor = tripPercent > 0;
+        bool sensor = kickSensor || a.TurnSensorEnabled;
         bool sw = a.ExternalEnable != 0;
         return sensor && sw ? TuneStopKind.SwitchOrSensor
              : sensor ? TuneStopKind.Sensor
@@ -468,6 +551,16 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
         {
             Stage = TuneStage.Idle;
             PhaseResult = "Too fast: slow down to walking pace, then press Start.";
+            return;
+        }
+        // A Max Limit under 50 is sent as 50 (PgnBuilder: the module's lowest), so the run would drive harder than the
+        // limit it stays under (Sourcery on fork #275): asked to set it first, as the wizard's row takes any number.
+        if (Config.MaxPwm < ModuleLowestMaxPwm)
+        {
+            Stage = TuneStage.Idle;
+            PhaseResult = string.Create(Inv,
+                $"Max Limit is {Config.MaxPwm}, and the module is sent at least {ModuleLowestMaxPwm} whatever it is set to. " +
+                $"Set Max Limit to {ModuleLowestMaxPwm} or more (AutoSteer, Gain), then press Start.");
             return;
         }
         // A turn sensor that trips at 0 counts lets go at once (the module trips at count >= the
@@ -610,35 +703,47 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
             _rightPwm = right;
             _leftPwm = left;
             int min = Math.Clamp(lower - Math.Max(2, (int)Math.Round(lower * MinMarginShare)), 1, 200);
+            // Fork: each side its own (PGN 251 bytes 10 and 11). The side's extra Minimum To Move needs only the two
+            // first movements: kept now with them, so a run stopped while the Max Limit is measured still says it
+            // (Sourcery on fork #652). The balance is kept once the levels give it.
+            int extra = SideExtraFor(right, left);
+            int foundExtra = extra;
+            record.Value("rightFirstMovementPwm", right).Value("leftFirstMovementPwm", left)
+                .Value("sidesFound", foundExtra != 0).Value("sideMinExtraMeasured", foundExtra);
 
             var (measuredMax, speed, maxNote) = await MeasureMaxLimitAsync(lower, token);
             var maxNotes = new List<string>();
             int max;
             (max, speed) = HoldMaxLimit(measuredMax, speed, maxNote, min, lower, maxNotes);
 
-            // Fork: each side its own (PGN 251 bytes 10 and 11), when the module shows it takes them.
-            int extra = SideExtraFor(right, left);
+            // Each side its own, used when the module shows it takes them.
             var (balance, ratio) = SteerTuneMath.Balance(_maxSides, right, left, BalanceThreshold);
-            bool sidesTaken = true;
+            int foundBalance = balance;
+            // Kept as soon as it is found, so a run stopped in the checks or the gain search after it still says
+            // what was found (Sourcery on fork #652).
+            record.Value("sidesFound", foundBalance != 0 || foundExtra != 0).Value("sideBalanceMeasured", foundBalance);
+            (SideCheck Verdict, string Why)? balanceCheck = null, extraCheck = null;
             if (balance != 0 || extra != 0)
             {
-                sidesTaken = await CheckSidesAsync(min, max, balance, extra, token);
-                if (!sidesTaken)
+                (balanceCheck, extraCheck) = await CheckSidesAsync(min, max, balance, extra, token);
+                // Each value by its own check (Sourcery on fork #652): one the module does not take, or
+                // drives otherwise, goes to 0 and the other is kept. Not checked (the module's readings
+                // can't tell): kept as found, said below.
+                if (balanceCheck is { Verdict: SideCheck.NotTaken or SideCheck.Other })
                 {
-                    if (balance != 0)
-                    {
-                        // The levels were judged by the slower side for a balance the module does not
-                        // take: without it both sides get the same Max Limit, so it is judged again by
-                        // the mean of the two, as with no balance (Sourcery on fork #407).
-                        (measuredMax, speed, maxNote) = MaxLimitWithoutBalance(measuredMax, maxNote, lower);
-                        maxNotes.Clear();
-                        (max, speed) = HoldMaxLimit(measuredMax, speed, maxNote, min, lower, maxNotes);
-                    }
-                    balance = extra = 0;
+                    // The levels were judged by the slower side for a balance the module does not
+                    // take: without it both sides get the same Max Limit, so it is judged again by
+                    // the mean of the two, as with no balance (Sourcery on fork #407).
+                    (measuredMax, speed, maxNote) = MaxLimitWithoutBalance(measuredMax, maxNote, lower);
+                    maxNotes.Clear();
+                    (max, speed) = HoldMaxLimit(measuredMax, speed, maxNote, min, lower, maxNotes);
+                    balance = 0;
                 }
+                if (extraCheck is { Verdict: SideCheck.NotTaken or SideCheck.Other })
+                    extra = 0;
             }
             notes.AddRange(maxNotes);
-            if (!sidesTaken) notes.Add(OldFirmwareText);
+            notes.AddRange(SidesNotes(foundBalance, balanceCheck, foundExtra, extraCheck));
             _runBalance = balance;
             _runExtra = extra;
             if (Math.Abs(right - left) > Math.Max(6, lower / 4) || extra != 0)
@@ -664,11 +769,16 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
             if (gainNote.Length > 0) notes.Add(gainNote);
             await CentreAsync(token);
 
-            record.Value("rightFirstMovementPwm", right).Value("leftFirstMovementPwm", left)
-                .Value("maxLimitMeasuredPwm", measuredMax).Value("sidesTaken", sidesTaken)
+            record.Value("maxLimitMeasuredPwm", measuredMax)
                 .Value("checkSettleS", check.SettleSeconds).Value("checkOvershootDeg", check.OvershootDeg)
                 .Value("checkShortDeg", check.ShortDeg).Value("checkBad", check.Bad);
             if (balance != 0 || ratio != 1) record.Value("rightToLeftSpeedRatio", ratio);
+            // Taken when values were found and the module took each one, not taken when it did not take one of
+            // them or drove it otherwise; with none found, or a check that could not tell (and none refused), it
+            // is not written: unknown is not a refusal (Sourcery on fork #652). Each check's own verdict is its
+            // sideCheck...Verdict.
+            if (SidesTaken(balanceCheck, extraCheck) is { } sidesTaken)
+                record.Value("sidesTaken", sidesTaken);
             MinRightPwm = right;
             MinLeftPwm = left;
             FoundMinPwm = min;
@@ -1179,21 +1289,33 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     /// the wheels (the module then drives at its Max Limit, and with the program gone it stops
     /// that far on), and let go so that the wheels stop <see cref="DriveReachDeg"/> past where they
     /// started. The wheels are sampled until they are still: a valve goes on turning for a moment
-    /// after it is let go, and that is part of the run. Returns degrees per second.
+    /// after it is let go, and that is part of the run. Returns degrees per second; with
+    /// <paramref name="pwms"/>, the module's PWM of every sample while it drove is added to it.
     /// </summary>
-    private async Task<double> DriveAsync(int dir, CancellationToken token)
+    private async Task<double> DriveAsync(int dir, CancellationToken token, List<int>? pwms = null)
     {
         await ArmAsync(token);
         double start = CurrentWasAngle, angle = start;
         double t0 = NowMs();
         var run = new List<(double X, double Y)>();
         double firstMoveMs = double.NaN;
+        bool danfoss = Config.DanfossEnabled;
+        long lastStamp = 0;
+        bool anyRead = false;
         while (true)
         {
             double carrot = Math.Clamp(angle + dir * CarrotDeg, _anchor - (WindowDeg - 2), _anchor + (WindowDeg - 2));
             AutoSteerService?.SetFreeDriveAngle(carrot);
             var s = await SampleAsync(token);
             angle = s.Angle;
+            // Each reading the module sent once, from after the run began: a look between two readings, or one
+            // with the module silent, finds the last one again (Sourcery on fork #652).
+            if (pwms != null && s.DataT > t0 && (!anyRead || s.Stamp != lastStamp))
+            {
+                pwms.Add(DrivenOf(s.Pwm, danfoss));
+                lastStamp = s.Stamp;
+                anyRead = true;
+            }
             double t = s.T - t0, moved = (angle - start) * dir;
             if (moved <= -WrongWayDeg)
                 throw new TuneAbort(WrongWayText);
@@ -1301,84 +1423,355 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     /// <summary>
     /// Does the module take the left / right values? A firmware that does not know PGN 251 bytes
     /// 10 and 11 drives as if they were 0, and a gain search that counted on them would read the
-    /// stiff side as held. With a balance: a run each way at the Max Limit found, the two speeds
-    /// against the levels measured (the faster side must have come at least half the way down);
-    /// with an extra Minimum To Move: the module's PWM half a degree off to that side, with no
-    /// balance. Each value found is checked on its own, both when there are both (Sourcery on fork
-    /// #407): a module that took one and not the other would be steered on a value it ignores.
+    /// stiff side as held. Each is judged by the PWM the module reports driving at (PGN 253), which
+    /// shows the value whatever the valve does with it. With a balance: a run each way at the Max
+    /// Limit found, the faster side driven at its share above Minimum To Move, the slower side at
+    /// the whole of it (<see cref="JudgeBalance"/>); with an extra Minimum To Move: the set point
+    /// just off the wheels to that side, with no balance (<see cref="SideMinCheckAsync"/>). The
+    /// wheels' speeds were the judge of the balance before (12-08): a valve that answers late reads
+    /// a short run's speed low, the faster run's the most, and a module that took the balance was
+    /// said not to on a tester's tractor and in four runs of five on the emulated module. Each
+    /// value found is checked on its own, both when there are both (Sourcery on fork #407): a
+    /// module that took one and not the other would be steered on a value it ignores. What the
+    /// module reported can't always tell (too few readings, a module whose data stopped coming; a
+    /// difference smaller than its PWM display shows, a Danfoss valve's in steps of 4): then the
+    /// check says so and the values are kept, never that the firmware does not know them
+    /// (Sourcery on fork #652). Returns each value's verdict and, when not checked or driven
+    /// otherwise, why; null for a value that is 0 (not checked). The side's Minimum To Move is
+    /// checked whatever the balance's verdict, and each value is kept or left out by its own
+    /// (Sourcery on fork #652): a module that took one and not the other lost both.
     /// </summary>
-    private async Task<bool> CheckSidesAsync(int min, int max, int balance, int extra, CancellationToken token)
+    private async Task<((SideCheck Verdict, string Why)? Balance, (SideCheck Verdict, string Why)? Extra)> CheckSidesAsync(
+        int min, int max, int balance, int extra, CancellationToken token)
     {
         PhaseDescription = "Left / right: does the module take each side's values?…";
-        if (balance == 0)
-            return await SideMinTakenAsync(min, extra, token);
+        (SideCheck Verdict, string Why)? judged = balance == 0 ? null : await BalanceCheckAsync(min, max, balance, token);
+        (SideCheck Verdict, string Why)? side = extra == 0 ? null : await SideMinCheckAsync(min, extra, token);
+        return (judged, side);
+    }
 
+    /// <summary>The balance alone (<see cref="CheckSidesAsync"/>): a run each way at the Max Limit found.</summary>
+    private async Task<(SideCheck Verdict, string Why)> BalanceCheckAsync(int min, int max, int balance, CancellationToken token)
+    {
         // The balance alone: with the side's Minimum To Move on too, a module that takes that and
         // not the balance could show the change the balance should make (Sourcery on fork #464).
         int kp = Math.Clamp((int)Math.Ceiling((max - 1) / SaturationDeg), 1, 200);
-        await ApplyAsync(kp, max, min, token, balance, 0);
-        int first = CurrentWasAngle > _anchor ? -1 : +1;
-        if (Math.Abs(CurrentWasAngle - _anchor) < DriveShortStartDeg)
+        int first = +1; // the side driven first, set once the module has the values
+        var p1 = new List<int>();
+        var p2 = new List<int>();
+        double s1 = double.NaN, s2 = double.NaN;
+        try
         {
-            await DriveAsync(first, token);
-            first = -first;
+            await ApplyAsync(kp, max, min, token, balance, 0);
+            first = CurrentWasAngle > _anchor ? -1 : +1;
+            if (Math.Abs(CurrentWasAngle - _anchor) < DriveShortStartDeg)
+            {
+                await DriveAsync(first, token);
+                first = -first;
+            }
+            s1 = await DriveAsync(first, token, p1);
+            s2 = await DriveAsync(-first, token, p2);
         }
-        double s1 = await DriveAsync(first, token);
-        double s2 = await DriveAsync(-first, token);
+        catch
+        {
+            // Stopped part way (Stop, a kickout, the wheels held or the wrong way, the screen gone): what the drives
+            // read until then is kept in the run's record and its measurements, as a check that ends keeps it
+            // (every value a calibration measures is kept; Sourcery on fork #652).
+            KeepBalanceReadingsSoFar(first, p1, p2, s1, balance, max);
+            throw;
+        }
         double right = first > 0 ? s1 : s2, left = first > 0 ? s2 : s1;
+        int pwmRight = SteerTuneMath.DrivenPwm(first > 0 ? p1 : p2), pwmLeft = SteerTuneMath.DrivenPwm(first > 0 ? p2 : p1);
+        bool fasterRight = balance > 0;
+        int fast = fasterRight ? pwmRight : pwmLeft, slow = fasterRight ? pwmLeft : pwmRight;
+        // What the firmware drives the faster side at with the carrot ahead (AutosteerPID.ino steerSideMax).
+        int with = (int)SteerTuneMath.ModulePwm(fasterRight ? CarrotDeg : -CarrotDeg, kp, min, max, WidestLowHighDeg, balance, 0);
+        (SideCheck Verdict, string Why) judged = Math.Min(p1.Count, p2.Count) < SideCheckMinReadings
+            ? (SideCheck.NotChecked, string.Create(Inv, $"only {Math.Min(p1.Count, p2.Count)} readings of the module in a run: its data stopped coming"))
+            : JudgeBalance(fast, slow, min, balance, Config.DanfossEnabled);
         double wasRight = SteerTuneMath.SpeedAtPwm(_maxSides.Select(x => (x.Pwm, x.Right)).ToList(), max, _rightPwm);
         double wasLeft = SteerTuneMath.SpeedAtPwm(_maxSides.Select(x => (x.Pwm, x.Left)).ToList(), max, _leftPwm);
-        // How the right / left ratio should change: the faster side's share above its Minimum To Move.
-        double expected = Math.Log(SteerTuneMath.SidePct(balance, true) / (double)SteerTuneMath.SidePct(balance, false));
-        bool taken = right > 0.5 && left > 0.5 && wasRight > 0.5 && wasLeft > 0.5
-            && Math.Log(right / left / (wasRight / wasLeft)) * Math.Sign(expected) >= Math.Abs(expected) / 2;
         _record?.Value("sideCheckBalance", balance).Value("sideCheckPwm", max)
+            .Value("sideCheckRightPwm", pwmRight).Value("sideCheckLeftPwm", pwmLeft).Value("sideCheckFasterPwmWith", with)
+            .Value("sideCheckRightReadings", first > 0 ? p1.Count : p2.Count).Value("sideCheckLeftReadings", first > 0 ? p2.Count : p1.Count)
             .Value("sideCheckRightDegS", right).Value("sideCheckLeftDegS", left)
             .Value("sideCheckRightWithoutDegS", wasRight).Value("sideCheckLeftWithoutDegS", wasLeft)
-            .Value("sideCheckTaken", taken);
+            .Value("sideCheckBalanceVerdict", (int)judged.Verdict);
+        // Taken or not only when the check could tell: not checked is no refusal (Sourcery on fork #652).
+        if (judged.Verdict != SideCheck.NotChecked)
+            _record?.Value("sideCheckTaken", judged.Verdict == SideCheck.Taken);
+        string fasterSide = fasterRight ? "right" : "left", slowerSide = fasterRight ? "left" : "right";
         _measured.Add(string.Create(Inv,
-            $"left / right check at PWM {max}, balance {SteerTuneMath.Side(balance)}: {right:F1} deg/s right, {left:F1} left (without it {wasRight:F1} and {wasLeft:F1}){(taken ? "" : ": not taken")}"));
-        return taken && (extra == 0 || await SideMinTakenAsync(min, extra, token));
+            $"left / right check at PWM {max}, balance {SteerTuneMath.Side(balance)}: the module drove the {fasterSide} side at PWM {PwmRead(fast)} and the {slowerSide} at {PwmRead(slow)} ({with} with it, {max} without it){Verdict(judged)}; the wheels {right:F1} deg/s right, {left:F1} left (without it {wasRight:F1} and {wasLeft:F1})"));
+        return judged;
     }
 
     /// <summary>
-    /// The extra Minimum To Move only: the set point kept <see cref="SideCheckDeg"/> off the wheels
-    /// to that side (gain <see cref="ProbeKp"/>), the module's PWM read; a module that takes the
-    /// extra asks for it on top.
+    /// The balance check's readings when the run was stopped part way through it (<see cref="BalanceCheckAsync"/>):
+    /// the PWM the module drove each side at as far as read (-1 with none read twice), how many readings, and the
+    /// first drive's speed when it ended, in the run's record (<c>sideCheckStopped</c>) and its measurements.
     /// </summary>
-    private async Task<bool> SideMinTakenAsync(int min, int extra, CancellationToken token)
+    private void KeepBalanceReadingsSoFar(int first, List<int> p1, List<int> p2, double s1, int balance, int max)
+    {
+        List<int> rightPwms = first > 0 ? p1 : p2, leftPwms = first > 0 ? p2 : p1;
+        int pwmRight = SteerTuneMath.DrivenPwm(rightPwms), pwmLeft = SteerTuneMath.DrivenPwm(leftPwms);
+        double right = first > 0 ? s1 : double.NaN, left = first > 0 ? double.NaN : s1;
+        _record?.Value("sideCheckBalance", balance).Value("sideCheckPwm", max)
+            .Value("sideCheckRightPwm", pwmRight).Value("sideCheckLeftPwm", pwmLeft)
+            .Value("sideCheckRightReadings", rightPwms.Count).Value("sideCheckLeftReadings", leftPwms.Count)
+            .Value("sideCheckRightDegS", right).Value("sideCheckLeftDegS", left)
+            .Value("sideCheckStopped", true);
+        _measured.Add(string.Create(Inv,
+            $"left / right check at PWM {max}, balance {SteerTuneMath.Side(balance)}, stopped part way: the module drove the right side at PWM {DrivenSoFar(pwmRight, rightPwms.Count)} and the left at {DrivenSoFar(pwmLeft, leftPwms.Count)}"));
+    }
+
+    /// <summary>
+    /// Whether the module took the left / right values found, from each one's check (null: the value was 0, so
+    /// not checked): false when it did not take one or drove it otherwise, true when it took every one checked,
+    /// null when none was found or a check could not tell and none was refused (unknown, not a refusal).
+    /// </summary>
+    internal static bool? SidesTaken((SideCheck Verdict, string Why)? balance, (SideCheck Verdict, string Why)? extra)
+    {
+        var verdicts = new[] { balance, extra }.Where(c => c is not null).Select(c => c!.Value.Verdict).ToList();
+        if (verdicts.Count == 0) return null;
+        if (verdicts.Any(v => v is SideCheck.NotTaken or SideCheck.Other)) return false;
+        return verdicts.All(v => v == SideCheck.Taken) ? true : null;
+    }
+
+    /// <summary>A side's PWM in a check stopped part way: the PWM and how many readings it is from.</summary>
+    private static string DrivenSoFar(int pwm, int readings) =>
+        readings == 0 ? "(not read)" : string.Create(Inv, $"{PwmRead(pwm)} ({readings} readings)");
+
+    /// <summary>A PWM from <see cref="SteerTuneMath.DrivenPwm"/> in words: -1 is no value read twice.</summary>
+    private static string PwmRead(int pwm) => pwm >= 0 ? pwm.ToString(Inv) : "(no reading twice)";
+
+    /// <summary>
+    /// What the result says about the left / right values found, from each one's check: none when every value
+    /// found was taken. Every value left out for the same reason: the firmware does not know them
+    /// (<see cref="OldFirmwareText"/>) or drives otherwise (<see cref="OtherFirmwareText"/>); one left out and the
+    /// other kept, which value and why (<see cref="PartlyTakenText"/>); a value not checked is kept as found
+    /// (<see cref="NotCheckedText"/>).
+    /// </summary>
+    internal static List<string> SidesNotes(int balance, (SideCheck Verdict, string Why)? balanceCheck,
+        int extra, (SideCheck Verdict, string Why)? extraCheck)
+    {
+        var found = new List<(string Name, SideCheck Verdict, string Why)>();
+        if (balance != 0 && balanceCheck is { } b)
+            found.Add(("Slow the Faster Side", b.Verdict, b.Why));
+        if (extra != 0 && extraCheck is { } e)
+            found.Add(($"the {(extra > 0 ? "right" : "left")} side's own Minimum To Move", e.Verdict, e.Why));
+        var notes = new List<string>();
+        var left = found.Where(f => f.Verdict is SideCheck.NotTaken or SideCheck.Other).ToList();
+        var kept = found.Where(f => f.Verdict is not (SideCheck.NotTaken or SideCheck.Other)).ToList();
+        if (left.Count > 0 && kept.Count == 0)
+            notes.Add(left.All(f => f.Verdict == SideCheck.NotTaken) ? OldFirmwareText : OtherFirmwareText);
+        else
+            notes.AddRange(left.Select(f => PartlyTakenText(f.Name, f.Verdict, kept[0].Name)));
+        var notChecked = found.Where(f => f.Verdict == SideCheck.NotChecked).ToList();
+        if (notChecked.Count > 0 && notChecked.Count == found.Count)
+            notes.Add(NotCheckedText(string.Join("; ", notChecked.Select(f => f.Why).Distinct())));
+        else
+            notes.AddRange(notChecked.Select(f => NotCheckedText(f.Why, f.Name)));
+        return notes;
+    }
+
+    /// <summary>The end of a check's line in the measurements: nothing when taken.</summary>
+    private static string Verdict((SideCheck Verdict, string Why) judged) => judged.Verdict switch
+    {
+        SideCheck.Taken => "",
+        SideCheck.NotTaken => ": not taken",
+        SideCheck.Other => ": not as the firmware it is made for drives (" + judged.Why + ")",
+        _ => ": not checked (" + judged.Why + ")",
+    };
+
+    /// <summary>
+    /// The balance from the PWM the module drove each side at, the slower side being the whole drive above
+    /// Minimum To Move (<paramref name="slowPwm"/>) and the faster its share of it (<paramref name="fastPwm"/>):
+    /// the balance lowers the faster side by the slower side's drive above Minimum To Move times the balance
+    /// (in %), and a module that does not take it drives both alike. Taken when the faster side is lower by
+    /// between half and one and a half times that; more is not the balance either (an undriven side, a
+    /// firmware that reads it another way: <see cref="SideCheck.Other"/>; Sourcery on fork #652). Measured
+    /// against the slower side, not the Max Limit, so anything that lowers both alike (the module's soft
+    /// start) does not count as the balance. Not checked when the lowering is too small for the readings to
+    /// show it: the firmware rounds the faster side's PWM to a whole number (half a PWM either way), and a
+    /// Danfoss valve's display is the drive to within <see cref="DanfossReadOffPwm"/> on each side; nor with
+    /// no drive above Minimum To Move read. The slower side lowered instead, by half as much or more, is a
+    /// firmware that reads the sides the other way round (<see cref="SideCheck.Other"/>, not that the firmware
+    /// does not know the balance; Sourcery on fork #652).
+    /// </summary>
+    internal static (SideCheck Verdict, string Why) JudgeBalance(int fastPwm, int slowPwm, int min, int balance, bool danfoss)
+    {
+        if (balance == 0 || fastPwm < 0 || slowPwm <= min + 1)
+            return (SideCheck.NotChecked, "the module reported no drive above Minimum To Move");
+        // The faster side read at 0 (twice) with the slower side driven: the module did not drive it, which no
+        // balance does, however small (Sourcery on fork #652). Not "not checked": that keeps the balance found.
+        if (fastPwm == 0)
+            return (SideCheck.Other, string.Create(Inv, $"the faster side was not driven (PWM 0), the slower side at PWM {slowPwm}"));
+        double drop = (slowPwm - min) * Math.Abs(balance) / 100.0;
+        // How far the lowering read can be from the lowering driven: the rounding, and both readings' own.
+        double off = 0.5 + (danfoss ? 2 * DanfossReadOffPwm : 0);
+        if (drop / 2 <= off)
+            return (SideCheck.NotChecked, string.Create(Inv,
+                $"the balance lowers the faster side by about {drop:F1} PWM, too little for the module's PWM display to show{(danfoss ? " (a Danfoss valve's is in steps of 4)" : "")}"));
+        double seen = slowPwm - fastPwm;
+        if (seen <= -drop / 2)
+            return (SideCheck.Other, string.Create(Inv, $"the slower side was driven {-seen:F0} PWM lower, where the balance lowers the faster side by {drop:F1}"));
+        if (seen < drop / 2)
+            return (SideCheck.NotTaken, "");
+        if (fastPwm <= min || seen > drop * 1.5)
+            return (SideCheck.Other, string.Create(Inv, $"the faster side was driven {seen:F0} PWM lower, where the balance lowers it by {drop:F1}"));
+        return (SideCheck.Taken, "");
+    }
+
+    /// <summary>
+    /// The extra Minimum To Move from the Minimum To Move the module drove that side with (<paramref name="minSeen"/>,
+    /// null when too few readings): taken from halfway between the setting alone and the setting and the extra, up to
+    /// one and a half times the extra above the setting; more is not the extra either (a firmware that reads it
+    /// another way: <see cref="SideCheck.Other"/>, as for the balance; Sourcery on fork #652). The reading is within
+    /// half a PWM of it (the whole part of gain × error, the firmware's and the one worked out here), a Danfoss
+    /// valve's within <see cref="DanfossReadOffPwm"/> more: an extra not twice that is not checked, and the most
+    /// taken is that much higher (Sourcery on fork #652). Half the extra or more under the setting is a firmware
+    /// that takes it off that side (<see cref="SideCheck.Other"/>; Sourcery on fork #652); one that adds it to the
+    /// other side reads as not taken here, and <see cref="SideMinCheckAsync"/> looks there.
+    /// </summary>
+    internal static (SideCheck Verdict, string Why) JudgeMinExtra(int? minSeen, int min, int extra, bool danfoss)
+    {
+        if (minSeen is not { } seen)
+            return (SideCheck.NotChecked, "too few readings of the module to read it: its data stopped coming, or the wheels moved");
+        double off = 0.5 + (danfoss ? DanfossReadOffPwm : 0);
+        int more = Math.Abs(extra);
+        if (more / 2.0 <= off)
+            return (SideCheck.NotChecked, string.Create(Inv,
+                $"{more} PWM more is too little for the module's PWM display to show{(danfoss ? " (a Danfoss valve's is in steps of 4)" : "")}"));
+        int seenMore = seen - min;
+        if (seenMore <= -more / 2.0)
+            return (SideCheck.Other, string.Create(Inv, $"that side was driven with a Minimum To Move {-seenMore} under the setting, where the extra adds {more}"));
+        if (seenMore < more / 2.0)
+            return (SideCheck.NotTaken, "");
+        if (seenMore > more * 1.5 + off)
+            return (SideCheck.Other, string.Create(Inv, $"that side was driven with a Minimum To Move {seenMore} above the setting, where the extra adds {more}"));
+        return (SideCheck.Taken, "");
+    }
+
+    /// <summary>
+    /// The extra Minimum To Move only: the set point held <see cref="SideCheckDeg"/> off the wheels to
+    /// that side at gain <see cref="SideCheckKp"/>, no balance, and the module's PWM read beside the
+    /// wheel angle it reports. Gain × error is taken off each PWM, which leaves the Minimum To Move the
+    /// module drove that side with (<see cref="SteerTuneMath.MinToMoveSeen"/>): the setting alone, or the
+    /// setting and the extra. Before (12-08) the set point followed the wheels half a degree ahead at gain
+    /// <see cref="ProbeKp"/> and the PWM alone was judged: with a late valve the wheels moved on towards
+    /// it, the module asked less than the setting alone gives, and a module that took the extra was said
+    /// not to. Now the PWM asked is under what moves that side, so the wheels stay still, and at gain 2 an
+    /// error read a little off changes the reading by nothing. Each reading the module sent counts once,
+    /// from <see cref="SideCheckSettleMs"/> after the set point was sent: a module whose data stopped
+    /// coming gives no more (Sourcery on fork #652). Not taken there, the same is looked for on the other
+    /// side, the set point <see cref="SideCheckOtherSideDeg"/> off the wheels: a firmware that adds the extra to
+    /// the other side drives as if it did not know it on this one, and was said to (Sourcery on fork #652).
+    /// </summary>
+    private async Task<(SideCheck Verdict, string Why)> SideMinCheckAsync(int min, int extra, CancellationToken token)
     {
         int dir = extra > 0 ? +1 : -1;
-        await ApplyAsync(ProbeKp, PwmCap, min, token, 0, extra);
+        bool danfoss = Config.DanfossEnabled;
+        await ApplyAsync(SideCheckKp, PwmCap, min, token, 0, extra);
+        var own = new List<(double ErrDeg, int Pwm)>();
+        int? minSeen;
+        int samples;
+        try
+        {
+            (minSeen, samples) = await HoldSideAsync(dir, SideCheckDeg, danfoss, own, token);
+        }
+        catch
+        {
+            // Stopped part way: what the hold read until then is kept, as for the balance (Sourcery on fork #652).
+            KeepHoldReadingsSoFar("sideCheckMinSeen", "sideCheckSamples", own, SideCheckDeg, min, extra, "that side");
+            throw;
+        }
+        int with = min + Math.Abs(extra);
+        var judged = JudgeMinExtra(minSeen, min, extra, danfoss);
+        _record?.Value("sideCheckMinExtra", extra).Value("sideCheckMinSeen", minSeen ?? -1)
+            .Value("sideCheckMinWithout", min).Value("sideCheckSamples", samples);
+        _measured.Add(string.Create(Inv,
+            $"left / right check, Minimum To Move {SteerTuneMath.Side(extra)} more: the module drove that side with a Minimum To Move of {Read(minSeen)} ({min} without it, {with} with it){Verdict(judged)}"));
+        if (judged.Verdict == SideCheck.NotTaken)
+        {
+            var other = new List<(double ErrDeg, int Pwm)>();
+            int? otherSeen;
+            int otherSamples;
+            try
+            {
+                (otherSeen, otherSamples) = await HoldSideAsync(-dir, SideCheckOtherSideDeg, danfoss, other, token);
+            }
+            catch
+            {
+                KeepHoldReadingsSoFar("sideCheckMinOtherSideSeen", "sideCheckMinOtherSideSamples", other, SideCheckOtherSideDeg,
+                    min, extra, "the " + (dir > 0 ? "left" : "right") + " side");
+                throw;
+            }
+            // The extra on the other side: driven there as it is driven on its own side when taken, or more.
+            var there = JudgeMinExtra(otherSeen, min, extra, danfoss);
+            bool onTheOtherSide = there.Verdict is SideCheck.Taken || (there.Verdict == SideCheck.Other && otherSeen > min);
+            string otherSide = dir > 0 ? "left" : "right";
+            _record?.Value("sideCheckMinOtherSideSeen", otherSeen ?? -1).Value("sideCheckMinOtherSideSamples", otherSamples);
+            _measured.Add(string.Create(Inv,
+                $"left / right check, the same looked for on the {otherSide} side: the module drove it with a Minimum To Move of {Read(otherSeen)} ({min} without it){(onTheOtherSide ? ": the extra is there" : "")}"));
+            if (onTheOtherSide)
+                judged = (SideCheck.Other, string.Create(Inv,
+                    $"the module added it to the {otherSide} side, a Minimum To Move {otherSeen - min} above the setting there"));
+        }
+        _record?.Value("sideCheckMinVerdict", (int)judged.Verdict);
+        if (judged.Verdict != SideCheck.NotChecked)
+            _record?.Value("sideCheckMinTaken", judged.Verdict == SideCheck.Taken);
+        return judged;
+
+        static string Read(int? v) => v is { } n ? n.ToString(Inv) : "(not read)";
+    }
+
+    /// <summary>
+    /// A hold of the extra Minimum To Move check stopped part way (<see cref="SideMinCheckAsync"/>): the Minimum To
+    /// Move read from the readings until then (-1 with too few) and how many, under the keys a hold that ends
+    /// writes, with <c>sideCheckStopped</c>, in the run's record and its measurements.
+    /// </summary>
+    private void KeepHoldReadingsSoFar(string seenKey, string samplesKey, List<(double ErrDeg, int Pwm)> seen, double deg,
+        int min, int extra, string side)
+    {
+        int? soFar = SteerTuneMath.MinToMoveSeen(seen, SideCheckKp, 2 * deg);
+        _record?.Value("sideCheckMinExtra", extra).Value("sideCheckMinWithout", min)
+            .Value(seenKey, soFar ?? -1).Value(samplesKey, seen.Count).Value("sideCheckStopped", true);
+        _measured.Add(string.Create(Inv,
+            $"left / right check, Minimum To Move {SteerTuneMath.Side(extra)} more, stopped part way through the hold on {side}: the module drove it with a Minimum To Move of {(soFar is { } n ? n.ToString(Inv) : "(not read)")} ({seen.Count} readings, {min} without it)"));
+    }
+
+    /// <summary>
+    /// One hold of the extra Minimum To Move check: the set point <paramref name="deg"/> off the wheels to the side
+    /// <paramref name="dir"/> (+ right), the module's PWM read beside the wheel angle it reports, each reading once
+    /// from <see cref="SideCheckSettleMs"/> on, into <paramref name="seen"/> as it comes (a hold stopped part way
+    /// keeps what it read); the Minimum To Move the module drove with (<see cref="SteerTuneMath.MinToMoveSeen"/>,
+    /// null with too few readings) and how many readings.
+    /// </summary>
+    private async Task<(int? MinSeen, int Samples)> HoldSideAsync(int dir, double deg, bool danfoss,
+        List<(double ErrDeg, int Pwm)> seen, CancellationToken token)
+    {
         await ArmAsync(token);
         double start = await RestAsync(token);
-        var recent = new Queue<double>();
-        recent.Enqueue(start);
-        var pwms = new List<int>();
-        bool danfoss = Config.DanfossEnabled;
+        double target = start + dir * deg;
+        long lastStamp = 0;
         double t0 = NowMs();
         while (NowMs() - t0 < SideCheckMs)
         {
-            AutoSteerService?.SetFreeDriveAngle(recent.Average() + dir * SideCheckDeg);
+            AutoSteerService?.SetFreeDriveAngle(target);
             var s = await SampleAsync(token);
-            recent.Enqueue(s.Angle);
-            if (recent.Count > 4) recent.Dequeue();
             if ((s.Angle - start) * dir <= -WrongWayDeg)
                 throw new TuneAbort(WrongWayText);
-            // (A Danfoss valve's display is its valve position: 128 + PWM / 4.)
-            if (NowMs() - t0 >= 150)
-                pwms.Add(danfoss ? Math.Abs(s.Pwm - 128) * 4 : s.Pwm);
+            // From when the module has the set point, each reading once.
+            if (s.DataT - t0 >= SideCheckSettleMs && (seen.Count == 0 || s.Stamp != lastStamp))
+            {
+                seen.Add(((target - s.Angle) * dir, DrivenOf(s.Pwm, danfoss)));
+                lastStamp = s.Stamp;
+            }
         }
         await RestAsync(token);
         Disarm();
-        int seen = SteerTuneMath.Median(pwms);
-        int without = (int)Math.Floor(ProbeKp * SideCheckDeg) + min;
-        bool taken = seen >= without + Math.Abs(extra) / 2.0;
-        _record?.Value("sideCheckMinExtra", extra).Value("sideCheckPwmSeen", seen)
-            .Value("sideCheckPwmWithout", without).Value("sideCheckTaken", taken);
-        _measured.Add(string.Create(Inv,
-            $"left / right check, Minimum To Move {SteerTuneMath.Side(extra)} more: the module asked PWM {seen} {SideCheckDeg:F1} deg off ({without} without it, {without + Math.Abs(extra)} with it){(taken ? "" : ": not taken")}"));
-        return taken;
+        return (SteerTuneMath.MinToMoveSeen(seen, SideCheckKp, 2 * deg), seen.Count);
     }
 
     // ============================================================ part 3: Proportional Gain
@@ -1723,7 +2116,7 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
     private async Task<Sample> SampleAsync(CancellationToken token, int ms = SampleMs)
     {
         await WaitAsync(ms, token);
-        var d = CurrentModuleData;
+        var (d, stamp, ageMs) = ReadModule();
         LiveSteerAngle = Math.Round(d.ActualSteerAngle, 1);
         if (_armed && (_stopLatched || d.SteerSwitchActive))
             throw new TuneAbort(ModuleStoppedText);
@@ -1732,8 +2125,45 @@ public class TuneSteeringStepViewModel : SwitchGatedWizardStep
                 $"The wheels went more than {WindowDeg:F0}° from where they started, so the test stopped. Check the wheel angle sensor and the motor direction; a valve that goes on turning long after it is let go does this too."));
         if (_speedKmh > MaxTestSpeedKmh)
             throw new TuneAbort("Too fast for this test, so it stopped: keep to walking pace.");
-        return new Sample(NowMs(), d.ActualSteerAngle, d.PwmDisplay);
+        double now = NowMs();
+        return new Sample(now, d.ActualSteerAngle, d.PwmDisplay, stamp, now - ageMs);
     }
+
+    private long _unknownArrivals;
+
+    /// <summary>
+    /// The module's last PGN 253 with a stamp of its own and its age (ms), read as one from the service
+    /// (<see cref="IAutoSteerService.LastSteerReading"/>): the data and its time read one after the other paired
+    /// one reading's PWM with the next one's stamp when a PGN 253 came between them, and that PWM was counted as
+    /// the next reading (Sourcery on fork #652). When it is not known when the data came (no module data yet, a
+    /// service that does not say), each look is taken as a new reading, just come, as before the left / right
+    /// check counted readings. The tests give the data and its stamp themselves (<see cref="ReadModuleData"/>,
+    /// <see cref="ReadModuleArrival"/>).
+    /// </summary>
+    internal (SteerModuleData Data, long Stamp, double AgeMs) ReadModule()
+    {
+        var service = AutoSteerService;
+        if (ReadModuleData != null || ReadModuleArrival != null || service == null)
+        {
+            var data = CurrentModuleData;
+            return ReadModuleArrival?.Invoke() is { } known
+                ? (data, known.Stamp, known.AgeMs)
+                : (data, long.MinValue + ++_unknownArrivals, 0);
+        }
+        // Its age by the monotonic clock it was stamped with when it came off its socket: by the time of day, a
+        // clock set back after it came made an old reading look just come, and it was counted after the set
+        // point (Sourcery on fork #652).
+        var (d, at, received) = service.LastSteerReading;
+        return at == DateTime.MinValue || received == long.MinValue
+            ? (d, long.MinValue + ++_unknownArrivals, 0)
+            : (d, received, Math.Max(0, Stopwatch.GetElapsedTime(received).TotalMilliseconds));
+    }
+
+    /// <summary>
+    /// A PWM the module reported as the drive (PGN 253): a Danfoss valve's display is 128 + the drive / 4, the
+    /// drive within <see cref="DanfossReadOffPwm"/> of it.
+    /// </summary>
+    private static int DrivenOf(int display, bool danfoss) => danfoss ? Math.Abs(display - 128) * 4 : display;
 
     // ============================================================ lifecycle
 

@@ -20,7 +20,7 @@ namespace AgOpenWeb.Services.Pipeline;
 
 /// <summary>
 /// The way through the headland at a dead end (fork only; <c>GuidanceConfig.DeadEndWay</c>).
-/// When no U-turn was made at the end of the pass ahead (<see cref="YouTurnStateMachine.NoTurnAtThisEnd"/>)
+/// When no U-turn was made at the end of the pass ahead (<see cref="YouTurnStateMachine.NoTurnMadeAtThisEnd"/>)
 /// and the crop's end is near, a forward-only way is searched for in the background: on along the
 /// pass past the crop's end, through the headland and onto a pass still to do at its start
 /// (<see cref="YouTurnCreationService.PrepareHeadlandWay"/>, <see cref="HeadlandWaySearch"/>), then
@@ -76,7 +76,7 @@ internal sealed class HeadlandWayStep
     /// <param name="WayDriven">The pipeline's way onto a line now (its line-entry path).</param>
     /// <param name="Inline">The search runs in the cycle, to its end, not in the background: only the
     /// tests that drive the way cycle by cycle (<c>GpsPipelineService.HeadlandWayInline</c>).</param>
-    /// <param name="NoTurnHere">No U-turn was made at the end of the pass ahead (<see cref="YouTurnStateMachine.NoTurnAtThisEnd"/>).</param>
+    /// <param name="NoTurnHere">No U-turn was made at the end of the pass ahead (<see cref="YouTurnStateMachine.NoTurnMadeAtThisEnd"/>).</param>
     /// <param name="Blocked">The Go around obstacles with no room round them on this pass, which the way
     /// keeps out of as U-turn obstacles (<c>GoAroundPasses.CurrentBlocked</c>, their places in the
     /// field's list; null is none). Compared one by one: another set is another search.</param>

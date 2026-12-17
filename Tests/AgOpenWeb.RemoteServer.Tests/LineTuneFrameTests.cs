@@ -48,11 +48,11 @@ public class LineTuneFrameTests
     private static byte[] Frame(bool stanley, bool both) => WireCodec.EncodeStatus(
         Base with { LineTune = new LineTuneDto(2, stanley, 3, "Measuring", "", "0.30 m out", both) });
 
-    /// <summary>What the tail holds after "both ways compared": the job's two times, f64 each, then the implement
-    /// GPS's tow-between flag (u8) and its antenna's place behind the cart's hitch (f32), then the sim bar's realistic
-    /// roll, pitch and side draft (u8), then whether the tractor is steered for the implement (u8, 0 here: nothing
-    /// follows it then; phase 8).</summary>
-    private const int AfterBoth = 16 + 5 + 1 + 1;
+    /// <summary>What the tail holds after "both ways compared": the job's two times, f64 each, then the implement's
+    /// roll zero by turning round (u8, f32, f32) and its card's live checks, turn and spot (u8, f32, f32, f32), then where
+    /// its sections are placed (u8, f32), then Smart WAS's share with a section on and samples left out, not straight
+    /// and for the fix (f32, i32, i32).</summary>
+    private const int AfterBoth = 16 + 9 + 13 + 5 + 12 + SteerTrimFrameTests.ToEnd;
 
     /// <summary>The tail's first byte: "both ways compared".</summary>
     private static int BothAt(byte[] frame) => frame.Length - 1 - AfterBoth;

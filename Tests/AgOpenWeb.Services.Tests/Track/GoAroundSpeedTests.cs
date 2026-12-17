@@ -113,6 +113,87 @@ public class GoAroundSpeedTests
         Assert.That((Steering with { Hold = 1 }).LookAhead(0), Is.EqualTo(2).Within(1e-9));
     }
 
+    [Test]
+    public void Off_the_line_the_look_ahead_is_the_pipelines_with_its_acquire_factor()
+    {
+        // The pipeline steers by the look-ahead of last cycle's distance off the line (GoalLookAheadDistance.Of): the
+        // hold on the line, the hold times the acquire factor from 0.4 m off, blended between (Sourcery on fork #321).
+        // A factor under 1 would shorten it and tell a faster speed: the model keeps the hold there, the safe side.
+        foreach (double acquire in new[] { 0.5, 0.9, 1.0, 1.5, 3.0 })
+            foreach (double kmh in new[] { 0.0, 6, 12 })
+                foreach (double xte in new[] { 0.0, 0.05, 0.1, 0.2, 0.35, 0.4, 1.0, -0.3 })
+                    Assert.That((Steering4 with { AcquireFactor = acquire }).LookAhead(kmh, xte),
+                        Is.EqualTo(GoalLookAheadDistance.Of(4, Math.Max(1, acquire), 1.5, 2, kmh, xte)).Within(1e-9),
+                        $"acquire {acquire}, {kmh} km/h, {xte} m off");
+    }
+
+    [Test]
+    public void A_longer_look_ahead_off_the_line_cuts_the_bend_more()
+    {
+        // The model drives the bend with the look-ahead the pipeline would take at each step: once the tractor is off
+        // the line in the bend, an acquire factor over 1 lengthens it and the bend is cut more. One under 1 would cut it
+        // less, and is left out: the warning never tells a faster speed for it.
+        var (bend, _, _) = Bend();
+        double one = CutAt(bend, 10, Steering4);
+        double longer = CutAt(bend, 10, Steering4 with { AcquireFactor = 2 });
+        double shorter = CutAt(bend, 10, Steering4 with { AcquireFactor = 0.5 });
+        TestContext.Out.WriteLine($"cut at 10 km/h: acquire 1 {one:F3} m, 2 {longer:F3} m, 0.5 {shorter:F3} m");
+        Assert.That(longer, Is.GreaterThan(one + 0.01), "acquire factor 2");
+        Assert.That(shorter, Is.EqualTo(one).Within(1e-9), "acquire factor 0.5: as 1");
+    }
+
+    [Test]
+    public void The_safe_speed_is_looked_for_from_a_tractors_speed_at_most()
+    {
+        // A speed no tractor drives (a receiver's glitch, a sentence made up on the network) is looked at from
+        // FastestKmh down, one model run a km/h (Sourcery on fork #321).
+        int runs = 0;
+        Func<double, double> cut = kmh => { runs++; return 1.0; }; // too much at every speed
+        Assert.That(GoAroundSpeed.SafeKmh(cut, 0.2, 1e9), Is.EqualTo(0));
+        Assert.That(runs, Is.LessThanOrEqualTo(GoAroundSpeed.FastestKmh), "never more runs than the fastest speed");
+        runs = 0;
+        Assert.That(GoAroundSpeed.SafeKmh(cut, 0.2, double.NaN), Is.EqualTo(0));
+        Assert.That(GoAroundSpeed.SafeKmh(cut, 0.2, double.PositiveInfinity), Is.EqualTo(0));
+        Assert.That(runs, Is.EqualTo(0), "no speed: nothing driven");
+        Assert.That(GoAroundSpeed.SafeKmh(kmh => 0.02 * kmh, 0.2, 500), Is.EqualTo(10), "the answer below it is the same");
+    }
+
+    [Test]
+    public void On_a_lap_the_place_along_it_goes_on_across_the_seam()
+    {
+        // A square lap 100 m a side, its last point its first. The tractor walked along it from the last segment
+        // and past the seam is on the first segment, a few metres along it, not at the lap's whole length (Sourcery
+        // on fork #321: the walk stopped at the end, and every bend after the seam read as passed).
+        var corners = new[] { new Vec3(0, 0, 0), new Vec3(0, 100, 0), new Vec3(100, 100, 0), new Vec3(100, 0, 0) };
+        var lap = new List<Vec3>();
+        for (int c = 0; c < 4; c++)
+        {
+            var a = corners[c];
+            var b = corners[(c + 1) % 4];
+            for (int i = 0; i < 20; i++) lap.Add(new Vec3(a.Easting + (b.Easting - a.Easting) * i / 20.0, a.Northing + (b.Northing - a.Northing) * i / 20.0, 0));
+        }
+        lap.Add(lap[0]);
+        var stations = GoAroundSpeed.Stations(lap);
+        Assert.That(GoAroundSpeed.IsClosed(lap), Is.True);
+
+        int seg = GoAroundSpeed.NearestSegment(lap, 3, 0.2);
+        Assert.That(seg, Is.EqualTo(lap.Count - 2), "on the last segment, coming west along the south side");
+        double s = 0;
+        for (double n = 0.1; n <= 8; n += 0.3) (s, _) = GoAroundSpeed.Locate(lap, stations, ref seg, 0.1, n); // north up the west side
+        Assert.That(seg, Is.LessThan(3), "on the lap's first segments");
+        Assert.That(s, Is.InRange(7, 9), "the station after the seam");
+
+        // Back across the seam the other way, and an open line is walked as before.
+        for (double e = 0.5; e <= 4.5; e += 0.3) (s, _) = GoAroundSpeed.Locate(lap, stations, ref seg, e, 0.1);
+        Assert.That(seg, Is.EqualTo(lap.Count - 2), "back on the last segment");
+        Assert.That(s, Is.InRange(stations[^1] - 7, stations[^1]));
+        var open = lap.Take(lap.Count - 1).ToList();
+        Assert.That(GoAroundSpeed.IsClosed(open), Is.False);
+        int openSeg = open.Count - 2;
+        GoAroundSpeed.Locate(open, GoAroundSpeed.Stations(open), ref openSeg, 0.1, 5);
+        Assert.That(openSeg, Is.EqualTo(open.Count - 2), "an open line's walk stops at its end");
+    }
+
     // ── the warning ────────────────────────────────────────────────────────────────────────
 
     // Drives the warning along the bent pass north at kmh from N -150 to N 60, a step every 0.1 s;
@@ -173,6 +254,33 @@ public class GoAroundSpeedTests
     }
 
     [Test]
+    public void Told_coming_to_it_and_passed_the_other_way_it_is_told_again()
+    {
+        // Told coming north, turned round before the bend and driven south away from it (past it that way), then north
+        // again: told again. Only the way driven was forgotten, and the second time north said nothing (Sourcery on
+        // fork #321).
+        var (bend, track, margin) = Bend();
+        var (from, _) = Stretch(bend);
+        double toldAt = bend.Points[from].Northing - GoAroundSpeedWarning.LeadSeconds * 12 / 3.6;
+        var warning = new GoAroundSpeedWarning();
+        Assert.That(Approach(warning, bend, track, margin, 12, -150, toldAt + 3), Has.Count.EqualTo(1), "told");
+        Assert.That(Approach(warning, bend, track, margin, 12, toldAt + 3, toldAt - 30, north: false), Is.Empty, "south");
+        Assert.That(Approach(warning, bend, track, margin, 12, toldAt - 30, 60), Has.Count.EqualTo(1), "north again");
+    }
+
+    [Test]
+    public void Not_told_within_the_tolerance_over_the_safe_speed()
+    {
+        // 0.4 km/h over the fastest whole km/h that keeps inside the margin: within the tolerance, nothing told. The
+        // search started below the speed less the tolerance and found the next km/h down, and told that (Sourcery on
+        // fork #321).
+        var (bend, track, margin) = Bend();
+        var w = Approach(new GoAroundSpeedWarning(), bend, track, margin, 12).Single().W;
+        var told = Approach(new GoAroundSpeedWarning(), bend, track, margin, w.SafeKmh + 0.4);
+        Assert.That(told, Is.Empty, $"{w.SafeKmh + 0.4} km/h");
+    }
+
+    [Test]
     public void Not_told_at_the_safe_speed_nor_with_room_to_spare()
     {
         var (bend, track, margin) = Bend();
@@ -197,16 +305,18 @@ public class GoAroundSpeedTests
     [Test]
     public void Each_speed_is_worked_out_once_for_the_line()
     {
-        // The cycle at 10 Hz asks again and again: the model runs once per speed (half km/h) and way.
+        // The cycle at 10 Hz asks again and again: the model runs once per speed (half km/h) and way. Counted, through
+        // the bend and past it, each time told again (Sourcery on fork #321: timed over the approach alone, before the
+        // bend, a warning that kept no cut passed).
         var (bend, track, margin) = Bend();
         var warning = new GoAroundSpeedWarning();
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        Approach(warning, bend, track, margin, 12);
-        double first = sw.Elapsed.TotalMilliseconds;
-        sw.Restart();
-        for (int k = 0; k < 20; k++) Approach(warning, bend, track, margin, 12, -150, -60);
-        double again = sw.Elapsed.TotalMilliseconds / 20;
-        TestContext.Out.WriteLine($"first approach {first:F1} ms, an approach after {again:F2} ms");
-        Assert.That(again, Is.LessThan(first), "the cuts are kept");
+        Assert.That(Approach(warning, bend, track, margin, 12), Has.Count.EqualTo(1));
+        int runs = warning.ModelRuns;
+        Assert.That(runs, Is.GreaterThan(1), "the speed and the slower ones looked at");
+        for (int k = 0; k < 5; k++)
+            Assert.That(Approach(warning, bend, track, margin, 12), Has.Count.EqualTo(1), "told again each time");
+        Assert.That(warning.ModelRuns, Is.EqualTo(runs), "no speed driven in the model again");
+        Approach(warning, bend, track, margin, 9);
+        Assert.That(warning.ModelRuns, Is.LessThanOrEqualTo(runs + 1), "a slower speed already looked at is kept too");
     }
 }

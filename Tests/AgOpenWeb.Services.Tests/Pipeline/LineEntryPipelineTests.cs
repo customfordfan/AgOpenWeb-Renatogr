@@ -715,14 +715,18 @@ public class LineEntryPipelineTests
     public void A_line_from_the_headland_into_the_crop_is_left_to_the_end_of_the_pass()
     {
         // Joined in the south headland facing north on the ordinary pass: the line runs into the
-        // crop, so nothing here stops it before the north headland.
+        // crop, so nothing here stops it before the north headland. Driven on into it, past where
+        // the watch of a line along the headland stops, 20 m before the fence (Sourcery on fork
+        // #325: driven to 240 m only, a watch armed for this pass, stopping at 270 m, passed).
         OpenField(LineEntryMode.Nearest, hard: true);
-        var (track, off) = DriveUntilOff(_passLineE, 0, 0, untilN: 240);
+        double stopsAt = 290 - YouTurnPathingService.HeadlandPassStopReach;
+        var (track, off) = DriveUntilOff(_passLineE, 0, 0, untilN: stopsAt + 15);
 
         Assert.Multiple(() =>
         {
             Assert.That(off, Is.Null, off?.DisengageReason);
-            Assert.That(track[^1].Northing, Is.GreaterThanOrEqualTo(239));
+            Assert.That(track[^1].Northing, Is.GreaterThanOrEqualTo(stopsAt + 14));
+            Assert.That(track.Max(p => Math.Abs(p.Easting - _passLineE)), Is.LessThan(0.5), "on the line all the way");
         });
     }
 

@@ -56,6 +56,13 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
     private const int PlateauStableSamples = 5;
     private const int PollIntervalMs = 100;
     private const int PlateauTimeoutMs = 6000;
+    /// <summary>
+    /// The most the wheels may move across the <see cref="PlateauStableSamples"/> readings of a plateau: as slow as
+    /// <see cref="StillTurningDeg"/> a second. Each reading within <see cref="PlateauThresholdDeg"/> of the one before
+    /// is under 2°/s, and wheels crawling at 1 to 2°/s on their way to the lock read as stopped there (Sourcery on fork
+    /// #285).
+    /// </summary>
+    private const double PlateauMostMoveDeg = StillTurningDeg * PlateauStableSamples * PollIntervalMs / 1000.0;
     /// <summary>Settle at centre between the two locks; the end of the test waits for centre.</summary>
     private const int CenterReturnSettleMs = 800;
     /// <summary>
@@ -273,6 +280,14 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
         double startAngle = CurrentWasAngle;
         Progress = 0;
         PhaseResult = "";
+        // A run starts with nothing found: run again after one that set the angle, a run that sets nothing said "Max
+        // steer angle not changed" and the first run's angle was still saved when the step was left (Sourcery on fork
+        // #285).
+        CalibrationCompleted = false;
+        TestDone = false;
+        DetectedMaxAngleRight = 0;
+        DetectedMaxAngleLeft = 0;
+        MaxSteerAngle = (int)Math.Round(ConfigService.Store.Vehicle.MaxSteerAngle);
         bool wrongWay = false;
         // The pushes read so far, kept in the history however the run ends (fork only).
         Push? rightRead = null, leftRead = null;
@@ -295,6 +310,9 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
             _pushNow = null;
             if (rightPush.WrongWay)
             {
+                // The reading that stopped it, in the log as well as the history (Sourcery on fork #287).
+                LogLines(FormattableString.Invariant(
+                    $"Readings: start {startAngle:F1}°, pushed right the wheels went the wrong way, to {rightPush.Angle:F1}°."));
                 wrongWay = true;
                 Phase = MaxSteeringAnglePhase.WaitingToStart;
                 Progress = 0;
@@ -316,6 +334,8 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
             _pushNow = null;
             if (leftPush.WrongWay)
             {
+                LogLines(FormattableString.Invariant(
+                    $"Readings: start {startAngle:F1}°, pushed right to {rightPush.Angle:F1}°, pushed left the wheels went the wrong way, to {leftPush.Angle:F1}°."));
                 wrongWay = true;
                 Phase = MaxSteeringAnglePhase.WaitingToStart;
                 Progress = 0;
@@ -384,10 +404,10 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
             CalibrationCompleted = true;
             TestDone = true;
             Phase = MaxSteeringAnglePhase.Complete;
-            PhaseResult =
-                $"Right max: {DetectedMaxAngleRight:F1}\n" +
-                $"Left max: {DetectedMaxAngleLeft:F1}\n" +
-                $"Max steer angle (raw WAS): {MaxSteerAngle}";
+            // With a point whatever the computer's language: it is in the log too, and a bug report's numbers are read
+            // with a point (Sourcery on fork #287).
+            PhaseResult = FormattableString.Invariant(
+                $"Right max: {DetectedMaxAngleRight:F1}\nLeft max: {DetectedMaxAngleLeft:F1}\nMax steer angle (raw WAS): {MaxSteerAngle}");
             kept = true;
             Keep(CalibrationOutcomes.Set, string.Create(CultureInfo.InvariantCulture,
                     $"Right lock {DetectedMaxAngleRight:F1}°, left lock {DetectedMaxAngleLeft:F1}°: Max Steer Angle {MaxSteerAngle} (90 % of the smaller) when the step is left."),
@@ -460,10 +480,11 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
         double start = CurrentWasAngle;
         AutoSteerService?.SetFreeDriveAngle(commandedAngleDeg);
 
-        double previous = start;
+        double previous = start, beforePrevious = start;
         int stableCount = 0;
         int elapsed = 0;
         var lastSecond = new Queue<double>();
+        var readings = new List<double>(PlateauTimeoutMs / PollIntervalMs);
 
         while (elapsed < PlateauTimeoutMs)
         {
@@ -478,15 +499,19 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
             if (Math.Sign(commandedAngleDeg) * (sample - start) < -WrongWayLimitDeg)
                 return new Push(sample, StillTurning: false, WrongWay: true);
 
+            readings.Add(sample);
             if (Math.Abs(sample - previous) < PlateauThresholdDeg)
             {
-                if (++stableCount >= PlateauStableSamples)
+                // ...and across those readings no faster than StillTurningDeg a second (PlateauMostMoveDeg).
+                double plateauFrom = readings.Count > PlateauStableSamples ? readings[^(PlateauStableSamples + 1)] : start;
+                if (++stableCount >= PlateauStableSamples && Math.Abs(sample - plateauFrom) < PlateauMostMoveDeg)
                     return new Push(sample, StillTurning: false);
             }
             else
             {
                 stableCount = 0;
             }
+            beforePrevious = previous;
             previous = sample;
 
             lastSecond.Enqueue(sample);
@@ -494,10 +519,12 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
                 lastSecond.Dequeue();
         }
 
-        // Wheels that stopped just before the time ran out (their last readings already under
-        // the plateau threshold, too few to make a plateau) read their lock: the approach is
-        // still in the last second, so that alone is no sign of wheels on their way.
-        bool stillTurning = stableCount == 0 && lastSecond.Count > 0
+        // Wheels that stopped just before the time ran out (their last readings still, too few to make a plateau) read
+        // their lock: the approach is still in the last second, so that alone is no sign of wheels on their way. Still
+        // turning is the last reading moved as fast as StillTurningDeg a second too: under the plateau threshold, the
+        // readings of wheels crawling to the lock at 1 to 2°/s read as stopped (Sourcery on fork #285).
+        bool stillTurning = lastSecond.Count > 0
+            && Math.Abs(previous - beforePrevious) >= StillTurningDeg * PollIntervalMs / 1000.0
             && Math.Sign(commandedAngleDeg) * (previous - lastSecond.Peek()) >= StillTurningDeg;
         return new Push(previous, stillTurning);
     }
@@ -526,7 +553,7 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
         if (movedRight >= MinLockMovementDeg && movedLeft >= MinLockMovementDeg)
             return null;
         if (movedRight <= -MinLockMovementDeg && movedLeft <= -MinLockMovementDeg)
-            return $"The wheels moved the opposite way (right {right:F1}°, left {left:F1}°) — check the WAS and motor direction.";
+            return FormattableString.Invariant($"The wheels moved the opposite way (right {right:F1}°, left {left:F1}°) — check the WAS and motor direction.");
         // One side only when the other reached a real angle. Wheels with too little push turn a
         // few degrees either way of where the tyres rest, and the start is anywhere in that
         // band, so one reading lands beside it: a tester's block read start 1.9°, right 7.7°,
@@ -535,13 +562,15 @@ public class MaxSteeringAngleStepViewModel : SwitchGatedWizardStep
         if (Math.Max(movedRight, movedLeft) >= ShortLockDeg)
         {
             string went = movedRight >= movedLeft ? "right" : "left", stuck = went == "right" ? "left" : "right";
-            return $"The wheels turned {went} but hardly {stuck} (start {start:F1}°, right {right:F1}°, left {left:F1}°).";
+            return FormattableString.Invariant($"The wheels turned {went} but hardly {stuck} (start {start:F1}°, right {right:F1}°, left {left:F1}°).");
         }
         double span = Math.Max(start, Math.Max(right, left)) - Math.Min(start, Math.Min(right, left));
         if (span >= MinLockMovementDeg)
-            return $"The wheels moved only {span:F1}° in all: steered right they stopped at {right:F1}°, steered left at {left:F1}° (start {start:F1}°).";
+            return FormattableString.Invariant($"The wheels moved only {span:F1}° in all: steered right they stopped at {right:F1}°, steered left at {left:F1}° (start {start:F1}°).");
         // Arming was checked before the test started, so the switch isn't the cause here.
-        return $"The wheels didn't move (start {start:F1}°, right {right:F1}°, left {left:F1}°). " +
+        // The numbers with a point whatever the culture: the text goes to the vehicle's calibration history on the disk
+        // too (Sourcery on fork #285).
+        return FormattableString.Invariant($"The wheels didn't move (start {start:F1}°, right {right:F1}°, left {left:F1}°). ") +
                "The module was steering: check the valve or motor, its power, and the WAS.";
     }
 

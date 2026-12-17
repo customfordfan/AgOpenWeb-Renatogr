@@ -100,7 +100,23 @@ function renderFieldsAndJobs() {
     const tn = document.getElementById('fj-taskname');
     if (!tn.value && document.activeElement !== tn) tn.value = isoDate();
   }
+  fjSetWorkTypeState();
 }
+// Set on Job (fork): the job picked in the list gets the work type in the Work Type box, the one a new job would
+// start with. A job started without one, or with the wrong one, had no way to get another (a tester, 16 Dec 2026).
+// Only with a job of this field picked and a work type typed or picked.
+function fjSetWorkTypeState() {
+  const picked = !!fjSelField && !!fjSelJob && fjJobsArr().some(j => j.taskName === fjSelJob);
+  document.getElementById('fj-setwt').disabled = !picked || !document.getElementById('fj-worktype').value.trim();
+}
+document.getElementById('fj-worktype').addEventListener('input', fjSetWorkTypeState);
+document.getElementById('fj-setwt').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  // Tabs and line breaks (pasted text) as one space: the tab parts the command's fields.
+  const wt = document.getElementById('fj-worktype').value.replace(/\s+/g, ' ').trim();
+  if (!fjSelField || !fjSelJob || !wt) return;
+  transport.send('field.setWorkType|' + [fjSelField, fjSelJob, wt].join('\t'));
+});
 function isoDate() { const d = new Date(), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
 function isoTime() { const d = new Date(), p = n => String(n).padStart(2, '0'); return p(d.getHours()) + '-' + p(d.getMinutes()); }
 // New-job form helpers
@@ -205,11 +221,14 @@ function createFromKml() {
 document.getElementById('iso-create').addEventListener('pointerdown', e => { e.stopPropagation(); createFromIsoXml(); });
 document.getElementById('kml-create').addEventListener('pointerdown', e => { e.stopPropagation(); createFromKml(); });
 // Enter in a new field's name box does what its Create Field button does (the on-screen
-// keyboard's OK sends Enter too). A held key creates once.
+// keyboard's OK sends Enter too). A held key creates once. The Enter is this box's alone: creating
+// closes the panel and the box loses the focus, so a hotkey set on Enter (js/map-input.js, on the
+// window) would act on it too (fork only; Sourcery on the review copy of official #826).
 for (const [box, create] of [['nf-name', createNewField], ['fe-name', createFromExisting], ['iso-name', createFromIsoXml], ['kml-name', createFromKml]])
   document.getElementById(box).addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing) return;
     e.preventDefault();
+    e.stopPropagation();
     if (!e.repeat) create();
   });
 

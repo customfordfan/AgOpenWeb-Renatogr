@@ -53,11 +53,39 @@ public static class GoAroundSpeed
     /// <param name="Hold">The look-ahead hold (Steer Response), metres.</param>
     /// <param name="Mult">The look-ahead's speed multiplier.</param>
     /// <param name="MinLookAhead">The least look-ahead, metres.</param>
-    public readonly record struct Follower(double Wheelbase, double MaxSteerDeg, double Hold, double Mult, double MinLookAhead)
+    /// <param name="AcquireFactor">The look-ahead's share off the line (Acquire Factor): the hold times it from 0.4 m off,
+    /// blended from 0.1 m. 1 leaves the look-ahead as on the line. Taken only above 1 (see <see cref="LookAhead(double, double)"/>).</param>
+    public readonly record struct Follower(double Wheelbase, double MaxSteerDeg, double Hold, double Mult, double MinLookAhead,
+        double AcquireFactor = 1)
     {
         /// <summary>The look-ahead on the line at <paramref name="kmh"/>, as the pipeline's (AgOpenGPS CVehicle.UpdateGoalPointDistance).</summary>
-        public double LookAhead(double kmh) => Math.Max(MinLookAhead, Math.Abs(kmh) * 0.05 * Mult * Hold + Hold);
+        public double LookAhead(double kmh) => LookAhead(kmh, 0);
+
+        /// <summary>
+        /// The look-ahead at <paramref name="kmh"/> with the pivot <paramref name="xte"/> metres off the line the step
+        /// before, the pipeline's own (<c>GoalLookAheadDistance.Of</c>): a bend is cut off the line, where the acquire
+        /// factor changes it (Sourcery on fork #321). A factor above 1 lengthens it there and the bend is cut more, so it is
+        /// taken; one under 1 (0.9 by definition) would shorten it and tell a faster speed, so it is left out and the warning
+        /// stays on the safe side: with it, the obstacle rig's 8 m front boom was told 11 km/h for a 5 m bend and kept
+        /// 4 mm less from the tree than the margin less its 10 cm reserve allows.
+        /// </summary>
+        public double LookAhead(double kmh, double xte)
+        {
+            double acquire = Hold * Math.Max(1, AcquireFactor);
+            double off = Math.Abs(xte);
+            double h = off <= 0.1 ? Hold
+                     : off >= 0.4 ? acquire
+                     : acquire + (1 - (off - 0.1) / 0.3) * (Hold - acquire);
+            return Math.Max(MinLookAhead, Math.Abs(kmh) * 0.05 * Mult * h + h);
+        }
     }
+
+    /// <summary>
+    /// The fastest speed <see cref="SafeKmh"/> starts from, km/h: a speed read faster than any tractor drives (a receiver's
+    /// glitch, a sentence made up on the network) is looked at from here down, one model run a km/h, not from its own
+    /// value (Sourcery on fork #321).
+    /// </summary>
+    public const int FastestKmh = 60;
 
     /// <summary>The cut allowed with a safety margin of <paramref name="margin"/> metres.</summary>
     public static double Allowed(double margin) => Math.Max(MinAllowed, margin - Reserve);
@@ -76,6 +104,7 @@ public static class GoAroundSpeed
     {
         if (line.Count < 2 || kmh <= 0 || fence.Count < 3) return 0;
         double v = kmh / 3.6, ld = f.LookAhead(kmh), dir = forward ? 1 : -1;
+        double xte = 0; // the pivot's distance from the line the step before: the look-ahead the pipeline steers with
         double sStart = forward ? stations[bendFrom] - ld - 10 : stations[bendTo] + ld + 10;
         sStart = Math.Clamp(sStart, 0, stations[^1]);
         double sEnd = forward ? stations[bendTo] + 2 : stations[bendFrom] - 2;
@@ -95,7 +124,7 @@ public static class GoAroundSpeed
         for (int k = 0; k < steps; k++)
         {
             seg = Nearest(line, seg, e, n);
-            var (s, _) = Project(line, stations, seg, e, n);
+            var (s, latLeft) = Project(line, stations, seg, e, n);
             if (forward ? s > sEnd : s < sEnd) break;
             if (e > minE - 2 && e < maxE + 2 && n > minN - 2 && n < maxN + 2)
             {
@@ -103,7 +132,10 @@ public static class GoAroundSpeed
                 worst = Math.Max(worst, Depth(fence, e, n) - Math.Max(0, Depth(fence, le, ln)));
             }
 
-            // Pure Pursuit: the goal point the look-ahead along the line from the nearest point.
+            // Pure Pursuit: the goal point the look-ahead along the line from the nearest point, the look-ahead from
+            // last step's distance off the line, as the pipeline takes last cycle's.
+            ld = f.LookAhead(kmh, xte);
+            xte = latLeft;
             var (ge, gn, _) = At(line, stations, Math.Clamp(s + dir * ld, 0, stations[^1]));
             double dx = ge - e, dy = gn - n, d2 = dx * dx + dy * dy;
             double latRight = dx * Math.Cos(h) - dy * Math.Sin(h);
@@ -139,13 +171,14 @@ public static class GoAroundSpeed
     }
 
     /// <summary>
-    /// The fastest speed, in whole km/h from <paramref name="belowKmh"/> down to
+    /// The fastest speed, in whole km/h from <paramref name="belowKmh"/> (never above <see cref="FastestKmh"/>) down to
     /// <paramref name="lowestKmh"/>, at which <paramref name="cut"/> stays within
     /// <paramref name="allowed"/>; 0 when none does.
     /// </summary>
     public static int SafeKmh(Func<double, double> cut, double allowed, double belowKmh, int lowestKmh = 2)
     {
-        for (int kmh = (int)Math.Floor(belowKmh); kmh >= lowestKmh; kmh--)
+        if (!double.IsFinite(belowKmh)) return 0;
+        for (int kmh = (int)Math.Floor(Math.Min(belowKmh, FastestKmh)); kmh >= lowestKmh; kmh--)
             if (cut(kmh) <= allowed) return kmh;
         return 0;
     }
@@ -208,14 +241,44 @@ public static class GoAroundSpeed
         return (Project(line, stations, seg, e, n).S, Math.Atan2(b.Easting - a.Easting, b.Northing - a.Northing));
     }
 
-    // The segment nearest (e, n), walked from seg while that gets nearer.
+    // The segment nearest (e, n), walked from seg while that gets nearer. On a closed line (a lap: its last point is its
+    // first) the walk goes on across the seam, from the last segment to the first and back: stopped at the end, the
+    // tractor past the seam stayed on the lap's last segment, its station the lap's whole length, and every bend
+    // after the seam read as passed (Sourcery on fork #321).
     private static int Nearest(IReadOnlyList<Vec3> line, int seg, double e, double n)
     {
         double D(int i) => SegmentDistance2(line[i], line[i + 1], e, n);
+        int segs = line.Count - 1;
         double here = D(seg);
-        while (seg + 1 < line.Count - 1 && D(seg + 1) < here) here = D(++seg);
-        while (seg > 0 && D(seg - 1) < here) here = D(--seg);
+        if (!IsClosed(line))
+        {
+            while (seg + 1 < segs && D(seg + 1) < here) here = D(++seg);
+            while (seg > 0 && D(seg - 1) < here) here = D(--seg);
+            return seg;
+        }
+        for (int k = 0; k < segs; k++)
+        {
+            int next = (seg + 1) % segs;
+            double d = D(next);
+            if (d >= here) break;
+            here = d; seg = next;
+        }
+        for (int k = 0; k < segs; k++)
+        {
+            int prev = (seg - 1 + segs) % segs;
+            double d = D(prev);
+            if (d >= here) break;
+            here = d; seg = prev;
+        }
         return seg;
+    }
+
+    /// <summary>The line is a loop: three segments or more, its last point on its first (within a centimetre).</summary>
+    internal static bool IsClosed(IReadOnlyList<Vec3> line)
+    {
+        if (line.Count < 4) return false;
+        double de = line[^1].Easting - line[0].Easting, dn = line[^1].Northing - line[0].Northing;
+        return de * de + dn * dn < 1e-4;
     }
 
     private static double SegmentDistance2(Vec3 a, Vec3 b, double e, double n)

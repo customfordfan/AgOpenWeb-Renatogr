@@ -31,7 +31,8 @@ public partial class GeoJsonFieldService
     /// headland lines and segments, the background photo and, with <paramref name="moveTracks"/>,
     /// the tracks (not recorded paths or contours). Flags, recorded paths, contours, coverage and
     /// elevation were put there by the GPS and stay. The origin never changes (coverage tiles
-    /// are anchored to it).
+    /// are anchored to it). All or nothing: each file is written aside first and put in place
+    /// last (<see cref="PutInPlace"/>), so a move that fails leaves the field as it was.
     /// </summary>
     public static FieldMoveResult MoveField(string fieldDirectory, double dEasting, double dNorthing, bool moveTracks)
     {
@@ -41,6 +42,7 @@ public partial class GeoJsonFieldService
         var path = Path.Combine(fieldDirectory, FileName);
         int boundaries = 0, obstacles = 0, headland = 0, tracks = 0;
         bool photo = false;
+        var files = new List<(string Path, string Text)>(3);
         lock (FileLock)
         {
             var fc = ReadCollection(path);
@@ -74,25 +76,61 @@ public partial class GeoJsonFieldService
                         break;
                 }
             }
-            Write(path, fc);
-        }
+            files.Add((path, JsonSerializer.Serialize(fc, SerializerOptions)));
 
-        // The Field Builder's headland segments keep their own copy of the boundary stretch
-        // they were built from and of their offset line, in plane metres.
-        var segments = HeadlandSegmentFileService.Load(fieldDirectory);
-        if (segments.Count > 0)
-        {
-            foreach (var s in segments)
+            // The Field Builder's headland segments keep their own copy of the boundary stretch
+            // they were built from and of their offset line, in plane metres.
+            var segments = HeadlandSegmentFileService.Load(fieldDirectory);
+            if (segments.Count > 0)
             {
-                s.BoundaryPoints = s.BoundaryPoints.Select(p => new Vec3(p.Easting + dEasting, p.Northing + dNorthing, p.Heading)).ToList();
-                s.OffsetPoints = s.OffsetPoints.Select(p => new Vec3(p.Easting + dEasting, p.Northing + dNorthing, p.Heading)).ToList();
+                foreach (var s in segments)
+                {
+                    s.BoundaryPoints = s.BoundaryPoints.Select(p => new Vec3(p.Easting + dEasting, p.Northing + dNorthing, p.Heading)).ToList();
+                    s.OffsetPoints = s.OffsetPoints.Select(p => new Vec3(p.Easting + dEasting, p.Northing + dNorthing, p.Heading)).ToList();
+                }
+                files.Add((Path.Combine(fieldDirectory, HeadlandSegmentFileService.FileName), HeadlandSegmentFileService.Serialize(segments)));
             }
-            HeadlandSegmentFileService.Save(fieldDirectory, segments);
+            // And each implement's own copy of them (fork only).
+            if (PerImplementFile.MovedText(fieldDirectory, dEasting, dNorthing) is { } perImplement)
+                files.Add((Path.Combine(fieldDirectory, PerImplementFile.FileName), perImplement));
+            PutInPlace(files);
         }
-        // And each implement's own copy of them (fork only).
-        PerImplementFile.Move(fieldDirectory, dEasting, dNorthing);
-
         return new FieldMoveResult(boundaries, obstacles, headland, tracks, photo);
+    }
+
+    /// <summary>
+    /// The files of a move put in place together: each written beside its own first (<c>.moving</c>), then put in its
+    /// place, the one before kept (<c>.before-move</c>) until all are; when one can't be, those already put in place
+    /// are put back, so the field is as it was and the error goes on to the caller. The boundary moved and its headland
+    /// segments not, or the other way round, drew the field's headland off its boundary (Sourcery on fork #192).
+    /// </summary>
+    internal static void PutInPlace(IReadOnlyList<(string Path, string Text)> files)
+    {
+        var placed = new List<string>(files.Count);
+        try
+        {
+            foreach (var f in files) File.WriteAllText(f.Path + MovingSuffix, f.Text);
+            foreach (var f in files)
+            {
+                File.Replace(f.Path + MovingSuffix, f.Path, f.Path + BeforeMoveSuffix);
+                placed.Add(f.Path);
+            }
+        }
+        catch
+        {
+            foreach (var p in placed)
+                try { File.Move(p + BeforeMoveSuffix, p, overwrite: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            foreach (var f in files) TryDelete(f.Path + MovingSuffix);
+            throw;
+        }
+        foreach (var p in placed) TryDelete(p + BeforeMoveSuffix);
+    }
+
+    internal const string MovingSuffix = ".moving", BeforeMoveSuffix = ".before-move";
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
     // [lon, lat, rest...] moved on the plane; the rest (a heading) is kept as it is.

@@ -31,7 +31,15 @@ for (const b of saPanel.querySelectorAll('.sa-opt[data-val]'))
   b.addEventListener('pointerdown', e => { e.stopPropagation(); cfgSend(b.dataset.key, b.dataset.val); });
 const saBarOn = document.getElementById('sa-baron'), saCmpp = document.getElementById('sa-cmpp');
 saBarOn.addEventListener('pointerdown', e => { e.stopPropagation(); cfgSend(saBarOn.dataset.key, saBarOn.classList.contains('active') ? '0' : '1'); });
-saCmpp.addEventListener('change', () => { const v = parseInt(saCmpp.value); if (Number.isFinite(v)) cfgSend('autosteer.cmPerPixel', v); });
+// Screen & Alerts' two number boxes, as the settings' own (wireCfgControls): a box sent with Enter keeps the focus, so
+// it is marked sent until typed in again and shows what the host kept (a count of 80 is kept as 50; fork only,
+// Sourcery on the review copy of official #1033).
+function saSentBox(box, key) {
+  box.addEventListener('input', () => { delete box.dataset.sent; });
+  box.addEventListener('change', () => { const v = parseInt(box.value); if (Number.isFinite(v)) { box.dataset.sent = '1'; cfgSend(key, v); } });
+}
+const saShowKept = box => document.activeElement !== box || !!box.dataset.sent;
+saSentBox(saCmpp, 'autosteer.cmPerPixel');
 // Aerial Imagery (#500): an open field without imagery shows off, and a tap offers to get it
 // for the field's boundary; otherwise the button shows and flips the setting.
 const saImagery = document.getElementById('sa-imagery');
@@ -45,13 +53,13 @@ saImagery.addEventListener('pointerdown', e => {
   });
 });
 const saExtra = document.getElementById('sa-extracount');
-saExtra.addEventListener('change', () => { const v = parseInt(saExtra.value); if (Number.isFinite(v)) cfgSend('display.extraGuidelinesCount', v); });
+saSentBox(saExtra, 'display.extraGuidelinesCount');
 function populateScreenAlerts() {
   if (!config || !config.display) return;
   const d = config.display;
   for (const b of saPanel.querySelectorAll('.sa-tgl[data-key]')) b.classList.toggle('active', !!d[b.dataset.key.split('.')[1]]);
   saImagery.classList.toggle('active', !!d.imageryVisible && !fieldLacksImagery());
-  if (document.activeElement !== saExtra) saExtra.value = d.extraGuidelinesCount;
+  if (saShowKept(saExtra)) saExtra.value = d.extraGuidelinesCount;
   document.getElementById('sa-quality').textContent = d.resolutionLabel || '—';
   for (const b of saPanel.querySelectorAll('.sa-scale[data-scale]')) b.classList.toggle('active', +b.dataset.scale === (d.uiScale || 100));
   for (const b of saPanel.querySelectorAll('.sa-fcbg')) b.classList.toggle('active', +b.dataset.pct === fieldCardOpacity());
@@ -61,7 +69,7 @@ function populateScreenAlerts() {
     for (const b of saPanel.querySelectorAll('.sa-opt[data-val]'))
       b.classList.toggle('active', (b.dataset.val === '1') === !!a.steerBarEnabled);
     saBarOn.classList.toggle('active', !!a.lightbarEnabled);
-    if (document.activeElement !== saCmpp) saCmpp.value = a.cmPerPixel;
+    if (saShowKept(saCmpp)) saCmpp.value = a.cmPerPixel;
   }
 }
 // Vehicle config panel (Vehicle/GPS/Roll).
@@ -102,7 +110,8 @@ document.getElementById('vc-save').addEventListener('pointerdown', e => { e.stop
 // Machine brand (vehicle.color, 0xRRGGBB hex; fork only): the makers' own colours for the vehicle
 // type chosen (a tester asked for the main makers, 24 Nov 2026), or any colour from the picker beside
 // the list. Each is the colour the map shows (vehicleTinted in map-draw.js). Where the maker
-// publishes no code the value is the nearest published one, and says so.
+// publishes no code the value is the nearest published one, and says so. A maker that paints one
+// type in another colour has a line for it (New Holland: blue tractors, yellow combines).
 const VEHICLE_COLOURS = [
   // types: 0 tractor, 1 harvester, 2 articulated
   { name: 'Case IH', color: 'a6192e', types: [0, 1, 2] },          // PMS 187 C (Case IH logo rules, dealer brand manual)
@@ -114,6 +123,7 @@ const VEHICLE_COLOURS = [
   { name: 'Kubota', color: 'e35205', types: [0] },                  // nearest published: no official code
   { name: 'Massey Ferguson', color: 'c71121', types: [0, 1] },       // its red (brandcolorcode.com)
   { name: 'New Holland', color: '1b4f9c', types: [0, 2] },           // nearest published: no official code
+  { name: 'New Holland', color: 'ffc72c', types: [1] },              // its combines' yellow: PMS 123 C (brandcolorcode.com)
 ];
 const vcColor = document.getElementById('vc-color'), vcColorSel = document.getElementById('vc-colorsel');
 let vcColorType = -1;
@@ -145,9 +155,16 @@ function vcWheelOptions(type) {
   else add('1', tr('Dual wheels'));
 }
 vcWheelSel.addEventListener('change', () => { cfgSend('vehicle.dualWheels', vcWheelSel.value); vcWheelSel.blur(); });
-// A tractor's tyres as written on them (vehicle.frontTyre, vehicle.rearTyre: "540/65R38", empty for the picture's own;
-// fork only): the map draws them that wide and tall (tractorTyres in map-draw.js). The host keeps a size only: what is
-// not one is refused with a message and the box shows the size kept again. Drawing only.
+// The tyres as written on them (vehicle.frontTyre, vehicle.rearTyre: "540/65R38", empty for the picture's own; fork
+// only): the map draws them that wide and tall (vehTyreSizes in map-draw.js), a tractor's, a combine's (front: drive,
+// rear: steering) and an articulated tractor's; each box shows a usual size for the vehicle type as its example
+// (TYRE_EXAMPLES). The host keeps a size only: what is not one is refused with a message and the box shows the size
+// kept again. Drawing only.
+// The examples the boxes show (their placeholder) for each vehicle type, 0 tractor, 1 combine, 2 articulated: usual
+// sizes, not defaults (empty draws the picture's own). The tractor's are the tester's Maxxum; a combine's 800/70R32 drive
+// and 600/65R28 steering tyres and an articulated tractor's 710/70R42 all round are sizes the makers fit as standard.
+// They showed the tractor's on every vehicle's page (the tester, 6 Dec 2026).
+const TYRE_EXAMPLES = [['440/65R28', '540/65R38'], ['800/70R32', '600/65R28'], ['710/70R42', '710/70R42']];
 const vcTyres = [['vc-fronttyre', 'vehicle.frontTyre', 'frontTyre'], ['vc-reartyre', 'vehicle.rearTyre', 'rearTyre']]
   .map(([id, key, field]) => ({ el: document.getElementById(id), key, field }));
 for (const t of vcTyres) {
@@ -194,7 +211,10 @@ function populateVehicleCfg(force) {
   const dw = Math.max(0, Math.min(ty === 0 ? 2 : 1, cfgGet('vehicle.dualWheels') | 0));
   if (document.activeElement !== vcWheelSel) vcWheelSel.value = String(dw);
   for (const el of vcPanel.querySelectorAll('[data-vshow="tractor"]')) el.hidden = ty !== 0;
-  for (const t of vcTyres) if (force || document.activeElement !== t.el) t.el.value = config.vehicle[t.field] || '';
+  vcTyres.forEach((t, i) => {
+    t.el.placeholder = TYRE_EXAMPLES[ty][i];
+    if (force || document.activeElement !== t.el) t.el.value = config.vehicle[t.field] || '';
+  });
   // The front 3-point hitch is asked for only with a front-mounted tool (type 0).
   const front = cfgGet('tool.type') === 0;
   for (const el of vcPanel.querySelectorAll('[data-vshow="front"]')) el.hidden = !front;

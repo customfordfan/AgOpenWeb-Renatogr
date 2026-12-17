@@ -289,9 +289,12 @@ function outerBoundary() {
   return k === 0 ? b[0] : null;
 }
 // Whether a guideline enters the field. An AB line's (two points, drawn across the field): the
-// boundary has corners on both sides of it. A curve's: one of its points is inside the boundary,
-// up to 256 of them looked at (one every few metres round a field, enough for a pass that would
-// be driven). Kept per line (the Scene's arrays are replaced, not changed, with the boundary).
+// boundary has corners on both sides of it. A curve's: one of its points is inside the boundary
+// (up to 256 of them looked at first, one every few metres round a field), or, with none of those
+// inside, one of its pieces crosses the boundary: a pass across a narrow part of the field between
+// two points looked at was left out (Sourcery on fork #206). Each piece is tested against the edges
+// of the boundary's cells it lies in (`ringGrid`), not every edge. Kept per line (the Scene's arrays
+// are replaced, not changed, with the boundary).
 const _entersField = new WeakMap();
 function entersField(gl, outer) {
   let r = _entersField.get(gl);
@@ -306,17 +309,55 @@ function entersField(gl, outer) {
     }
     r = left && right;
   } else {
-    let e0 = Infinity, e1 = -Infinity, n0 = Infinity, n1 = -Infinity;
-    for (const p of outer) { e0 = Math.min(e0, p.e); e1 = Math.max(e1, p.e); n0 = Math.min(n0, p.n); n1 = Math.max(n1, p.n); }
+    const g = ringGrid(outer);
     const step = Math.max(1, Math.ceil(gl.length / 256));
     r = false;
     for (let i = 0; i < gl.length && !r; i += step) {
       const p = gl[i];
-      r = p.e >= e0 && p.e <= e1 && p.n >= n0 && p.n <= n1 && insideRing(p.e, p.n, outer);
+      r = p.e >= g.e0 && p.e <= g.e1 && p.n >= g.n0 && p.n <= g.n1 && insideRing(p.e, p.n, outer);
     }
+    for (let i = 1; i < gl.length && !r; i++) r = crossesRing(gl[i - 1], gl[i], outer, g);
   }
   _entersField.set(gl, r);
   return r;
+}
+// The boundary's edges in a grid of cells over its box (up to 64 a side), made once per ring: each
+// cell lists the edges whose box overlaps it (an edge by the index of its first point).
+const _ringGrid = new WeakMap();
+function ringGrid(ring) {
+  let g = _ringGrid.get(ring);
+  if (g) return g;
+  let e0 = Infinity, e1 = -Infinity, n0 = Infinity, n1 = -Infinity;
+  for (const p of ring) { e0 = Math.min(e0, p.e); e1 = Math.max(e1, p.e); n0 = Math.min(n0, p.n); n1 = Math.max(n1, p.n); }
+  const k = Math.max(1, Math.min(64, Math.ceil(Math.sqrt(ring.length))));
+  g = { e0, e1, n0, n1, k, cw: Math.max((e1 - e0) / k, 1e-9), ch: Math.max((n1 - n0) / k, 1e-9), cells: [] };
+  for (let c = 0; c < k * k; c++) g.cells.push([]);
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], b = ring[(i + 1) % ring.length];
+    forCells(g, Math.min(a.e, b.e), Math.max(a.e, b.e), Math.min(a.n, b.n), Math.max(a.n, b.n), c => { g.cells[c].push(i); return false; });
+  }
+  _ringGrid.set(ring, g);
+  return g;
+}
+// Calls f with each cell of the grid that the box overlaps, until f returns true; returns that.
+function forCells(g, emin, emax, nmin, nmax, f) {
+  if (emax < g.e0 || emin > g.e1 || nmax < g.n0 || nmin > g.n1) return false;
+  const cell = (v, v0, w) => Math.min(g.k - 1, Math.max(0, Math.floor((v - v0) / w)));
+  const x0 = cell(emin, g.e0, g.cw), x1 = cell(emax, g.e0, g.cw), y0 = cell(nmin, g.n0, g.ch), y1 = cell(nmax, g.n0, g.ch);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (f(y * g.k + x)) return true;
+  return false;
+}
+// Whether the piece a-b crosses an edge of the ring (a crossing, not a touch).
+function crossesRing(a, b, ring, g) {
+  return forCells(g, Math.min(a.e, b.e), Math.max(a.e, b.e), Math.min(a.n, b.n), Math.max(a.n, b.n), c => {
+    for (const i of g.cells[c]) if (piecesCross(a, b, ring[i], ring[(i + 1) % ring.length])) return true;
+    return false;
+  });
+}
+function piecesCross(a, b, c, d) {
+  const side = (p, q, r) => (q.e - p.e) * (r.n - p.n) - (q.n - p.n) * (r.e - p.e);
+  const s1 = side(c, d, a), s2 = side(c, d, b), s3 = side(a, b, c), s4 = side(a, b, d);
+  return (s1 > 0 && s2 < 0 || s1 < 0 && s2 > 0) && (s3 > 0 && s4 < 0 || s3 < 0 && s4 > 0);
 }
 // Even-odd point-in-polygon on a ring of {e, n} points.
 function insideRing(e, n, ring) {
@@ -705,8 +746,8 @@ function vehInTyreBox(boxes, x, y) {
 }
 // The tractor picture's own tail lights (fork only): a red and an amber light in a dark rim (the left pair; the right
 // is its mirror), drawn on the tyre behind the mudguard, so from above they stood in the air behind it, and over the
-// rolling tyre they floated (a tester, 26 Nov 2026). They are taken out of the picture (left out with rolling wheels,
-// the tyre rolling under them; else painted with the tyre, each pixel between the rows above and below the box) and
+// rolling tyre they floated (a tester, 26 Nov 2026). They are taken out of the picture (left out where its tyres are
+// drawn under it, vehTyresDrawn; else painted with the tyre, each pixel between the rows above and below the box) and
 // drawn on the mudguards' rear ends by tailLightsSk, as brake lights.
 const VEH_LIGHTS = { tractor: [56, 222, 74, 237] };
 // The tractor picture's 3-point linkage (its lower links and top link, behind the axle housing): left out when the
@@ -747,8 +788,8 @@ function cabRoof(veh) {
   const w = Number(veh.cabWidth) || 0, l = Number(veh.cabLength) || 0;
   return w > 0 && l > 0 ? { w, l, back: Number(veh.cabBack) || 0 } : null;
 }
-// The loaded picture `img` in the vehicle's colour and, with `roll` (rolling wheels), without its tyres: their dark
-// pixels inside VEH_TYRES' holes are left out, so the rolling tyres drawn under the picture show through them.
+// The loaded picture `img` in the vehicle's colour and, with `roll` (its tyres drawn under it, vehTyresDrawn), without
+// its tyres: their dark pixels inside VEH_TYRES' holes are left out, so the tyres drawn under the picture show through.
 // Without its own tail lights (VEH_LIGHTS) and, with `noLinks`, without its 3-point linkage (VEH_LINKS).
 // Made once per colour, roll and links; null when it would be the picture as it is.
 function vehicleTinted(img, kind, roll, noLinks) {
@@ -878,37 +919,49 @@ function brakeSample(t) {
 function brakeLightsLit() {
   return !brakeStill && performance.now() < brakeUntil;
 }
-// Display > Rolling Wheels (display.rollingWheels, fork only): the tyres' tread moves as the wheels roll. Each tyre
-// is drawn as a turning cylinder seen from above (rollingTyreSk) under its picture, which leaves its own tyres out
-// (vehicleTinted with roll). VEH_TYRES, in a 256 px picture's pixels, the left tyre (the right one is its mirror,
-// unless `one`): `tyre` its whole extent, where the rolling tyre is drawn, `holes` where the picture's dark pixels
-// are left out (the tractor's tail lights are drawn on its mudguards, tailLightsSk). The front wheel's picture is
-// 128 px (its tyre is 49-80 by 42-81): only the tread in front of its mudguard is a hole. The harvester's rear
-// wheels are drawn nearly black and stay as they are.
+// The tyres on the map (fork only): with Fork Extras › Map drawings on, each tyre is drawn as a cylinder seen from
+// above (rollingTyreSk) under its picture, which leaves its own tyres out (vehicleTinted with roll), and Display >
+// Rolling Wheels (display.rollingWheels) only says whether its tread moves as the wheel rolls: off, the same tyre is
+// drawn still. Off drew the picture's own tyres, which are not the same (the tractor's had lugs on its sides only and
+// a dark block behind each mudguard, beside dual tyres drawn with their tread), so a tester saw the tyres and the
+// mudguards change shape as he switched it (6 Dec 2026: "the inner tyres like the outer ones, but not moving").
+// VEH_TYRES, in a 256 px picture's pixels, the left tyre (the right one is its mirror, unless `one`): `tyre` its whole
+// extent, where the rolling tyre is drawn, `holes` where the picture's dark pixels are left out (the tractor's tail
+// lights are drawn on its mudguards, tailLightsSk). The tractor's holes start where its tyre does: from row 134 they
+// took away the bottom of the step on the front of each mudguard. The front wheel's picture is 128 px (its tyre is
+// 49-80 by 42-81): only the tread in front of its mudguard is a hole, up to the mudguard's edge (row 56: to row 58
+// its front edge went too). The harvester's rear wheels are drawn nearly black and stay as they are.
 const VEH_TYRES = {
-  tractor: { tyre: [41, 140, 89, 238], holes: [36, 134, 92, 242] },
+  tractor: { tyre: [41, 140, 89, 238], holes: [36, 140, 92, 242] },
   harvester: { tyre: [50, 109, 78, 147], holes: [46, 104, 80, 150] },
   articulatedRear: { tyre: [41, 78, 82, 177], holes: [41, 74, 84, 181] },
   articulatedFront: { tyre: [41, 78, 82, 177], holes: [41, 74, 84, 181] },
-  frontWheel: { tyre: [98, 84, 160, 162], holes: [92, 80, 166, 116], one: true },
+  frontWheel: { tyre: [98, 84, 160, 162], holes: [92, 80, 166, 112], one: true },
 };
 function vehTyreBoxes(spec, key) {
   const b = spec[key];
   if (!b) return [];
   return spec.one ? [b] : [b, [256 - b[2], b[1], 256 - b[0], b[3]]];
 }
-// The big tyres' tread is needed by every vehicle; the front wheels roll only once their own (treadPaint(TREADS.f)).
+// Are the tyres drawn as cylinders (Map drawings on and the big tyres' tread loaded, which every vehicle needs; the
+// front wheels only once their own, treadPaint(TREADS.f))? And do they roll (Rolling Wheels on too)?
+function vehTyresDrawn() {
+  return extraOn(FX.MAP_DRAWINGS) && treadPaint(TREADS.l) && treadPaint(TREADS.r);
+}
 function vehRolling() {
-  return extraOn(FX.MAP_DRAWINGS) && !!(config && config.display && config.display.rollingWheels) && treadPaint(TREADS.l) && treadPaint(TREADS.r);
+  return !!(config && config.display && config.display.rollingWheels) && vehTyresDrawn();
 }
 // The treads the rolling tyres are drawn with, each one period (p rows) of a picture's tyre, repeating along the
 // tyre (src: its first column, first row and last column in the picture's own pixels; w = its width): the
 // articulated tractor's outer rear tyre, left and its mirror, for the big tyres, and the front wheel's own tread
 // for the front wheels, its rows ky times as tall as wide as the front wheel picture is drawn (FW_H / FW_W).
+// `flip`: the rows upside down. A drive tyre is mounted with the point of its chevrons leading as the wheel turns, so
+// on top of the tyre, seen from above, they point the way the tractor drives; the articulated picture has them the
+// other way round, and the big tyres were drawn so (a tester, 6 Dec 2026). The front wheel's point the right way.
 const FW_W = 0.378 / 0.27, FW_H = 0.85 / 0.29; // the front wheel picture's size: FrontTireWidth/ContentW, Diameter/ContentH
 const TREADS = {
-  l: { key: 'treadL', spr: () => artRearSpr.ready && artRearSpr.img, src: [2, 100, 41], w: 39, p: 15, ky: 1 },
-  r: { key: 'treadR', spr: () => artRearSpr.ready && artRearSpr.img, src: [215, 100, 254], w: 39, p: 15, ky: 1 },
+  l: { key: 'treadL', spr: () => artRearSpr.ready && artRearSpr.img, src: [2, 100, 41], w: 39, p: 15, ky: 1, flip: true },
+  r: { key: 'treadR', spr: () => artRearSpr.ready && artRearSpr.img, src: [215, 100, 254], w: 39, p: 15, ky: 1, flip: true },
   f: { key: 'treadF', spr: () => frontWheelReady && frontWheelImg, src: [49, 45, 80], w: 31, p: 5, ky: FW_H / FW_W },
 };
 // The paint of one tread, made once its picture is loaded (false until then).
@@ -918,7 +971,9 @@ function treadPaint(t) {
   if (!img || !img.naturalWidth) return false;
   const cv = document.createElement('canvas');
   cv.width = t.w; cv.height = t.p;
-  cv.getContext('2d').drawImage(img, t.src[0], t.src[1], t.w, t.p, 0, 0, t.w, t.p);
+  const g = cv.getContext('2d');
+  if (t.flip) { g.translate(0, t.p); g.scale(1, -1); }
+  g.drawImage(img, t.src[0], t.src[1], t.w, t.p, 0, 0, t.w, t.p);
   const sk = CK.MakeImageFromCanvasImageSource(cv);
   const paint = new CK.Paint();
   paint.setAntiAlias(true);
@@ -929,9 +984,10 @@ function treadPaint(t) {
 // How far each wheel has rolled, in metres (rollDist, by a name per wheel): every frame the vehicle's move since the
 // last one (rollMotion: forward, sideways, the turn in radians, +right) is taken at the wheel, so in a turn the outer
 // wheels roll further and the steered ones follow their own heading. A jump (a new position, the simulator reset) is
-// not rolled. rollFrame counts the map's frames, drawn or not (skFrame in js/frame.js): an implement's wheels roll only
-// from the frame before.
-let rollLast = null, rollMove = { f: 0, l: 0, th: 0 }, rollFrame = 0;
+// not rolled, nor any move with Rolling Wheels off (ROLL_STILL: the tyres stay where they stopped). rollFrame counts
+// the map's frames, drawn or not (skFrame in js/frame.js): an implement's wheels roll only from the frame before.
+const ROLL_STILL = Object.freeze({ f: 0, l: 0, th: 0 });
+let rollLast = null, rollMove = ROLL_STILL, rollFrame = 0;
 const rollDistance = {};
 function rollMotion(p) {
   rollMove = { f: 0, l: 0, th: 0 };
@@ -1004,19 +1060,7 @@ const VEH_DUAL = {
   articulated: { edge: 41, w: 39, y0: 78, y1: 177 },
 };
 const DUAL_GAP = 0.08, ART_SINGLE = [41, 215];
-let dualSrcL = null, dualSrcR = null;
 function vehDualWheels(veh) { return veh && extraOn(FX.MAP_DRAWINGS) ? Math.max(0, Math.min(2, veh.dualWheels | 0)) : 0; }
-// The dual tyre in the vehicle frame (+Y forward) from x0 to x1 and from yBack to yFront; left: the left one.
-function dualTyreSk(canvas, x0, x1, yBack, yFront, left) {
-  const img = skSprite(artRearSpr);
-  if (!img) return;
-  if (!dualSrcL) { dualSrcL = CK.LTRBRect(2, 78, 41, 177); dualSrcR = CK.LTRBRect(215, 78, 254, 177); }
-  canvas.save();
-  canvas.scale(1, -1);
-  canvas.drawImageRectOptions(img, left ? dualSrcL : dualSrcR, CK.LTRBRect(x0, -yFront, x1, -yBack),
-    CK.FilterMode.Linear, CK.MipmapMode.None, null);
-  canvas.restore();
-}
 // The spacer that joins a pair of dual wheels on their axle, seen from above: a bar DUAL_SPACER wide at the wheels'
 // middle (y), across the gap between the two tyres' facing edges xa and xb, in the colour of the tractor picture's
 // front axle (grey DUAL_AXLE_GREY, black to the eye) tinted with the vehicle's colour as vehicleTinted tints the axle.
@@ -1035,30 +1079,29 @@ function dualSpacerSk(canvas, xa, xb, y) {
   canvas.drawRect(CK.LTRBRect(lo, y - DUAL_SPACER / 2, hi, y + DUAL_SPACER / 2), SKP.dualSpacer);
 }
 // The dual tyres and their spacers beside a body picture drawn from x = -hx to hx and from y = yTop (row 0) down to
-// yTop - 2 hy. Drawn before the picture, whose tyre is the inner one and covers the spacer's inner end. roll (rolling
-// wheels): { id, cx, cy, dir } as bodyTyresSk, the duals named id + 'l2' and id + 'r2'.
-function bodyDualsSk(canvas, spec, hx, yTop, hy, roll) {
+// yTop - 2 hy, drawn as the inner tyres are (rollingTyreSk; still with Rolling Wheels off). Drawn before the picture,
+// whose tyre is the inner one and covers the spacer's inner end. at: { id, cx, cy, dir } as bodyTyresSk, the duals
+// named id + 'l2' and id + 'r2'. Still, they were the articulated picture's tyre while the inner ones were the body
+// picture's own, and looked nothing alike (a tester, 6 Dec 2026).
+function bodyDualsSk(canvas, spec, hx, yTop, hy, at) {
   const mx = hx / 128, my = hy / 128;
   const edge = -hx + spec.edge * mx, x1 = edge - DUAL_GAP, x0 = x1 - spec.w * mx;
   const yFront = yTop - spec.y0 * my, yBack = yTop - spec.y1 * my, y = (yFront + yBack) / 2;
   dualSpacerSk(canvas, x1, edge, y);
   dualSpacerSk(canvas, -edge, -x1, y);
-  if (roll) {
-    const xc = (x0 + x1) / 2;
-    rollingTyreSk(canvas, x0, x1, yBack, yFront, rollAt(roll.id + 'l2', xc, y, roll), TREADS.l);
-    rollingTyreSk(canvas, -x1, -x0, yBack, yFront, rollAt(roll.id + 'r2', -xc, y, roll), TREADS.r);
-    return;
-  }
-  dualTyreSk(canvas, x0, x1, yBack, yFront, true);
-  dualTyreSk(canvas, -x1, -x0, yBack, yFront, false);
+  const xc = (x0 + x1) / 2;
+  rollingTyreSk(canvas, x0, x1, yBack, yFront, rollAt(at.id + 'l2', xc, y, at), TREADS.l);
+  rollingTyreSk(canvas, -x1, -x0, yBack, yFront, rollAt(at.id + 'r2', -xc, y, at), TREADS.r);
 }
 // Vehicle > Wheels › Tyres (vehicle.frontTyre, vehicle.rearTyre: "540/65R38" as the host keeps it, '' for the picture's
-// own; fork only): a tractor's tyres drawn as wide and as tall as they are. The picture's tyres were drawn the size the
+// own; fork only): the tyres drawn as wide and as tall as they are. A tractor's front and rear; a combine's front (drive)
+// and rear (steering) wheels; an articulated tractor's front and rear half (the tester saw the boxes on those pages,
+// 6 Dec 2026, with the tractor's sizes in them: they drew nothing there). The picture's tyres were drawn the size the
 // picture gives them whatever the tractor: on a 1.81 m track and a 2.7 m wheelbase the rear ones 0.69 m wide and 2.05 m
 // tall and the front ones 0.34 m by 0.89 m, where the tester's 540/65R38 and 440/65R28 are 0.54 by 1.67 and 0.44 by
-// 1.28 (the rear too wide, the front too small beside them: the tester, 1 Dec 2026). Each is drawn as the rolling tyres
+// 1.28 (the rear too wide, the front too small beside them: the tester, 1 Dec 2026). Each is drawn as the other tyres
 // are, under its picture, which leaves its own out; still while Rolling Wheels is off. The width and outside diameter
-// in metres of a size the host keeps, null for '' (and the picture's tyres, as before).
+// in metres of a size the host keeps, null for '' (and the tyres at the picture's size, as before).
 const tyreSizes = {};
 function tyreMetres(code) {
   if (!code) return null;
@@ -1066,23 +1109,19 @@ function tyreMetres(code) {
   const m = /^(\d+)\/(\d+)R(\d+(?:\.\d+)?)$/.exec(code);
   return (tyreSizes[code] = m ? { w: +m[1] / 1000, d: +m[3] * 0.0254 + 2 * m[1] * m[2] / 100000 } : null);
 }
-// The tractor's tyres to draw at their size: { front, rear }, each { w, d } or null for the picture's own (none set,
-// Fork Extras › Map drawings off, or their tread's picture not loaded yet).
-function tractorTyres(veh) {
-  if (!veh || !extraOn(FX.MAP_DRAWINGS)) return { front: null, rear: null };
-  const front = tyreMetres(veh.frontTyre), rear = tyreMetres(veh.rearTyre);
-  return {
-    front: front && treadPaint(TREADS.f) ? front : null,
-    rear: rear && treadPaint(TREADS.l) && treadPaint(TREADS.r) ? rear : null,
-  };
+// The vehicle's tyres to draw at their size: { front, rear }, each { w, d } or null for the picture's size (none set, or
+// Fork Extras › Map drawings off). A tyre drawn as a cylinder needs its tread too (vehTyresDrawn, TREADS.f).
+const NO_TYRE_SIZES = Object.freeze({ front: null, rear: null });
+function vehTyreSizes(veh) {
+  if (!veh || !extraOn(FX.MAP_DRAWINGS)) return NO_TYRE_SIZES;
+  return { front: tyreMetres(veh.frontTyre), rear: tyreMetres(veh.rearTyre) };
 }
-// The rear tyres at their size t ({ w, d }): each centred half the track out and on the rear axle (y 0), with the
-// dual tyres a DUAL_GAP further out and their spacers when duals. Rolling with roll ({ id, cx, cy, dir } as
-// bodyTyresSk, the same wheel names), else still where they stopped.
-function sizedRearTyresSk(canvas, track, t, duals, roll) {
+// One axle's tyres at their size t ({ w, d }): each centred half the track out and on the axle (y 0 of the frame they
+// are drawn in), with the dual tyres a DUAL_GAP further out and their spacers when duals. at: { id, cx, cy, dir } as
+// bodyTyresSk, the same wheel names (still with Rolling Wheels off, rollMove ROLL_STILL).
+function sizedAxleTyresSk(canvas, track, t, duals, at) {
   const xc = track / 2, R = t.d / 2;
-  const tyre = (x, name, tread) => rollingTyreSk(canvas, x - t.w / 2, x + t.w / 2, -R, R,
-    roll ? rollAt(roll.id + name, x, 0, roll) : (rollDistance['t' + name] || 0), tread);
+  const tyre = (x, name, tread) => rollingTyreSk(canvas, x - t.w / 2, x + t.w / 2, -R, R, rollAt(at.id + name, x, 0, at), tread);
   if (duals) {
     const xo = xc + t.w / 2, xd = xo + DUAL_GAP + t.w / 2;
     dualSpacerSk(canvas, -xo - DUAL_GAP, -xo, 0);
@@ -1093,16 +1132,20 @@ function sizedRearTyresSk(canvas, track, t, duals, roll) {
   tyre(-xc, 'l', TREADS.l);
   tyre(xc, 'r', TREADS.r);
 }
-// An articulated half: its picture without the outer tyres (ART_SINGLE), with the dual tyres beside it when duals and
-// its tyres rolling under it when roll (the picture is then the one without its tyres; kind and id name the half).
-function artHalfSk(canvas, img, cx, cy, hx, hy, rotDeg, duals, roll, kind, id) {
-  if (duals || roll) {
+// An articulated half: its picture without the outer tyres (ART_SINGLE), with its tyres drawn under it when tyres
+// (vehTyresDrawn: the picture is then the one without its tyres; kind and id name the half), at their size when sized
+// ({ w, d }, centred half the track out on the half's axle, its middle), and the dual tyres beside them when duals.
+function artHalfSk(canvas, img, cx, cy, hx, hy, rotDeg, duals, tyres, kind, id, sized, track) {
+  if (tyres) {
     canvas.save();
     canvas.translate(cx, cy);
     if (rotDeg) canvas.rotate(rotDeg, 0, 0);
-    const at = roll && { id, cx, cy, dir: -rotDeg }; // canvas.rotate turns it left by rotDeg
-    if (duals) bodyDualsSk(canvas, VEH_DUAL.articulated, hx, hy, hy, at);
-    if (roll) bodyTyresSk(canvas, kind, hx, hy, hy, at);
+    const at = { id, cx, cy, dir: -rotDeg }; // canvas.rotate turns it left by rotDeg
+    if (sized) sizedAxleTyresSk(canvas, track, sized, duals, at);
+    else {
+      if (duals) bodyDualsSk(canvas, VEH_DUAL.articulated, hx, hy, hy, at);
+      bodyTyresSk(canvas, kind, hx, hy, hy, at);
+    }
     canvas.restore();
   }
   // Map drawings off: the whole picture, its own dual tyres touching, as official.
@@ -1127,7 +1170,7 @@ function drawVehSpriteCols(canvas, sk, cx, cy, hx, hy, rotDeg, c0, c1) {
 //               turned by half the steer angle in opposite directions.
 // Returns false until the sprites are loaded so the caller falls back to the triangle.
 function vehicleBodySk(canvas, p, veh, type) {
-  const tw = veh.trackWidth, wb = veh.wheelbase;
+  const tw = veh.trackWidth, wb = veh.wheelbase, sizes = vehTyreSizes(veh);
   const steer = tick ? tick.vehicleSteerAngle : 0; // degrees, +right
   if (type === 1) {
     const body = skSprite(harvesterSpr);
@@ -1139,23 +1182,29 @@ function vehicleBodySk(canvas, p, veh, type) {
         SKP.harvesterWheel = new CK.Paint();
         SKP.harvesterWheel.setColorFilter(CK.ColorFilter.MakeBlend(CK.Color(20, 20, 20, 1), CK.BlendMode.Modulate));
       }
-      for (const sx of [1, -1]) drawVehSprite(canvas, wheel, sx * tw / 2, -wb, 0.25 * tw, 0.5 * wb, steer, SKP.harvesterWheel);
+      // The steering wheels' picture at its size, or stretched so its tyre (VEH_TYRES.frontWheel) is the rear tyres'.
+      const ft = VEH_TYRES.frontWheel.tyre, rs = sizes.rear;
+      const hx = rs ? rs.w * 128 / (ft[2] - ft[0]) : 0.25 * tw, hy = rs ? rs.d * 128 / (ft[3] - ft[1]) : 0.5 * wb;
+      for (const sx of [1, -1]) drawVehSprite(canvas, wheel, sx * tw / 2, -wb, hx, hy, steer, SKP.harvesterWheel);
     }
-    const roll = vehRolling();
-    const at = roll && { id: 'h', cx: 0, cy: 0, dir: 0 };
-    if (vehDualWheels(veh)) bodyDualsSk(canvas, VEH_DUAL.harvester, tw, 1.5 * wb, 1.5 * wb, at);
-    if (roll) bodyTyresSk(canvas, 'harvester', tw, 1.5 * wb, 1.5 * wb, at);
-    drawVehSprite(canvas, vehicleTinted(harvesterSpr.img, 'harvester', roll) || body, 0, 0, tw, 1.5 * wb, 0);
+    const tyres = vehTyresDrawn(), at = { id: 'h', cx: 0, cy: 0, dir: 0 }, duals = vehDualWheels(veh) > 0;
+    // The drive wheels on the front axle, the pivot: at their size, or the picture's.
+    if (tyres && sizes.front) sizedAxleTyresSk(canvas, tw, sizes.front, duals, at);
+    else if (tyres) {
+      if (duals) bodyDualsSk(canvas, VEH_DUAL.harvester, tw, 1.5 * wb, 1.5 * wb, at);
+      bodyTyresSk(canvas, 'harvester', tw, 1.5 * wb, 1.5 * wb, at);
+    }
+    drawVehSprite(canvas, vehicleTinted(harvesterSpr.img, 'harvester', tyres) || body, 0, 0, tw, 1.5 * wb, 0);
   } else {
     const front = skSprite(artFrontSpr), rear = skSprite(artRearSpr);
     if (!front || !rear) return false;
     beginVehicleFrame(canvas, p);
-    const roll = vehRolling();
-    const rearImg = vehicleTinted(artRearSpr.img, 'articulatedRear', roll) || rear;
-    const frontImg = vehicleTinted(artFrontSpr.img, 'articulatedFront', roll) || front;
+    const tyres = vehTyresDrawn();
+    const rearImg = vehicleTinted(artRearSpr.img, 'articulatedRear', tyres) || rear;
+    const frontImg = vehicleTinted(artFrontSpr.img, 'articulatedFront', tyres) || front;
     const duals = vehDualWheels(veh) > 0;
-    artHalfSk(canvas, rearImg, 0, -wb / 2, tw, 0.65 * wb, steer / 2, duals, roll, 'articulatedRear', 'ar');
-    artHalfSk(canvas, frontImg, 0, wb / 2, tw, 0.65 * wb, -steer / 2, duals, roll, 'articulatedFront', 'af');
+    artHalfSk(canvas, rearImg, 0, -wb / 2, tw, 0.65 * wb, steer / 2, duals, tyres, 'articulatedRear', 'ar', sizes.rear, tw);
+    artHalfSk(canvas, frontImg, 0, wb / 2, tw, 0.65 * wb, -steer / 2, duals, tyres, 'articulatedFront', 'af', sizes.front, tw);
     // The antennas ride the half they are on (ahead of the hinge the front one, behind it the rear), turned with it about
     // its middle as artHalfSk turns it: drawn in the frame that is not turned, they stayed put while the cab under them
     // articulated (Sourcery on fork #539).
@@ -1239,7 +1288,7 @@ function svennArrowSk(canvas, p) {
 function vehicleSk(canvas, p) {
   const veh = config && config.vehicle;
   const type = veh ? Math.max(0, Math.min(2, veh.type | 0)) : 0; // 0 Tractor / 1 Harvester / 2 Articulated
-  if (vehRolling()) rollMotion(p); else rollLast = null; // once a frame, before any wheel is drawn
+  if (vehRolling()) rollMotion(p); else { rollLast = null; rollMove = ROLL_STILL; } // once a frame, before any wheel is drawn
   if (type !== 0 && veh.trackWidth > 0.01 && veh.wheelbase > 0.01 && vehicleBodySk(canvas, p, veh, type)) return;
   if (type === 0 && tractorReady && veh && veh.trackWidth > 0.01 && veh.wheelbase > 0.01) {
     if (!skTractor) skTractor = CK.MakeImageFromCanvasImageSource(tractorImg);
@@ -1248,17 +1297,17 @@ function vehicleSk(canvas, p) {
       const bH = veh.wheelbase / (SPR_FRONT - SPR_REAR);
       const half = bW / 2, top = (1 - SPR_REAR) * bH, bot = -SPR_REAR * bH;
       beginVehicleFrame(canvas, p);
-      const duals = vehDualWheels(veh), roll = vehRolling(), tyres = tractorTyres(veh);
-      const at = roll && { id: 't', cx: 0, cy: 0, dir: 0 };
-      if (tyres.rear) sizedRearTyresSk(canvas, veh.trackWidth, tyres.rear, duals > 0, at);
-      else {
+      const duals = vehDualWheels(veh), drawn = vehTyresDrawn(), sizes = vehTyreSizes(veh);
+      const at = { id: 't', cx: 0, cy: 0, dir: 0 };
+      if (drawn && sizes.rear) sizedAxleTyresSk(canvas, veh.trackWidth, sizes.rear, duals > 0, at);
+      else if (drawn) {
         if (duals) bodyDualsSk(canvas, VEH_DUAL.tractor, half, top, bH / 2, at);
-        if (roll) bodyTyresSk(canvas, 'tractor', half, top, bH / 2, at);
+        bodyTyresSk(canvas, 'tractor', half, top, bH / 2, at);
       }
       // Body sprite (scale 1,-1 = bitmap rows top-down → world N up).
       canvas.save();
       canvas.scale(1, -1);
-      const body = vehicleTinted(tractorImg, 'tractor', roll || !!tyres.rear, implOwnLinks) || skTractor;
+      const body = vehicleTinted(tractorImg, 'tractor', drawn, implOwnLinks) || skTractor;
       const whole = CK.LTRBRect(0, 0, body.width(), body.height()), place = CK.LTRBRect(-half, -top, half, -bot);
       const roof = cabRoof(veh);
       if (roof) {
@@ -1296,8 +1345,8 @@ function vehicleSk(canvas, p) {
         const steerDeg = -(tick ? tick.vehicleSteerAngle : 0); // tick angle already in degrees, +right
         const woX = veh.trackWidth / 2, woY = veh.wheelbase - 0.05;
         // The wheel's picture at its size, or stretched so its tyre (VEH_TYRES.frontWheel, in the picture's 256
-        // units) is the front tyres' size (tractorTyres).
-        const ft = VEH_TYRES.frontWheel.tyre, sized = tyres.front;
+        // units) is the front tyres' size (vehTyreSizes; its own tread is needed to draw it there).
+        const ft = VEH_TYRES.frontWheel.tyre, sized = sizes.front && treadPaint(TREADS.f) ? sizes.front : null;
         const ww = sized ? sized.w * 256 / (ft[2] - ft[0]) : FW_W, wh = sized ? sized.d * 256 / (ft[3] - ft[1]) : FW_H;
         const fw = sized ? sized.w : 0.378; // the tyre's width (FrontTireWidth)
         const wsrc = CK.LTRBRect(0, 0, skFrontWheel.width(), skFrontWheel.height());
@@ -1311,8 +1360,8 @@ function vehicleSk(canvas, p) {
           dualSpacerSk(canvas, sx * fw / 2, sx * (fw / 2 + DUAL_GAP), 0);
           canvas.restore();
         }
-        // Rolling, or at its size: the tyre is drawn under the picture without it (still when not rolling).
-        const wheelRoll = roll && treadPaint(TREADS.f), ownTyre = wheelRoll || !!sized;
+        // The tyre is drawn under the picture without it, as the rear ones (still when not rolling).
+        const ownTyre = (drawn && treadPaint(TREADS.f)) || !!sized;
         const wheel = (ownTyre && vehicleTinted(frontWheelImg, 'frontWheel', true)) || skFrontWheel;
         for (const sx of duals === 2 ? [1, -1, 2, -2] : [1, -1]) {
           canvas.save();
@@ -1321,8 +1370,7 @@ function vehicleSk(canvas, p) {
           const out = Math.abs(sx) === 2 ? Math.sign(sx) * (fw + DUAL_GAP) : 0;
           if (out) canvas.translate(out, 0);
           if (ownTyre) {
-            const dist = wheelRoll ? rollAt('f' + sx, out, 0, { cx: Math.sign(sx) * woX, cy: woY, dir: -steerDeg })
-              : (rollDistance['f' + sx] || 0);
+            const dist = rollAt('f' + sx, out, 0, { cx: Math.sign(sx) * woX, cy: woY, dir: -steerDeg });
             rollingTyreSk(canvas, -ww / 2 + ft[0] / 256 * ww, -ww / 2 + ft[2] / 256 * ww,
               wh / 2 - ft[3] / 256 * wh, wh / 2 - ft[1] / 256 * wh, dist, TREADS.f);
           }
@@ -1493,7 +1541,8 @@ let implementStrip = { half: 1.0, ahead: 0 }; // the strip's half depth and its 
 // The implement's colour (Tool > Type > Colour on the map, tool.pictureColor 0xRRGGBB, red by default; fork only): while a
 // picture drawn from shapes is drawn, its paint (the reds, greens and yellows of IC) is drawn in that colour and its
 // darker parts in a darker shade of it (ip). Tyres, discs, tines, tanks and frames in grey keep theirs. The pictures
-// from photos (the seed drill, the front sprayer) keep their colours; a combine's header takes it (headerFrameSk).
+// from photos (the seed drill, the front sprayer) keep their colours; a combine's header takes it, or the combine's
+// colour while it is left red (headerColour).
 const IMPL_DEFAULT_COLOUR = 0xC8322B; // ToolConfig.DefaultPictureColor
 let implRecolour = null;
 function implColour(tl) {
@@ -1541,8 +1590,8 @@ function drawImplPic(canvas, sk, l, t, r, b) {
 const DRILL_BALLS_TO_PIN = 0.50, DRILL_BALL_SPREAD = 0.965;
 // The drill's own wheels, where DrillBody.png has them: x from the middle to a wheel's centre (inside the drill's
 // sides, just outside the two bars that carry the axle: the tester's photo, 1 Dec 2026), y behind the pin, the
-// tyre's width and diameter, metres. With the map's rolling wheels on they are drawn again over the picture's as
-// rolling tyres, and they turn only while no section is on: sowing, the drill is carried on its coulters with the
+// tyre's width and diameter, metres. They are drawn again over the picture's as the tractor's tyres are (still with
+// Rolling Wheels off), and they turn only while no section is on: sowing, the drill is carried on its coulters with the
 // wheels off the ground; lifted, it runs on them (the tester asked for it as the sign of which it is).
 const DRILL_WHEEL = { x: 1.06, y: 4.15, w: 0.52, d: 0.79 };
 // How far an implement's own wheel has rolled (rollDistance, by its name): the move of its place on the ground (e, n)
@@ -1584,8 +1633,8 @@ function seedDrillPictureSk(canvas, tl, veh) {
   canvas.scale(1, -1);
   drawImplPic(canvas, body, -1.75, -0.25, 1.75, 5.0);
   canvas.restore();
-  if (vehRolling()) {
-    const w = DRILL_WHEEL, sh = Math.sin(t.heading), ch = Math.cos(t.heading), onWheels = !implSectionOn();
+  if (vehTyresDrawn()) {
+    const w = DRILL_WHEEL, sh = Math.sin(t.heading), ch = Math.cos(t.heading), onWheels = vehRolling() && !implSectionOn();
     for (const s of [-1, 1]) {
       const e = pe + ch * s * w.x - sh * w.y, n = pn - sh * s * w.x - ch * w.y; // the wheel's place on the ground
       const dist = implWheelRoll('drill' + s, e, n, t.heading, onWheels);
@@ -1631,7 +1680,7 @@ function frontSprayerPictureSk(canvas, tl, veh) {
 }
 // A combine's header at the working point (Vehicle > Front hitch + Tool > Hitch to working point), as wide
 // as the tool, drawn here rather than from a picture: headers come in every width and the dividers and
-// snouts keep their size. Its frame takes the implement's colour (implColour), and a feeder
+// snouts keep their size. Its frame takes the implement's colour or the combine's (headerColour), and a feeder
 // house joins it to the combine's body (the harvester picture's front, 1.5 wheelbases ahead of the pivot).
 // Metres, the cutter bar (grain) or the stalk rolls (maize) on y = 0, +y forward.
 const hdrPaints = {};
@@ -1668,16 +1717,28 @@ function hdrPoly(canvas, pts, fill, line) {
   if (line) canvas.drawPath(path, line);
   path.delete();
 }
+// How far ahead of the pivot the combine's picture ends, in wheelbases: HarvesterAoG.png is drawn 3 wheelbases long
+// (vehicleBodySk) but its body starts 66 of its 256 rows down, so its front is 0.73 of a wheelbase ahead. The feeder
+// house is drawn from there to the header, so a header set further out is still on the combine: it was drawn from 1.5
+// wheelbases, past the picture's front, and the header floated ahead of the combine (a tester, 6 Dec 2026).
+const HARVESTER_FRONT = 1.5 * (1 - 2 * 66 / 256);
+// A header's colour. Makers paint their headers as their combines (a Claas header green, a New Holland one yellow), so
+// a header left in the implement's red (IMPL_DEFAULT_COLOUR) is drawn in the combine's colour, Vehicle › Machine brand
+// (asked 6 Dec 2026). A colour picked for it, a header of another make, is kept; a combine with no brand keeps the red.
+function headerColour(tl, veh) {
+  const c = implColour(tl), v = veh && typeof veh.color === 'number' ? veh.color & 0xFFFFFF : 0xFFFFFF;
+  return c === IMPL_DEFAULT_COLOUR && v !== 0xFFFFFF ? v : c;
+}
 // The header's frame, its auger and the feeder house: shared by both headers. Returns the paints.
 function headerFrameSk(canvas, tl, veh, w, back) {
-  const frame = implColour(tl);
+  const frame = headerColour(tl, veh);
   const P = {
     frame: hdrPaint('frame', frame), dark: hdrPaint('dark', hdrShade(frame, 0.55)),
     lightRgb: hdrShade(frame, 1.3), steel: hdrPaint('steel', 0x4A4A4A),
     edge: hdrPaint('edge', 0x1E1E1E, 0.03), flight: hdrPaint('flight', 0x9A9A9A, 0.05),
   };
   // Feeder house to the combine's body.
-  const bodyFront = 1.5 * (veh.wheelbase || 3) - (Math.abs(veh.frontHitchLength) + tl.workingPointFromHitch);
+  const bodyFront = HARVESTER_FRONT * (veh.wheelbase || 3) - (Math.abs(veh.frontHitchLength) + tl.workingPointFromHitch);
   if (bodyFront < back - 0.2) { hdrRect(canvas, -0.7, bodyFront, 0.7, back - 0.2, P.dark); hdrRect(canvas, -0.7, bodyFront, 0.7, back - 0.2, P.edge); }
   // Back wall and auger trough.
   hdrRect(canvas, -w / 2, back - 0.25, w / 2, back, P.frame); hdrRect(canvas, -w / 2, back - 0.25, w / 2, back, P.edge);
@@ -1819,6 +1880,20 @@ function iHeadstock(c, L, depth, rgb, rgbD) {
   iBar(c, 0, L - 0.05, 0, L + depth, rgb, 0.09);
   iBar(c, -0.45, L + 0.02, 0.45, L + 0.02, rgbD, 0.05, false);
 }
+// The tractor's drawbar from under its rear axle to the pin (Vehicle > Drawbar pin), for a picture that hangs on that
+// pin: without it the tongue ended in the air behind the tractor (a tester, 6 Dec 2026). An articulated tractor's
+// pivot is its hinge, so its drawbar starts at the rear axle, half the wheelbase behind it.
+function iTractorDrawbar(canvas, veh) {
+  const p = renderPose();
+  if (!p) return;
+  const H = Math.abs(veh.hitchLength || 0), y0 = (veh.type | 0) === 2 ? Math.abs(veh.wheelbase || 3) / 2 : 0;
+  if (H < y0 + 0.3) return;
+  implTractorFrame(canvas, p);
+  iBar(canvas, 0, y0 + 0.1, 0, H, IC.dark, 0.11);
+  iRRect(canvas, -0.11, H - 0.12, 0.11, H + 0.12, 0.05, ip(IC.grey));                               // the jaw
+  iCircle(canvas, 0, H, 0.05, ip(0xD0D4D8));                                                         // the pin
+  canvas.restore();
+}
 // The tractor's frame, y backwards from the rear axle: for what rides on the tractor.
 function implTractorFrame(canvas, p) {
   beginVehicleFrame(canvas, p);
@@ -1857,17 +1932,18 @@ function implSectionsMiddle(tl) {
 // the U-turn arrow's side (the next turn goes towards the ground still to work). During a U-turn the label
 // names the pass it lands on, driven the other way, so the implement changes side as the turn starts. A pass
 // counts once the tractor has gone 10 m on it without leaving its line (or a U-turn lands on it): crossing passes
-// in a turn by hand does not. Followed on every Tick, a picture shown or not (implementPictureSk), so one chosen in the
+// in a turn by hand does not, nor the way to a Tick on the line from one off it, nor a receiver's noise while the
+// tractor stands (as the host, ImplementWorkSide). Followed on every Tick, a picture shown or not (implementPictureSk), so one chosen in the
 // middle of a job knows the way the work goes; a page loaded then has the U-turn arrow until the pass changes.
 // Started again on another track (another index or name) or another field.
-const implSide = { tick: null, track: null, pass: null, cand: null, candM: 0, step: 0, same: true, e: 0, n: 0, f: null, t: 0 };
+const implSide = { tick: null, track: null, pass: null, cand: null, candM: 0, on: false, step: 0, same: true, e: 0, n: 0, f: null, t: 0 };
 function implWorkLeft() {
   const k = tick;
   if (k && k !== implSide.tick) {
     implSide.tick = k;
     const act = ((scene && scene.trackList) || []).find(t => t.active);
     const track = ((scene && scene.fieldName) || '') + '\n' + (act ? act.index : '') + '\n' + (k.activeTrackName || '');
-    if (track !== implSide.track) { implSide.track = track; implSide.pass = implSide.cand = null; implSide.step = 0; }
+    if (track !== implSide.track) { implSide.track = track; implSide.pass = implSide.cand = null; implSide.candM = 0; implSide.step = 0; implSide.on = false; }
     const m = /^([↑↓])?(\d+)([RL])/.exec(k.lineLabel || '');
     const moved = Math.min(5, Math.hypot(k.pose.e - implSide.e, k.pose.n - implSide.n));
     implSide.e = k.pose.e; implSide.n = k.pose.n;
@@ -1875,13 +1951,15 @@ function implWorkLeft() {
       implSide.same = m[1] !== '↓';
       const pass = m[3] === 'R' ? +m[2] - 1 : -m[2];
       const near = Math.max(0.5, ((config && config.tool && config.tool.totalWidth) || 2) / 4);
-      if (pass !== implSide.cand || Math.abs(k.crossTrackError || 0) > near) { implSide.cand = pass; implSide.candM = 0; }
-      else implSide.candM += moved;
+      const onLine = Math.abs(k.crossTrackError || 0) <= near, moving = Math.abs((k.pose && k.pose.speed) || 0) > 0.1;
+      if (pass !== implSide.cand || !onLine) { implSide.cand = pass; implSide.candM = 0; }
+      else if (implSide.on && moving) implSide.candM += moved;  // from a Tick on this line too
+      implSide.on = onLine && moving;
       if ((k.op.executing || implSide.candM >= 10) && pass !== implSide.pass) {
         if (implSide.pass !== null) implSide.step = Math.sign(pass - implSide.pass);
         implSide.pass = pass;
       }
-    }
+    } else implSide.on = false;
   }
   const same = implSide.same;
   // positive: the work goes towards the passes right of A to B. Before a pass change, from the U-turn arrow
@@ -1889,10 +1967,39 @@ function implWorkLeft() {
   const positive = implSide.step ? implSide.step > 0 : (!!(k && k.op.turnLeft)) !== same;
   return positive !== same;
 }
+// How far a plough's or a mower conditioner's work lies from where the tool settings put it, towards the ground still
+// to work (m), as the host moves their sections (ImplementWorkSide.Shift), so the picture and the painted strip agree. A
+// plough's front body behind the rear tyre in the open furrow (iPloughBodyPlaces): its middle half its width less that
+// from the tractor's. The mower swung 25° on its drawbar, as far as its strip still covers its pass line by 30 cm: the
+// U-turns and the worked-pass checks read a pass as worked from the coverage on its line (fork only).
+const MOWER_SWING = 25 * Math.PI / 180, MOWER_STRIP_OVER_LINE = 0.3;
+function implMowerReach(tl) {
+  return Math.min(Math.tan(MOWER_SWING) * Math.abs(tl.trailingHitchLength || 0),
+    Math.max(0, (tl.totalWidth || 0) / 2 - MOWER_STRIP_OVER_LINE));
+}
+function implWorkTowards(tl, veh) {
+  switch (tl.picture | 0) {
+    case 9: case 14: case 15: return (tl.totalWidth || 0) / 2 - ((veh.trackWidth || 1.8) / 2 - 0.3);
+    case 6: return implMowerReach(tl);
+    default: return 0;
+  }
+}
+// The side the host put the sections on, when it moved them: the picture goes there, so a page opened in the middle of
+// a job agrees with the painted strip at once. null when the host did not move them (as followed here, then). The host
+// takes the tool offset out of such an implement's sections (it works on its own side, the other one every pass), so
+// their middle is the side's own distance from the tractor's middle.
+function implHostWorkLeft() {
+  const tl = config && config.tool, veh = config && config.vehicle;
+  if (!tl || !veh) return null;
+  const towards = implWorkTowards(tl, veh), ws = implSectionsMiddle(tl);
+  if (Math.abs(towards) < 0.01 || Math.abs(ws) < 0.005) return null;
+  return (ws < 0) === (towards > 0);
+}
 // The side drawn, -1 (right) to +1 (left), moving towards the side of the ground still to work at `rate`
 // a second: the plough turns over, the mower swings across. 0 is half way (the plough on edge).
 function implSideNow(rate) {
-  const target = implWorkLeft() ? 1 : -1, now = performance.now();
+  const host = implHostWorkLeft(), left = host === null ? implWorkLeft() : host;
+  const target = left ? 1 : -1, now = performance.now();
   const dt = (now - implSide.t) / 1000;
   implSide.t = now;
   if (implSide.f === null || dt > 2) implSide.f = target; // the first picture, or after a long gap: no swing
@@ -1907,6 +2014,8 @@ function implSideNow(rate) {
 // beaters at the back on the working line (Trailing hitch + Pivot distance behind the pin), and the spread
 // as wide as the tool, faint, behind them.
 function manureSpreaderPictureSk(canvas, tl, veh) {
+  if (!implToolPose()) return null;
+  iTractorDrawbar(canvas, veh);
   if (!implTrailFrame(canvas, tl)) return null;
   const ax = tl.trailingHitchLength, beat = ax + tl.trailingToolToPivotLength;
   const back = beat + 0.2, front = Math.min(Math.max(0.9, ax - 2.85), back - 1), half = 1.0, W = Math.max(2, tl.totalWidth || 10);
@@ -1934,8 +2043,8 @@ function manureSpreaderPictureSk(canvas, tl, veh) {
 // A centre-pivot mower conditioner: on the tractor the bar from the lower links to the swivel (Vehicle hitch);
 // from the swivel the tongue to the machine, swung 25° to the side still standing (implWorkLeft), the other side
 // every pass, across as the U-turn starts. Its wheels Trailing hitch behind the swivel, the cutter bar Pivot
-// distance from the wheels (ahead: negative), on the line the map paints. Only across does it follow the side: the
-// map paints behind the tractor, where the tool settings put it.
+// distance from the wheels (ahead: negative), on the line the map paints, swung as far across as the host moves its
+// sections (implMowerReach), so it is drawn over the strip it paints.
 function mowerConditionerPictureSk(canvas, tl, veh) {
   const p = renderPose();
   if (!p || !implToolPose()) return null;
@@ -1948,7 +2057,7 @@ function mowerConditionerPictureSk(canvas, tl, veh) {
   canvas.restore();
   if (!implTrailFrame(canvas, tl)) return null;
   const side = implSideNow(0.6);           // +1: the grass standing on the left
-  const a = -side * 25 * Math.PI / 180;
+  const a = -side * Math.atan2(implMowerReach(tl), Math.max(0.1, Math.abs(tl.trailingHitchLength || 0)));
   const W = Math.max(1.5, tl.totalWidth || 3.2), half = W / 2;
   const wy = tl.trailingHitchLength, wx = Math.tan(a) * wy, cut = wy + tl.trailingToolToPivotLength;
   iRect(canvas, wx - half - 0.15, cut - 0.35, wx + half + 0.15, cut + 0.3, ip(IC.dark));            // the cutter bar
@@ -2188,6 +2297,8 @@ function iDiscGangsX(c, W, yc, d, g = d * 0.62) {
 // about the working line, as wide as the tool; a pair of wheels more every 4 m past 5 m. The gangs' inner ends keep
 // clear of the wheels, so the frame is longer the wider the harrow (3.7 m for 4 m).
 function discHarrowTrailedPictureSk(canvas, tl, veh) {
+  if (!implToolPose()) return null;
+  iTractorDrawbar(canvas, veh);
   if (!implTrailFrame(canvas, tl)) return null;
   const W = Math.max(2, tl.totalWidth || 4), slant = (W / 2 - 0.15) * Math.tan(16 * Math.PI / 180);
   const clear = 0.28 + 0.36 + 0.2, g = slant + clear, d = g + 0.45;  // a disc's radius, a wheel's, room between
@@ -2557,6 +2668,7 @@ function airSeederCartBetweenPictureSk(canvas, tl, veh) {
   const pe = t.e + Math.sin(t.heading) * back, pn = t.n + Math.cos(t.heading) * back;          // the tank's axle
   const h = implVehicleHitch(p, veh), L = Math.hypot(h.e - pe, h.n - pn);
   const W = Math.max(4, tl.totalWidth || 12), cx = implSectionsMiddle(tl);
+  iTractorDrawbar(canvas, veh);
   if (!implTrailFrame(canvas, tl)) return null;
   iAirDrill(canvas, tl, W, cx, back);
   canvas.restore();
@@ -2574,6 +2686,7 @@ function airSeederCartBehindPictureSk(canvas, tl, veh) {
   if (!p || !t) return null;
   const W = Math.max(4, tl.totalWidth || 12), cx = implSectionsMiddle(tl);
   const back = tl.trailingHitchLength + tl.trailingToolToPivotLength;
+  iTractorDrawbar(canvas, veh);
   if (!implTrailFrame(canvas, tl)) return null;
   const rear = iAirDrill(canvas, tl, W, cx, back);
   iBar(canvas, 0, back + 1.2, 0, rear, IC.red, 0.12);                                               // the rear hitch
@@ -2647,6 +2760,8 @@ function planterFrontHopperPictureSk(canvas, tl, veh) {
 // bars from the tongue to the wings, two seed tanks on the centre frame, the toolbar with a row unit on each section
 // (or every 75 cm), the transport wheels at Trailing hitch held by the toolbar and a gauge wheel at each wing's end.
 function planterTrailedPictureSk(canvas, tl, veh) {
+  if (!implToolPose()) return null;
+  iTractorDrawbar(canvas, veh);
   if (!implTrailFrame(canvas, tl)) return null;
   const W = Math.max(3, tl.totalWidth || 9), cx = implSectionsMiddle(tl);
   const yc = tl.trailingHitchLength + tl.trailingToolToPivotLength, ytb = yc - 0.9;
@@ -2672,10 +2787,13 @@ function planterTrailedPictureSk(canvas, tl, veh) {
 // The implement pictures, one row each (ToolPicture in ToolConfig.cs): the tool type it is made for (0 front,
 // 1 rear, 2 TBT, 3 trailing), the vehicle types it goes on (0 tractor, 1 harvester, 2 articulated), how it is
 // drawn, and its name and note in Tool > Type > Picture on the map, whose list shows the pictures of the tool
-// and vehicle type chosen (photo: drawn from photos, it keeps its colours; work: the texture of the painted area,
+// and vehicle type chosen (photo: drawn from photos, it keeps its colours; header: a combine's header, in the combine's
+// colour while its own is left red, headerColour; work: the texture of the painted area,
 // WORK_TEXTURES in js/work-textures.js, null for none yet). A combine carries only its header; an articulated tractor pulls big implements, the
 // trailed disc harrow, the ploughs, the four-rotor rake, the air seeders and the trailed planter only so far (a tester, 24 and 25 Nov 2026). A new picture: a ToolPicture value, its icons or draw
-// function (returning the section strip) and a row here.
+// function (returning the section strip) and a row here. swathSide: a rake that lays its swath to one side of it (its
+// left or right as it goes), so the raked texture has one windrow for two passes, where they meet, on that side of the
+// pass the rake is on (work-textures.js, coverageWayFlip in map-layers.js).
 const IMPLEMENT_PICTURES = [
   { id: 1, type: 3, vehicles: [0], work: 'seeded', draw: seedDrillPictureSk, photo: true,
     name: () => tr('Seed drill, semi-mounted (3 m, 19 rows)'),
@@ -2683,18 +2801,18 @@ const IMPLEMENT_PICTURES = [
   { id: 2, type: 0, vehicles: [0], work: 'sprayed', draw: frontSprayerPictureSk, photo: true,
     name: () => tr('Front sprayer boom (8 m) + rear tank (600 L)'),
     hint: () => tr('The boom at the working point, its tank on the rear lower links (Vehicle rear 3-point hitch), drawn to scale.') },
-  { id: 3, type: 0, vehicles: [1], work: null, draw: grainHeaderPictureSk,
+  { id: 3, type: 0, vehicles: [1], work: null, draw: grainHeaderPictureSk, header: true,
     name: () => tr('Grain header (reel)'),
-    hint: () => tr('The cutter bar at the working point, as wide as the tool, in the implement\'s colour.') },
-  { id: 4, type: 0, vehicles: [1], work: null, draw: maizeHeaderPictureSk,
+    hint: () => tr('The cutter bar at the working point, as wide as the tool, in the colour picked below.') },
+  { id: 4, type: 0, vehicles: [1], work: null, draw: maizeHeaderPictureSk, header: true,
     name: () => tr('Maize header (a row unit every 75 cm)'),
-    hint: () => tr('The stalk rolls at the working point, as wide as the tool, in the implement\'s colour.') },
+    hint: () => tr('The stalk rolls at the working point, as wide as the tool, in the colour picked below.') },
   { id: 5, type: 3, vehicles: [0], work: 'manure', draw: manureSpreaderPictureSk,
     name: () => tr('Manure spreader, one axle'),
     hint: () => tr('On the drawbar pin (Vehicle hitch), its axle Trailing hitch behind it, the beaters on the working line; spreads as wide as the tool.') },
   { id: 6, type: 3, vehicles: [0], work: 'mown', draw: mowerConditionerPictureSk,
     name: () => tr('Mower conditioner, centre pivot'),
-    hint: () => tr('The swivel on the lower links (Vehicle hitch), the mower swung to the side still standing, the other side every pass. The painted strip stays where the tool settings put it.') },
+    hint: () => tr('The swivel on the lower links (Vehicle hitch), the mower swung to the side still standing, the other side every pass. It paints the strip it cuts, on that side.') },
   { id: 7, type: 1, vehicles: [0], work: 'harrowed', draw: quickDiscHarrowPictureSk,
     name: () => tr('Quick disc harrow with roller'),
     hint: () => tr('On the rear 3-point hitch: two rows of discs at the working point, spring tines and a packer roller, as wide as the tool.') },
@@ -2722,13 +2840,13 @@ const IMPLEMENT_PICTURES = [
   { id: 15, type: 1, vehicles: [0, 2], work: 'ploughed', draw: discPloughPictureSk,
     name: () => tr('Reversible disc plough (2 to 6 discs)'),
     hint: () => tr('On the rear 3-point hitch, a disc every 30 cm or so of the tool width. It swings across as each U-turn starts: the discs throw the soil towards the land ploughed before.') },
-  { id: 16, type: 1, vehicles: [0], work: 'raked', draw: rakeOneRotorPictureSk,
+  { id: 16, type: 1, vehicles: [0], work: 'raked', draw: rakeOneRotorPictureSk, swathSide: 'left',
     name: () => tr('Rotary rake, one rotor'),
     hint: () => tr('On the rear 3-point hitch: the rotor at the working point, as wide as the tool, the swath laid on its left behind the curtain.') },
   { id: 17, type: 3, vehicles: [0], work: 'raked', draw: rakeTwinCentrePictureSk,
     name: () => tr('Rotary rake, two rotors, centre delivery'),
     hint: () => tr('Its pin behind the lower links (Vehicle hitch): two rotors side by side on the working line, the swath between them, the chassis wheels Trailing hitch behind the pin.') },
-  { id: 18, type: 3, vehicles: [0], work: 'raked', draw: rakeTwinSidePictureSk,
+  { id: 18, type: 3, vehicles: [0], work: 'raked', draw: rakeTwinSidePictureSk, swathSide: 'right',
     name: () => tr('Rotary rake, two rotors, side delivery'),
     hint: () => tr('Its pin behind the lower links (Vehicle hitch): two rotors one behind the other, stepping out to the right, the swath laid on the right of the rear one; their middle on the working line.') },
   { id: 19, type: 3, vehicles: [0, 2], work: 'raked', draw: rakeFourPictureSk,

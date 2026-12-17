@@ -12,8 +12,9 @@ public sealed record FoundWebPage(string Title, string Url);
 
 /// <summary>
 /// The last "Search the network" from the web cards' bookmark editor (Plans/ADD_ON_CARDS_PLAN.md).
-/// Status is "" (none yet), "searching" or "done"; Networks the networks searched ("192.168.5.0/24"),
-/// for the editor to say where it looked. Not kept: a restart forgets it.
+/// Status is "" (none yet), "searching", "done" or "partial" (a half of it failed: the log says why);
+/// Networks the networks searched ("192.168.5.0/24"), for the editor to say where it looked. Not kept:
+/// a restart forgets it.
 /// </summary>
 public sealed record WebPageScan(int Seq, string Status, string Networks, IReadOnlyList<FoundWebPage> Pages)
 {
