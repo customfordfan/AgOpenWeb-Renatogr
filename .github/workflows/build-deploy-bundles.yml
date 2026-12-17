@@ -304,10 +304,11 @@ jobs:
           [ -n "$APK" ] || { echo "No signed APK found!"; exit 1; }
           cp "$APK" dist/agopenweb-android.apk
           # renatorgr fork: the fork's app has an ID of its own, so it installs beside the official app (see the
-          # Android csproj). Its name is in the binary manifest, in UTF-8 or UTF-16.
+          # Android csproj). The whole ID is read from the APK's manifest and compared, never a piece of it.
           if [ "${{ github.repository }}" = "renatorgr/AgOpenWeb" ]; then
-            python3 -c "import sys,zipfile; m=zipfile.ZipFile(sys.argv[1]).read('AndroidManifest.xml'); i='com.agopenweb.android.fork'; sys.exit(0 if i.encode() in m or i.encode('utf-16-le') in m else 1)" dist/agopenweb-android.apk \
-              || { echo "::error::The APK is not the fork's own app (com.agopenweb.android.fork)."; exit 1; }
+            ID=$(python3 Tools/apk-package-id.py dist/agopenweb-android.apk) || { echo "::error::The APK's app ID can't be read."; exit 1; }
+            [ "$ID" = "com.agopenweb.android.fork" ] \
+              || { echo "::error::The APK installs as $ID, not as the fork's own app (com.agopenweb.android.fork)."; exit 1; }
           fi
 
       - name: Upload bundle artifact

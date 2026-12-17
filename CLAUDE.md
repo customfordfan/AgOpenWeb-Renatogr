@@ -2009,7 +2009,8 @@ one with its own folder (`Android/data/com.agopenweb.android.fork/files/AgOpenWe
 folder from a computer), and the fork's beta is signed with the fork's own key (secrets `ANDROID_KEYSTORE_BASE64` and
 `ANDROID_KEYSTORE_PASSWORD`, alias `agopenweb`): `build-deploy-bundles.yml` stops in this repository when they are not set,
 rather than ship an APK that would not install over the last one, and CI checks the APK's ID (`build-and-release.yml`,
-*The APK is the fork's own app*).
+*The APK is the fork's own app*, and the beta's own build): the whole ID, read from the manifest's `package`
+(`Tools/apk-package-id.py`), never a piece of it (Sourcery on fork #694: `com.agopenweb.android.fork.debug` passed).
 
 ## ISOBUS virtual terminal (VT card)
 The VT cards show ISOBUS implements' own screens. `Shared/AgOpenWeb.VirtualTerminal`
