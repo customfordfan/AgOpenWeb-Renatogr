@@ -171,6 +171,100 @@ public class TurnSearchTests
         Assert.That(landed, Is.LessThanOrEqualTo(20), "of the stretch landed on: the settling distance");
     }
 
+    [Test]
+    public void The_way_round_an_obstacle_is_the_short_one_whichever_way_the_pass_is_driven([Range(-18, -6)] int pass)
+    {
+        // A metre of turn near the fence costs a third of one in the body of the field, so a turn is made at the
+        // edge. The north side of this obstacle is within that band of the fence: pass -15 driven west went 151 m
+        // round the north of it where the same pass driven east goes 96 m round its south corner, and passes -14 and
+        // -13 went north too, 136 and 133 m (a bug report of 15 Dec 2026). Round an obstacle every metre costs alike.
+        var inputs = ObstacleByTheCorner();
+        var west = Ask(inputs, new StretchId(pass, 0), Along.WithTrack, new StretchId(pass, 1), Along.WithTrack);
+        var east = Ask(inputs, new StretchId(pass, 1), Along.AgainstTrack, new StretchId(pass, 0), Along.AgainstTrack);
+        Assert.That(west.Answer.Refusal, Is.Null, west.Answer.Refusal?.Sentence());
+        Assert.That(east.Answer.Refusal, Is.Null, east.Answer.Refusal?.Sentence());
+        Console.WriteLine(F($"pass {pass}: {west.Answer.Length:F0} m driven west, {east.Answer.Length:F0} m driven east"));
+        Assert.That(west.Answer.Length, Is.EqualTo(east.Answer.Length).Within(10).Percent, "the same obstacle, the same way round");
+        if (pass == -15) Assert.That(west.Answer.Length, Is.LessThan(110), "round the south corner");
+    }
+
+    [Test]
+    public void The_ways_round_one_obstacle_are_on_one_line([Values] Along way)
+    {
+        // Thirteen passes are cut by this obstacle, and each way round was searched on its own: beside the obstacle
+        // their lines lay metres apart, one cutting back to its pass sooner than the next (a bug report of 15 Dec
+        // 2026: "cut back a little closer on 14L, went in between 15L and 14L on 13L"). A pass follows the line of
+        // the pass beside it whose gap is wider, with its own curves onto it and off it.
+        var inputs = ObstacleByTheCorner();
+        var table = PassTable.Build(inputs, AllowedArea.Build(inputs.Field));
+        var search = new TurnSearch(table); var judge = new TurnJudge(inputs);
+        var paths = new Dictionary<int, IReadOnlyList<Vec3>>();
+        for (int pass = -18; pass <= -6; pass++)
+        {
+            var st = table.Stretches(pass);
+            var (from, to) = way == Along.WithTrack ? (st[0], st[1]) : (st[1], st[0]);
+            var answer = search.Find(from, way, null, to, way);
+            Assert.That(answer.Refusal, Is.Null, answer.Refusal?.Sentence());
+            var verdict = judge.Judge(new JudgedTurn(answer.Path!, pass, way, pass, way, table.PointOn(pass, from.Exit(way) - (int)way * Math.Min(60, from.Length), way)));
+            Assert.That(verdict.Clean, Is.True, F($"pass {pass}: {verdict}"));
+            paths[pass] = answer.Path!;
+        }
+        // How much of a way round lies on the line of a pass beside it, to the centimetre.
+        double Shared(int pass)
+        {
+            int on = 0;
+            foreach (var p in paths[pass])
+                if (new[] { pass - 1, pass + 1 }.Any(n => paths.TryGetValue(n, out var other) && other.Any(q => GeometryMath.Distance(p, q) < 0.01))) on++;
+            return (double)on / paths[pass].Count;
+        }
+        var shares = paths.Keys.OrderBy(k => k).Select(k => (Pass: k, Share: Shared(k))).ToList();
+        Console.WriteLine(string.Join("  ", shares.Select(x => F($"{x.Pass}: {x.Share * 100:F0} %"))));
+        // The passes at the two edges of the obstacle only clip a corner of it, and where the ways round part to
+        // the two sides of it a pass has its own line.
+        Assert.That(shares.Count(x => x.Share >= 0.4), Is.GreaterThanOrEqualTo(9), "of the thirteen ways round, on a line shared");
+    }
+
+    [Test]
+    public void A_tractor_waiting_on_a_way_round_does_not_wait_for_the_passes_beside_it()
+    {
+        // A way round follows the line of the pass beside it, which follows the next: the first asked at an obstacle
+        // would wait for a search a pass (over the corpus up to 35 s where the longest wait was 4 s). Asked by the
+        // drive, with the table not yet filled, it is the pass's own search and nothing more; once the line beside
+        // it is known (the filling, with nothing waiting on it) the turn is on that line.
+        var inputs = ObstacleByTheCorner();
+        var alone = TurnPlanner.Make(inputs with { Search = inputs.Search with { KeptLines = false } });
+        var planner = TurnPlanner.Make(inputs);
+        var request = new TurnRequest(new StretchId(-9, 0), Along.WithTrack, new StretchId(-9, 1), Along.WithTrack);
+        var own = alone.Turn(request);
+
+        var asked = planner.Turns.Search(request);
+        Assert.That(asked.Path, Is.EqualTo(own.Path), "the pass's own way round");
+        Assert.That(asked.Report.Poses, Is.EqualTo(own.Report.Poses), "and no other pass searched");
+        Assert.That(planner.Settled(request), Is.False);
+
+        var settled = planner.Turn(request);
+        Assert.That(planner.Settled(request), Is.True);
+        Assert.That(settled.Path, Is.Not.EqualTo(own.Path), "on the line of the pass beside it");
+        Assert.That(planner.Turns.Search(request).Path, Is.EqualTo(settled.Path), "asked again: the line now known");
+        Assert.That(planner.Turns.Lookup(request)?.Path, Is.EqualTo(settled.Path), "and kept as the end's turn");
+    }
+
+    [Test]
+    public void A_pass_along_the_turn_line_is_in_the_field_and_is_turned_onto([Values] Along way)
+    {
+        // The track is an edge of the field and the tool 4 m: pass -1 is 2 m in from the fence, and so is the turn
+        // line. The pass read a centimetre or two outside it nearly all its length: 0.8 m of 300 m was a stretch,
+        // "the next pass has only 1 m in the field at this end", and the pass along the edge was left unworked for
+        // the pass 19 further on (a bug report of 15 Dec 2026).
+        var inputs = ObstacleByTheCorner();
+        var asked = Ask(inputs, new StretchId(-2, 0), way, new StretchId(-1, 0), way == Along.WithTrack ? Along.AgainstTrack : Along.WithTrack);
+        var edge = asked.Table.Stretches(-1);
+        Assert.That(edge, Has.Count.EqualTo(1));
+        Assert.That(edge[0].Length, Is.GreaterThan(290), "the pass along the edge, from one end of the field to the other");
+        Assert.That(asked.Answer.Refusal, Is.Null, asked.Answer.Refusal?.Sentence());
+        Assert.That(asked.Verdict!.Clean, Is.True, asked.Verdict.ToString());
+    }
+
     // ── The same question, the same answer ──────────────────────────────────────────────────────
 
     [Test]
