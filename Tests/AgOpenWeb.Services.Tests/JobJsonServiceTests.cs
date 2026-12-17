@@ -114,6 +114,44 @@ public class JobJsonServiceTests
     }
 
     [Test]
+    public void JobJson_SavedFromTwoThreadsWhileRead_IsAlwaysOneWholeFile()
+    {
+        // The coverage autosave saves the job from its worker (fork) while the host loop can save it (a job ended or
+        // suspended) or read it (the jobs list): two writes, or a write and a read, at once left the end of one file
+        // after the other, or read half of one (Sourcery on fork #326).
+        var big = new Job { FieldName = "north40", TaskName = "Spray", Notes = new string('a', 400_000) };
+        var small = new Job { FieldName = "north40", TaskName = "Spray", Notes = "b" };
+        JobJsonService.Save(small, _tempDir);
+        int bad = 0;
+        using var stop = new CancellationTokenSource();
+        var reading = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    var job = JobJsonService.Load(_tempDir, "Spray");
+                    if (job == null || (job.Notes != "b" && job.Notes.Length != 400_000)) Interlocked.Increment(ref bad);
+                }
+                catch (Exception) { Interlocked.Increment(ref bad); }
+            }
+        });
+        try
+        {
+            Parallel.For(0, 80, new ParallelOptions { MaxDegreeOfParallelism = 2 },
+                i => JobJsonService.Save(i % 2 == 0 ? big : small, _tempDir));
+        }
+        finally
+        {
+            stop.Cancel();
+            reading.Wait();
+        }
+        Assert.That(bad, Is.Zero, "reads of half a file, or of two");
+        var last = JobJsonService.Load(_tempDir, "Spray")!;
+        Assert.That(last.Notes == "b" || last.Notes.Length == 400_000, "the file left is one whole save");
+    }
+
+    [Test]
     public void JobJson_TheWorkTotalsObjectIsNotAMemberOfTheFile()
     {
         var job = new Job { FieldName = "north40", TaskName = "2026-12-05_spraying", WorkSeconds = 60 };

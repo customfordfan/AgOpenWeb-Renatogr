@@ -375,6 +375,17 @@ public class TurnAtGoAroundBendTests
         effects.TellOperator = false;
         effects.StatusMessage = "YouTurn triggered!";
         Assert.That(AgOpenWeb.Services.Pipeline.GpsPipelineService.YouTurnNoticeOf(effects, turn), Is.EqualTo(effects.PassEndNotice));
+
+        // The turn-speed notice (official #1069) is an operator text: the note goes after it as one more
+        // sentence, never inside its last value, and the log's English reads both.
+        var slow = TurnSpeed.Notice(15 / 3.6, 6)!;
+        effects.OperatorNotice = slow.Wire;
+        string both = AgOpenWeb.Services.Pipeline.GpsPipelineService.YouTurnNoticeOf(effects, turn)!;
+        Assert.That(both, Is.EqualTo(slow.Wire + OperatorText.SentenceMark + effects.PassEndNotice));
+        Assert.That(OperatorText.English(both), Does.StartWith(OperatorText.English(slow.Wire)).And.EndWith(effects.PassEndNotice));
+        effects.PassEndNoticeFor = null;
+        Assert.That(AgOpenWeb.Services.Pipeline.GpsPipelineService.YouTurnNoticeOf(effects, turn), Is.EqualTo(slow.Wire),
+            "the turn-speed notice alone");
     }
 
     [TestCase(-60.0)]

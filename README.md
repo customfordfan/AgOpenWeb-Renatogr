@@ -41,7 +41,7 @@ Most of these have been offered to the official project too. When one is merged 
 
 ### Switching the extras off
 
-**Fork Extras page.** File / Application Menu › *Fork Extras* switches some of this fork's extras off on this computer. An extra switched off works the official way at that point, so you can try without it on the tractor without installing another build. Every extra is on by default but one (below). The choice is kept on this computer (not in the vehicle or tool profile), written in the log, and listed in a bug report. The two that change the steering (a front implement round bends, the S onto a line beside a hard fence) are switched only with AutoSteer off. The U-turn skip kept per field can be switched off (the choice then stays in memory and carries to the next field, as in the official app), and so can the simulator's 10x time-lapse (10x then drives ten times faster, as in the official app; switched only with the 10x off). One extra is off until you switch it on, as in the official app: the diagnostics line under the status bar (FPS, LINK, CTRL), which the official app shows only with the `.show_dev_overlay` file in the AgOpenWeb folder (that still works). With *Go around, low obstacles and the obstacle tools* off (switched only with AutoSteer off), an obstacle chosen as Go around gets a U-turn before it and a low one is hard, as the official app reads the field, and the Go around column, Low, the circles, drawing and ticking tools and their settings are hidden; the choices stay in the field for when you switch it on again. With *The U-turn tab's extras* off (switched only with AutoSteer off), the U-turn tab has only the official settings: no driving across a headland gap, a new line joined at its nearest point, AutoSteer off at a dead end with no way through the headland, U-turns planned for the tractor, no teardrop and U-turns at the turn line; those settings are hidden and kept. With *Field tools* off, Offset Fix's *Move the field instead*, the headland *Along the Passes* and the field card's *Unpainted in an area* are hidden and not taken (a headland already made along the passes stays). With *Steering tests* off (switched only with AutoSteer off), the Steer Wizard has no Tune steering step and Tune on Line and the sim bar's Bench are hidden; a line tune running stops and Bench goes off. With *Map drawings* off, the map is drawn as in the official app: the section bars instead of the implement's picture, the plain coverage colour, and the vehicle pictures as they are (no maker's colour, no dual or rolling wheels, no brake lights); those settings are hidden and kept. With *Bug report* off, the bug report is made and sent as in the official app: no Take Screenshot, the field's background image always in, and Send Report to the official maintainers.
+**Fork Extras page.** File / Application Menu › *Fork Extras* switches some of this fork's extras off on this computer. An extra switched off works the official way at that point, so you can try without it on the tractor without installing another build. Every extra is on by default but one (below). The choice is kept on this computer (not in the vehicle or tool profile), written in the log, and listed in a bug report. The two that change the steering (a front implement round bends, the S onto a line beside a hard fence) are switched only with AutoSteer off. The U-turn skip kept per field can be switched off (the choice then stays in memory and carries to the next field, as in the official app), and so can the simulator's 10x time-lapse (10x then drives ten times faster, as in the official app; switched only with the 10x off). One extra is off until you switch it on, as in the official app: the diagnostics line under the status bar (FPS, LINK, CTRL), which the official app shows only with the `.show_dev_overlay` file in the AgOpenWeb folder (that still works). With *Go around, low obstacles and the obstacle tools* off (switched only with AutoSteer off), an obstacle chosen as Go around gets a U-turn before it and a low one is hard, as the official app reads the field, and the Go around column, Low, the circles, drawing and ticking tools and their settings are hidden; the choices stay in the field for when you switch it on again. With *The U-turn tab's extras* off (switched only with AutoSteer off), the U-turn tab has only the official settings: no driving across a headland gap, a new line joined at its nearest point, AutoSteer off at a dead end with no way through the headland, U-turns planned for the tractor, no teardrop and U-turns at the turn line; those settings are hidden and kept. With *Field tools* off, Offset Fix's *Move the field instead*, the headland *Along the Passes* and the field card's *Unpainted in an area* are hidden and not taken (a headland already made along the passes stays). With *Steering tests* off (switched only with AutoSteer off), the Steer Wizard has no Tune steering step and Tune on Line and the sim bar's Bench are hidden; a line tune running stops and Bench goes off. With *Map drawings* off, the map is drawn as in the official app: the section bars instead of the implement's picture, the plain coverage colour, and the vehicle pictures as they are (no maker's colour, no dual or rolling wheels, no brake lights), and the green path of a U-turn drawn where the tractor goes, not where a front or a trailed implement goes; those settings are hidden and kept. With *Bug report* off, the bug report is made and sent as in the official app: no Take Screenshot, the field's background image always in, and Send Report to the official maintainers.
 
 - *Field card beside the buttons*, *Field card see-through and compact*, *Rate counts the sections on*, *Ground left, time left and work time*, *Slow down before a Go around bend*, *Speeds in km/h*: the extras of the same names below.
 - *Web cards*, *AgShare*, *ISOBUS virtual terminal*: the official app has them built but switched off until its v1.0; this fork runs them. The virtual terminal changes the next time AgOpenWeb starts.
@@ -183,6 +183,7 @@ Most of these have been offered to the official project too. When one is merged 
 - Now, with a front-fixed implement (a front boom, a combine's header), the green path is drawn where the middle of the implement goes. An 8 m boom 4.7 m ahead on a 5.4 m turn: 1.8 m further out.
 - Only the drawing changed. The turn is still worked out for the rear axle, unless the setting below is on.
 - A rear-mounted implement is drawn as before.
+- Fork Extras › *Map drawings* switched off draws the path where the tractor goes again, as the official app does.
 - Simulator only, not tried on a tractor yet.
 
 **The green path with a trailed implement.** A trailed implement cuts inside the tractor's turn and comes onto the next pass only some metres after the tractor does. The green path was the tractor's, so it did not show that.
@@ -190,6 +191,7 @@ Most of these have been offered to the official project too. When one is merged 
 - Now, with a trailed implement (a drill, a trailed sprayer, a tool behind a tank), the green path is drawn where the implement's working line goes.
 - A drill with its discs 2.5 m behind the hitch pin runs 1.1 m inside a 6 m turn.
 - Only the drawing changed. The turn is still worked out for the tractor, unless the setting for a trailed implement below is on.
+- Fork Extras › *Map drawings* switched off draws the path where the tractor goes again, as the official app does.
 - Not tried on a tractor yet.
 
 **U-turns worked out for a front implement.** A U-turn is worked out for the tractor's rear axle. An implement fixed ahead of the tractor then swings outside the turn: past the turn line, past the next pass, and back onto it with a sudden change of direction the steering can't follow.
@@ -308,6 +310,14 @@ Flags, recorded paths and the worked area stay where the GPS put them.
 - Sections on counts wherever the tractor is, moving or not: a section on is product going out;
 - both are kept with the job (`job.json`), so a job opened again goes on from them, and both start again when the job's applied area is deleted.
 
+**Session on the field data card.** The trip block starts with *Session*, the ground painted and the work time since AgOpenWeb was opened ("0.29 ha in 0:12"):
+
+- it counts over every field and job worked since the app was opened, and starts again from nothing the next time it is opened;
+- each part reads as the job's Actual and Work time do, so for one job worked since the app opened it is those two;
+- closing a field, opening another job or deleting a job's applied area takes nothing away from it; it is kept nowhere.
+
+**A narrower field card.** With *Field card see-through and compact* on, the card is as wide as its widest row: 204, 234, 264 and 305 px at UI size 100, 115, 130 and 150 % on a 1368 × 840 screen, where it was 252, 290, 327 and 377 px. Its title puts the job's name on a second line when the two names do not fit, and Remaining reads whole per cent (one decimal while it reads under 10 %: from 9.95 % it reads 10).
+
 **Rate on the field data card counts the sections that are on.** The card's Rate (and the Rate in the field line) is the speed times the width of the sections that are on.
 
 - So it reads 0 while every section is off (red, or Auto and off in the headland) and half with half the boom on.
@@ -338,12 +348,12 @@ Flags, recorded paths and the worked area stay where the GPS put them.
 
 **What the operator was told, in the log.** Each of these is written to the log as a "[Screen]" line, so a bug report says what was on the screen and what sounded:
 
-- each message shown on the screen ("[Screen] Toast: RTK lost: the 0.3 m jump...");
+- each message the app sends to the screens ("[Screen] Toast: RTK lost: the 0.3 m jump..."), and the one a screen without control gets when it is pressed;
 - each alarm sound: RTK lost, U-turn, boundary, headland, sprayer ("[Screen] Sound: RtkLost");
 - each module message;
-- each dialog, with the button pressed.
+- each of the app's questions and error boxes, with the button pressed ("[Screen] Dialog answered: Delete Field: Yes").
 
-The same line again within 30 s is written once.
+One sent while no screen was connected starts "No screen connected". A warning the page gives by itself (a value refused as it is typed) and the menus' panels are not in it. The same line again within 30 s is written once.
 
 **Steer wizard results in the log.** The steer wizard's motor test, maximum steering angle test and Tune steering write what they found to the log as "[Steer wizard]" lines:
 
@@ -352,7 +362,7 @@ The same line again within 30 s is written once.
 - each gain tried;
 - the locks reached.
 
-So a bug report holds the numbers without a screenshot of each result.
+So a bug report holds the numbers without a screenshot of each result, with a point for decimals whatever the computer's language, and the readings of a push that went the wrong way too.
 
 **Network links in the log.** The log names the computer's network links and their addresses when AgOpenWeb starts and each time they change ("[Network] links now: Ethernet 192.168.5.10/24 (were: ...)"). So a bug report says which link dropped when the modules' data stopped and came back.
 
@@ -360,7 +370,7 @@ So a bug report holds the numbers without a screenshot of each result.
 
 Get the [Beta build of this fork](https://github.com/renatorgr/AgOpenWeb/releases/tag/beta).
 
-- It has the same files as the official Beta (see "Download & run" below).
+- It has the official Beta's files for Windows, Linux and Android (see "Download & run" below), but no macOS `.dmg`. The macOS row of that table is for the official build only: on a Mac, build this fork from source (see "Building from source" below).
 - Its title shows when it was built and from which commit.
 - Links below that point to AgOpenGPS-Official give you the official build, without the changes above.
 

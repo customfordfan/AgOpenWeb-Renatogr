@@ -114,7 +114,8 @@ public sealed class PassTable
         return (line, stretches, inField);
     }
 
-    /// <summary>The stretches of a pass, the way the track runs; empty when it has none.</summary>
+    /// <summary>The stretches of a pass, the way the track runs; empty when it has none. With a tool to one
+    /// side some may be for one way only (<see cref="Stretch.Allows"/>).</summary>
     public IReadOnlyList<Stretch> Stretches(int pass) =>
         pass < _first || pass >= _first + _stretches.Length ? None : _stretches[pass - _first];
 
@@ -130,7 +131,7 @@ public sealed class PassTable
         double shift = Inputs.SteerOffset(pass, way) - Inputs.PassOffset(pass);
         double heading = way == Along.WithTrack ? h : h + Math.PI;
         if (heading >= 2 * Math.PI) heading -= 2 * Math.PI;
-        return new Vec3(e + Math.Cos(h) * shift, n - Math.Sin(h) * shift, heading);
+        return new Vec3(e + PlannerMath.Cos(h) * shift, n - PlannerMath.Sin(h) * shift, heading);
     }
 
     /// <summary>Where a point is on a pass driven <paramref name="way"/>, and where the pass ends
@@ -139,6 +140,7 @@ public sealed class PassTable
     {
         var line = LineOf(pass);
         var all = line == null ? None : _stretches[pass - _first];
+        if (Array.Exists(all, st => !st.Allows(way))) all = Array.FindAll(all, st => st.Allows(way));
         if (line == null || all.Length == 0)
             return new Place(PlaceKind.NoStretch, null, line?.Project(position.Easting, position.Northing) ?? 0, 0, 0, null);
         double s = line.Project(position.Easting, position.Northing);
@@ -169,10 +171,45 @@ public sealed class PassTable
 
     private enum Block : byte { None, Fence, Obstacle }
 
-    /// <summary>The stretches of one pass.</summary>
+    // The two ways' stretches are one when they share this much of the longer.
+    private const double SameStretch = 0.8;
+
+    /// <summary>
+    /// The stretches of one pass. With the tool behind the tractor a stretch is the same both ways.
+    /// With a tool to one side the tractor is on one side of the pass going and the other coming
+    /// back, so each way is cut on its own; where the two agree it is one stretch, and where they do
+    /// not (a tip of fence or an obstacle on one side that cuts the pass for one way) each way has its own.
+    /// </summary>
     private static Stretch[] Cut(PlannerInputs inputs, AllowedArea area, int pass, Line line, out bool inField)
     {
+        if (inputs.Rig.Tool.Offset == 0) return Cut(inputs, area, pass, line, null, out inField);
+        var with = Cut(inputs, area, pass, line, Along.WithTrack, out bool inWith);
+        var against = Cut(inputs, area, pass, line, Along.AgainstTrack, out bool inAgainst);
+        inField = inWith || inAgainst;
+        // Where the two ways have all but the same stretch (the turn line is crossed a little sooner one way
+        // than the other) it is one stretch, as far as both go. Where they do not, each way has its own.
+        var all = new List<Stretch>(with.Length + against.Length);
+        var used = new bool[against.Length];
+        foreach (var w in with)
+        {
+            int same = -1;
+            for (int i = 0; i < against.Length && same < 0; i++)
+                if (!used[i] && Math.Min(w.To, against[i].To) - Math.Max(w.From, against[i].From) >= SameStretch * Math.Max(w.Length, against[i].Length)) same = i;
+            if (same < 0) { all.Add(w); continue; }
+            var a = against[same]; used[same] = true;
+            all.Add(new Stretch(w.Id, Math.Max(w.From, a.From), Math.Min(w.To, a.To), w.From >= a.From ? w.Low : a.Low, w.To <= a.To ? w.High : a.High));
+        }
+        for (int i = 0; i < against.Length; i++) if (!used[i]) all.Add(against[i]);
+        all.Sort(static (a, b) => a.From != b.From ? a.From.CompareTo(b.From) : a.To != b.To ? a.To.CompareTo(b.To) : Nullable.Compare(a.Only, b.Only));
+        for (int i = 0; i < all.Count; i++) all[i] = all[i] with { Id = new StretchId(pass, i) };
+        return all.ToArray();
+    }
+
+    /// <summary>The stretches of one pass driven one way, or (<paramref name="only"/> null) either.</summary>
+    private static Stretch[] Cut(PlannerInputs inputs, AllowedArea area, int pass, Line line, Along? only, out bool inField)
+    {
         inField = false;
+        bool goes = only != Along.AgainstTrack, comes = only != Along.WithTrack;
         double step = Step, length = line.Length;
         int count = line.Closed ? (int)Math.Ceiling(length / step) : (int)Math.Floor(length / step) + 1;
         if (count < 2) return None;
@@ -192,13 +229,13 @@ public sealed class PassTable
         for (int i = 0; i < count; i++)
         {
             var (e, n, h) = line.At(line.S0 + i * step);
-            double re = Math.Cos(h), rn = -Math.Sin(h);   // a metre to the right of the pass
+            double re = PlannerMath.Cos(h), rn = -PlannerMath.Sin(h);   // a metre to the right of the pass
 
             // The tractor going with the track and coming back: on the pass, or with a tool to one side beside it.
             var with = new Vec3(e - re * side, n - rn * side, h);
             var against = new Vec3(e + re * side, n + rn * side, h + Math.PI);
-            double fence = Math.Min(area.ToFence(with.Easting, with.Northing), area.ToFence(against.Easting, against.Northing));
-            double obstacle = Math.Min(area.ToObstacle(with.Easting, with.Northing), area.ToObstacle(against.Easting, against.Northing));
+            double fence = Math.Min(goes ? area.ToFence(with.Easting, with.Northing) : double.MaxValue, comes ? area.ToFence(against.Easting, against.Northing) : double.MaxValue);
+            double obstacle = Math.Min(goes ? area.ToObstacle(with.Easting, with.Northing) : double.MaxValue, comes ? area.ToObstacle(against.Easting, against.Northing) : double.MaxValue);
             margin[i] = (float)(fence - fromBoundary);
             inField |= fence > 0;
             var b = fence <= InsideFence ? Block.Fence : obstacle < fromBoundary ? Block.Obstacle : Block.None;
@@ -208,10 +245,10 @@ public sealed class PassTable
             if (b == Block.None && ((hard && fence < reach) || (obstacles && obstacle < reach)))
             {
                 var behindWith = rig.Start(with); var behindAgainst = rig.Start(against);
-                if (hard && !(rig.ImplementKeeps(with, behindWith, offFence, double.NegativeInfinity)
-                        && rig.ImplementKeeps(against, behindAgainst, offFence, double.NegativeInfinity))) b = Block.Fence;
-                else if (obstacles && !(rig.ImplementKeeps(with, behindWith, double.NegativeInfinity, offObstacle)
-                        && rig.ImplementKeeps(against, behindAgainst, double.NegativeInfinity, offObstacle))) b = Block.Obstacle;
+                if (hard && !((!goes || rig.ImplementKeeps(with, behindWith, offFence, double.NegativeInfinity))
+                        && (!comes || rig.ImplementKeeps(against, behindAgainst, offFence, double.NegativeInfinity)))) b = Block.Fence;
+                else if (obstacles && !((!goes || rig.ImplementKeeps(with, behindWith, double.NegativeInfinity, offObstacle))
+                        && (!comes || rig.ImplementKeeps(against, behindAgainst, double.NegativeInfinity, offObstacle)))) b = Block.Obstacle;
             }
             block[i] = b;
             anyBlocked |= b != Block.None;
@@ -225,7 +262,7 @@ public sealed class PassTable
             if (!anyBlocked)
             {
                 var none = new StretchEnd(EndCause.NoEnd, false);
-                return new[] { new Stretch(new StretchId(pass, 0), line.S0, line.S0 + length, none, none) };
+                return new[] { new Stretch(new StretchId(pass, 0), line.S0, line.S0 + length, none, none, only) };
             }
             start = Array.FindIndex(block, b => b != Block.None);
         }
@@ -272,7 +309,7 @@ public sealed class PassTable
 
             found.Add(new Stretch(new StretchId(pass, found.Count), runs[0].From, runs[^1].To,
                 End(lowAtPieceEnd ? Beyond(first - 1) : EndCause.Fence, runs[0].To - runs[0].From, landing),
-                End(highAtPieceEnd ? Beyond(last + 1) : EndCause.Fence, runs[^1].To - runs[^1].From, landing)));
+                End(highAtPieceEnd ? Beyond(last + 1) : EndCause.Fence, runs[^1].To - runs[^1].From, landing), only));
         }
         return found.ToArray();
     }
@@ -315,7 +352,7 @@ public sealed class PassTable
             while (i < _p.Length - 2 && _cum[i + 1] - _cum[i] < 1e-9) i++;
             double span = _cum[i + 1] - _cum[i], t = span < 1e-9 ? 0 : (d - _cum[i]) / span;
             double de = _p[i + 1].Easting - _p[i].Easting, dn = _p[i + 1].Northing - _p[i].Northing;
-            return (_p[i].Easting + t * de, _p[i].Northing + t * dn, Math.Atan2(de, dn));
+            return (_p[i].Easting + t * de, _p[i].Northing + t * dn, PlannerMath.Atan2(de, dn));
         }
 
         /// <summary>How far along the line the place nearest a point is.</summary>
@@ -355,8 +392,8 @@ public sealed class PassTable
                 _curve = CurveProcessing.CalculateHeadings(pts.ToList());
             else
             {
-                double h = Math.Atan2(pts[1].Easting - pts[0].Easting, pts[1].Northing - pts[0].Northing);
-                _ae = pts[0].Easting; _an = pts[0].Northing; _fe = Math.Sin(h); _fn = Math.Cos(h);
+                double h = PlannerMath.Atan2(pts[1].Easting - pts[0].Easting, pts[1].Northing - pts[0].Northing);
+                _ae = pts[0].Easting; _an = pts[0].Northing; _fe = PlannerMath.Sin(h); _fn = PlannerMath.Cos(h);
                 _sLow = double.MaxValue; _sHigh = double.MinValue;
                 foreach (var p in inputs.Field.Fence)
                 {

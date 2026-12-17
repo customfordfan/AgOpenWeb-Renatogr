@@ -189,11 +189,13 @@ public class ConfigurationServiceMappingTests
         _settings.ForkExtrasOff = new System.Collections.Generic.List<string> { "kmh", "vt" };
         _service.LoadAppSettings();
         Assert.That(_service.Store.ForkExtras.Off,
-            Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal | ForkExtra.DiagnosticsLine), "load: the diagnostics line off, as by default");
+            Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal | ForkExtra.DiagnosticsLine),
+            "load: the diagnostics line off, as by default, and the U-turn planner on");
 
-        _settings.ForkExtrasOn = new System.Collections.Generic.List<string> { "diagLine" };
+        _settings.ForkExtrasOn = new System.Collections.Generic.List<string> { "diagLine", "uTurnPlanner" };
         _service.LoadAppSettings();
-        Assert.That(_service.Store.ForkExtras.Off, Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal), "load: switched on");
+        Assert.That(_service.Store.ForkExtras.Off, Is.EqualTo(ForkExtra.KmPerHour | ForkExtra.VirtualTerminal),
+            "load: switched on (the planner named on, from when it was off by default, stays on)");
 
         _service.Store.ForkExtras.Off = ForkExtra.RateBySectionsOn | ForkExtra.DiagnosticsLine;
         _service.SaveAppSettings();
@@ -202,9 +204,13 @@ public class ConfigurationServiceMappingTests
             Assert.That(_settings.ForkExtrasOff, Is.EqualTo(new[] { "rate" }), "save");
             Assert.That(_settings.ForkExtrasOn, Is.Empty, "save: the diagnostics line as by default");
         });
-        _service.Store.ForkExtras.Off = ForkExtra.None;
+        _service.Store.ForkExtras.Off = ForkExtra.UTurnPlanner;
         _service.SaveAppSettings();
-        Assert.That(_settings.ForkExtrasOn, Is.EqualTo(new[] { "diagLine" }), "save: switched on");
+        Assert.Multiple(() =>
+        {
+            Assert.That(_settings.ForkExtrasOff, Is.EqualTo(new[] { "uTurnPlanner" }), "save: the planner switched off");
+            Assert.That(_settings.ForkExtrasOn, Is.EqualTo(new[] { "diagLine" }), "save: switched on");
+        });
     }
 
     [Test]

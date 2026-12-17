@@ -16,6 +16,8 @@ namespace AgOpenWeb.Services.Implement;
 /// <param name="FixQuality">The tractor receiver's own fix (4 RTK fixed).</param>
 /// <param name="RtkHoldM">How far the tractor's position is held from its receiver's (Hold the line when RTK is lost);
 /// 0 none. It takes out the tractor receiver's own step, so it is NOT added to the implement's position.</param>
+/// <param name="OldCorrections">The fix checks turned it down for its corrections' age alone (older than Max differential
+/// age): it is kept for the file and drawn beside, as the app steers by it.</param>
 /// <param name="ToolPass">The centre of the pass the implement works (the cycle's <c>GuidanceSnapshot.ToolPass</c>, on
 /// the same plane: the Offset Fix moves the tractor and the implement, not the lines); null with no line. The file's
 /// <c>impl_xte_cm</c> is the implement's working point measured against it.</param>
@@ -27,7 +29,8 @@ public readonly record struct TractorEpoch(
     double SpeedKmh, double RollDeg, double SteerDeg, double CrossTrackM,
     bool AutoSteer, string Pass,
     double DriftE, double DriftN,
-    int FixQuality = 0, double RtkHoldM = 0, IReadOnlyList<AgOpenWeb.Models.Base.Vec3>? ToolPass = null)
+    int FixQuality = 0, double RtkHoldM = 0, bool OldCorrections = false,
+    IReadOnlyList<AgOpenWeb.Models.Base.Vec3>? ToolPass = null)
 {
     /// <summary>No tractor fix at all: every number empty (and no Offset Fix known: the antenna's place is as its
     /// receiver gave it).</summary>
@@ -53,6 +56,10 @@ public enum ImplementGpsNoPose
     NotTrailed,
     /// <summary>The antenna is on the pin: no direction.</summary>
     AntennaOnPin,
+    /// <summary>The implement's receiver has a fix but no RTK (plain GPS or DGPS): its place is metres out, so the
+    /// implement is not drawn there. A receiver that lost its corrections (an NTRIP link down) sends quality 1, and the
+    /// map drew a tester's drill 1.5 m beside the model and turned 36° (Couto da Ribeira, 8 Dec 2026).</summary>
+    NotRtk,
     /// <summary>A tow-between tool whose antenna's place behind the cart's hitch is not set (Network IO).</summary>
     AntennaNotPlaced,
     /// <summary>A tow-between tool: the cart's length and the antenna's place behind its hitch do not reach the antenna
@@ -78,10 +85,12 @@ public readonly record struct ImplementGpsFitting(
 /// <param name="Paired">The tractor's fix of the same receiver time was found; otherwise the nearest one.</param>
 /// <param name="TimeDiffCentiseconds">Implement time less tractor time; 0 when either has none.</param>
 /// <param name="Pose">Null when there is none: <paramref name="NoPose"/> says why.</param>
+/// <param name="Number">The fix's number in the order the receiver queued it (<c>ImplementGpsReceiver.Queued</c>), as
+/// given to <see cref="ImplementGpsTracker.AddImplement"/>; 0 when none was given.</param>
 public readonly record struct ImplementGpsSample(
     ImplementGpsFix Fix, TractorEpoch Tractor, bool Paired, int TimeDiffCentiseconds,
     double AntennaE, double AntennaN, double RollUsed, ImplementGpsPose? Pose,
-    ImplementGpsNoPose NoPose = ImplementGpsNoPose.None);
+    ImplementGpsNoPose NoPose = ImplementGpsNoPose.None, long Number = 0);
 
 /// <summary>
 /// Puts each fix from the implement's GPS beside the tractor's fix of the same instant (fork only). Both receivers send
@@ -104,7 +113,7 @@ public sealed class ImplementGpsTracker
 
     private readonly TractorEpoch[] _ring = new TractorEpoch[RingSize];
     private int _count, _next;
-    private readonly List<(ImplementGpsFix Fix, long ArrivedMs)> _pending = new();
+    private readonly List<(ImplementGpsFix Fix, long ArrivedMs, long Number)> _pending = new();
     private long _newestArrivedMs;
 
     /// <summary>Fixes that came out with no tractor fix at all to put them beside.</summary>
@@ -120,9 +129,10 @@ public sealed class ImplementGpsTracker
         _newestArrivedMs = nowMs;
     }
 
-    public void AddImplement(in ImplementGpsFix fix, long arrivedMs)
+    /// <param name="number">The fix's number in the receiver's queue, carried to its sample (<see cref="ImplementGpsSample.Number"/>).</param>
+    public void AddImplement(in ImplementGpsFix fix, long arrivedMs, long number = 0)
     {
-        _pending.Add((fix, arrivedMs));
+        _pending.Add((fix, arrivedMs, number));
         if (_pending.Count > MaxPending) { _pending.RemoveAt(0); Lost++; }
     }
 
@@ -159,14 +169,14 @@ public sealed class ImplementGpsTracker
         int i = 0;
         while (i < _pending.Count)
         {
-            var (fix, arrived) = _pending[i];
+            var (fix, arrived, number) = _pending[i];
             bool waitedOut = nowMs - arrived > HoldMs;
             if (_count == 0)
             {
                 // no tractor fix at all: written as it came, with nothing beside it
                 if (waitedOut)
                 {
-                    output.Add(Solve(fix, TractorEpoch.None, false, 0, fitting, toPlane, ImplementGpsNoPose.NoTractor));
+                    output.Add(Solve(fix, TractorEpoch.None, false, 0, fitting, toPlane, ImplementGpsNoPose.NoTractor) with { Number = number });
                     _pending.RemoveAt(i);
                     WithoutTractor++;
                 }
@@ -179,7 +189,7 @@ public sealed class ImplementGpsTracker
                 // no time on one side (the simulator): the tractor's latest fix, unpaired, while it is a fresh one
                 bool silent = nowMs - _newestArrivedMs > StaleMs;
                 output.Add(Solve(fix, newest, false, 0, fitting, toPlane,
-                    silent ? ImplementGpsNoPose.TractorStale : ImplementGpsNoPose.None));
+                    silent ? ImplementGpsNoPose.TractorStale : ImplementGpsNoPose.None) with { Number = number });
                 _pending.RemoveAt(i);
                 continue;
             }
@@ -194,7 +204,8 @@ public sealed class ImplementGpsTracker
             bool tractorPast = DiffCs(newest.TimeCentiseconds, fix.TimeCentiseconds) > SameInstantCs;
             if (best >= 0 && bestAbs <= SameInstantCs)
             {
-                output.Add(Solve(fix, _ring[best], true, DiffCs(fix.TimeCentiseconds, _ring[best].TimeCentiseconds), fitting, toPlane));
+                output.Add(Solve(fix, _ring[best], true, DiffCs(fix.TimeCentiseconds, _ring[best].TimeCentiseconds), fitting, toPlane)
+                    with { Number = number });
                 _pending.RemoveAt(i);
             }
             else if (waitedOut || tractorPast)
@@ -202,15 +213,23 @@ public sealed class ImplementGpsTracker
                 var e = best >= 0 ? _ring[best] : newest;
                 int d = DiffCs(fix.TimeCentiseconds, e.TimeCentiseconds);
                 output.Add(Solve(fix, e, false, d, fitting, toPlane,
-                    Math.Abs(d) > NearCs ? ImplementGpsNoPose.TractorStale : ImplementGpsNoPose.None));
+                    Math.Abs(d) > NearCs ? ImplementGpsNoPose.TractorStale : ImplementGpsNoPose.None) with { Number = number });
                 _pending.RemoveAt(i);
             }
             else i++;   // its tractor fix is still to come
         }
     }
 
+    /// <summary>A fix quality whose place is good enough to draw the implement by: RTK fixed (4) or RTK float (5).</summary>
+    public static bool HasRtk(int fixQuality) => fixQuality == 4 || fixQuality == 5;
+
     /// <summary>The implement's pose from one fix and the tractor's of that instant, or why it has none
     /// (<paramref name="noPose"/>: a reason the pairing already knows). Public for tests.</summary>
+    /// <remarks>One reason is given, the first of: the receiver with no fix (<see cref="ImplementGpsNoPose.NoFix"/>), the
+    /// tool (<see cref="ImplementGpsNoPose.NotTrailed"/>: a setting that never changes by itself), the receiver with no RTK
+    /// (<see cref="ImplementGpsNoPose.NotRtk"/>), the tractor (the pairing's reason) or the field
+    /// (<see cref="ImplementGpsNoPose.NoPlane"/>), the geometry (<see cref="ImplementGpsNoPose.AntennaOnPin"/>). The
+    /// file's row keeps the fix quality and the tractor's fix beside it whatever the reason (Sourcery on fork #655).</remarks>
     public static ImplementGpsSample Solve(in ImplementGpsFix fix, in TractorEpoch t, bool paired, int diffCs,
         ImplementGpsFitting fitting, Func<double, double, (double E, double N)?> toPlane,
         ImplementGpsNoPose noPose = ImplementGpsNoPose.None)
@@ -220,12 +239,21 @@ public sealed class ImplementGpsTracker
         if (fix.FixQuality <= 0)
             return new ImplementGpsSample(fix, t, paired, diffCs, double.NaN, double.NaN, rollUsed, null, ImplementGpsNoPose.NoFix);
         var p = toPlane(fix.Latitude, fix.Longitude);
-        if (p is not { } plane)
-            return new ImplementGpsSample(fix, t, paired, diffCs, double.NaN, double.NaN, rollUsed, null,
-                noPose != ImplementGpsNoPose.None ? noPose : ImplementGpsNoPose.NoPlane);
         // the Offset Fix moves the whole map, so the implement too. The RTK hold is NOT added: it takes out the step
         // the tractor's own receiver made, and the implement's receiver made none of it.
-        double ae = plane.E + t.DriftE, an = plane.N + t.DriftN;
+        double ae = double.NaN, an = double.NaN;
+        if (p is { } plane) { ae = plane.E + t.DriftE; an = plane.N + t.DriftN; }
+        // the setting that never changes by itself first
+        if (!fitting.Trailed && !fitting.TowBetween)
+            return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, null, ImplementGpsNoPose.NotTrailed);
+        // only RTK places the antenna within centimetres: fixed (4) or float (5, drawn pale by the page). Plain GPS and DGPS
+        // are metres out, and the pose turns about the pin, so a metre aside is tens of degrees (the file keeps the raw
+        // fix). Said before what the field and the tractor lack: a reason of theirs hid it (Sourcery on fork #655)
+        if (!HasRtk(fix.FixQuality))
+            return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, null, ImplementGpsNoPose.NotRtk);
+        if (p is null)
+            return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, null,
+                noPose != ImplementGpsNoPose.None ? noPose : ImplementGpsNoPose.NoPlane);
         if (noPose != ImplementGpsNoPose.None)
             return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, null, noPose);
         if (fitting.TowBetween)
@@ -238,8 +266,6 @@ public sealed class ImplementGpsTracker
             return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, tbt,
                 tbt == null ? ImplementGpsNoPose.ChainApart : ImplementGpsNoPose.None);
         }
-        if (!fitting.Trailed)
-            return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, null, ImplementGpsNoPose.NotTrailed);
         var pose = ImplementGpsGeometry.Solve(ae, an, rollUsed, fix.Heading, t.PinE, t.PinN, fitting.BehindPin,
             fitting.AntennaHeight, fitting.AntennaRight, t.ModelWorkE, t.ModelWorkN, t.ModelHeadingRad);
         return new ImplementGpsSample(fix, t, paired, diffCs, ae, an, rollUsed, pose,

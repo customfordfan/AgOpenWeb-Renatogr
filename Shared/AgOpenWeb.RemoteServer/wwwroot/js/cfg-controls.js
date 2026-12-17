@@ -35,8 +35,9 @@ function cfgSideRange(s) {
   if (k !== 'autosteer.minPwmRight' && k !== 'autosteer.minPwmLeft') return;
   const other = cfgGet(k === 'autosteer.minPwmRight' ? 'autosteer.minPwmLeft' : 'autosteer.minPwmRight');
   if (typeof other !== 'number') return;
-  s.min = Math.max(1, other - 50);
-  s.max = other <= 200 ? other + 50 : 200;
+  const o = Math.min(250, Math.max(1, other)); // held as the host holds it, so min never passes max
+  s.min = Math.max(1, o - 50);
+  s.max = o <= 200 ? o + 50 : 200;
 }
 // A setting changed since the settings panel opened: closing the Vehicle, Tool or AutoSteer
 // panel then saves the profile, as AgOpenGPS does when its settings form closes. Unsaved, a
@@ -125,6 +126,16 @@ function wireCfgControls(panel) {
     b.addEventListener('pointerdown', e => { e.stopPropagation(); cfgSend(b.dataset.key, b.dataset.val); });
   for (const sel of panel.querySelectorAll('.cfg-isel'))
     sel.addEventListener('change', () => cfgSend(sel.dataset.key, sel.value));
+  // A "?" beside a setting shows or hides the note that explains it (fork only: the U-turn tab's notes start folded).
+  // Each is named by its own word and its setting's label (aria-labelledby), so a screen reader tells them apart.
+  // Enter on the focused "?" gives a click with no pointer (detail 0); a tap is taken on pointerdown, as the other
+  // buttons. Space is the simulator's Stop key on every screen (map-input.js): the button does not take it (its own
+  // press is prevented, on the way down and up), and the key still goes on to the page's Stop (Sourcery on fork #673).
+  for (const b of panel.querySelectorAll('.cfg-why')) {
+    b.addEventListener('pointerdown', e => { e.stopPropagation(); toggleCfgWhy(b); });
+    b.addEventListener('click', e => { if (e.detail === 0) toggleCfgWhy(b); });
+    for (const t of ['keydown', 'keyup']) b.addEventListener(t, e => { if (e.key === ' ') e.preventDefault(); });
+  }
   // Sliders with a data-fmt are generic: drag updates the readout live; the value
   // commits on release ('change') to avoid flooding the bridge. (Sliders without
   // data-fmt — e.g. the Vehicle heading-fusion slider — are wired by hand.)
@@ -135,6 +146,14 @@ function wireCfgControls(panel) {
     s.addEventListener('change', () => cfgSend(s.dataset.key, s.value));
     wireSliderNudge(s, ro);
   }
+}
+// Shows or hides the note a "?" button names (data-why: the note's id), and marks the button with it. Fork only.
+function toggleCfgWhy(b) {
+  const note = document.getElementById(b.dataset.why);
+  if (!note) return;
+  note.hidden = !note.hidden;
+  b.classList.toggle('active', !note.hidden);
+  b.setAttribute('aria-expanded', note.hidden ? 'false' : 'true');
 }
 // A press on a slider's bar away from its thumb jumped the value to that spot and sent it: one
 // stray tap set Ackermann 0 and Max Steer Angle 61 on a tractor (fork, Renato 2026-11-13: the
@@ -236,7 +255,15 @@ function wireSliderNudge(s, ro) {
     input.addEventListener('blur', () => close(true));
   });
 }
+// The speed a U-turn of this radius is comfortable up to, km/h: the sideways acceleration the host takes as
+// comfortable (TurnSpeed.ComfortAcceleration, 1.5 m/s²) at that radius. The host tells the operator who comes
+// to a turn faster; here it is shown beside the radius, so a change of radius shows what it does to the speed.
+function turnComfortKmh(radiusM) { return Math.sqrt(1.5 * Math.max(0, radiusM)) * 3.6; }
 function populateCfgControls(panel, force) {
+  for (const el of panel.querySelectorAll('.cfg-turnspeed')) {
+    const r = cfgGet('uturn.radius');
+    el.textContent = typeof r === 'number' && r > 0 ? tr('At this radius a turn is comfortable up to {speed}. You are told when you come to one faster.', { speed: fmtUnit(turnComfortKmh(r), 'kmh', 0) }) : '';
+  }
   for (const inp of panel.querySelectorAll('.cfg-num')) {
     if (!force && document.activeElement === inp && !inp.dataset.sent) continue; // not while it is being typed in
     const val = cfgGet(inp.dataset.key);

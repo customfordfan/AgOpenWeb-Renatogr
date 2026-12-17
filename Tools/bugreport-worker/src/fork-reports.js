@@ -13,9 +13,12 @@
 //
 // One release a month (tag reports-YYYY-MM) holds that month's dumps, each named
 // YYYY-MM-DD-<random>.zip; the file's label keeps who sent it (a hash of the connection,
-// for the daily caps) and, once it is made, its issue. With GitHub down nothing is kept and
-// the app sends the report again later (its outbox), so there is no cron and no storage
-// to prune: GitHub does not limit a repository's release files in all.
+// for the daily caps), the report it is (a hash of the zip's end, which holds every entry's
+// name, size and CRC) and, once it is made, its issue. With GitHub down the app sends the
+// report again later (its outbox), and the same zip sent again is the same report: a dump
+// already up is not sent up again, and an issue already made for it is answered, not made
+// again (GitHub can make an issue and lose its answer). There is no cron and no storage to
+// prune: GitHub does not limit a repository's release files in all.
 //
 // The fork's reports are often sent from a tractor with no time to type, so the title and
 // description are not required here (reports.js asks for 15 and 40 characters); a way to
@@ -77,7 +80,11 @@ export async function zipEntries(file) {
   return out;
 }
 
-/** One entry's text, or null if it can't be read or is larger than maxBytes. */
+/**
+ * One entry's text, or null if it can't be read or is larger than maxBytes. Inflated a piece at a time
+ * and given up as soon as it is over maxBytes: the size the zip says is the sender's word, and a few
+ * kilobytes can inflate to more than the Worker's memory (Sourcery on fork #510).
+ */
 export async function zipText(file, entry, maxBytes) {
   if (!entry || entry.size > maxBytes || entry.compressedSize > maxBytes) return null;
   const head = await slice(file, entry.offset, entry.offset + 30);
@@ -87,13 +94,42 @@ export async function zipText(file, entry, maxBytes) {
   if (data.length !== entry.compressedSize) return null;
   let bytes = data;
   if (entry.method === 8) {
+    const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const parts = [];
+    let total = 0;
     try {
-      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > maxBytes) { reader.cancel().catch(() => { }); return null; }
+        parts.push(value);
+      }
     } catch { return null; }
+    bytes = new Uint8Array(total);
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.length; }
   } else if (entry.method !== 0) return null;
   return bytes.length > maxBytes ? null : new TextDecoder().decode(bytes);
 }
+
+/**
+ * Which report a dump is: a hash of its size and its last 64 KB, which hold the zip's central
+ * directory (every entry's name, size, time and CRC). The same zip sent again is the same report,
+ * and two dumps never share it. Read in a slice: the dump is not copied.
+ */
+export async function reportId(file) {
+  const tail = await slice(file, Math.max(0, file.size - 65536), file.size);
+  const data = new Uint8Array(tail.length + 8);
+  new DataView(data.buffer).setFloat64(0, file.size);
+  data.set(tail, 8);
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).slice(0, 16);
+}
+
+// The longest meta a report's form may carry. cleanMeta keeps 20,000 characters of the description,
+// but the app sends what was typed or pasted (a log pasted in), and a report turned away is not sent
+// again: so the limit is far over any description, and only keeps a JSON the size of a dump unparsed.
+export const MAX_META = 1024 * 1024;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -179,6 +215,17 @@ export async function monthRelease(env, token, now) {
   }
 }
 
+/** The issue already made on the fork for a dump that is up, or null: one with this file's link in it. */
+async function issueFor(env, token, asset) {
+  for (let page = 1; ; page++) {
+    const batch = await gh(token, 'GET', `${API}/repos/${env.GITHUB_REPO}/issues?state=all`
+      + `&since=${encodeURIComponent(asset.created_at)}&per_page=100&page=${page}`);
+    const made = batch.find(i => (i.body || '').includes(asset.browser_download_url));
+    if (made) return made;
+    if (batch.length < 100) return null;
+  }
+}
+
 async function releaseFiles(env, token, release) {
   const out = [];
   for (let page = 1; ; page++) {
@@ -200,7 +247,9 @@ async function report(request, env) {
 
   let form;
   try { form = await request.formData(); } catch { return json(400, { error: 'Expected multipart form data.' }); }
-  const meta = cleanMeta(form.get('meta'));
+  const rawMeta = form.get('meta');
+  if (typeof rawMeta === 'string' && rawMeta.length > MAX_META) return json(413, { error: 'Report too large.' });
+  const meta = cleanMeta(rawMeta);
   const file = form.get('dump');
   if (!meta || !file || typeof file === 'string') return json(400, { error: 'Missing meta or dump.' });
   if (file.size > maxBytes) return json(413, { error: 'Report too large.' });
@@ -242,36 +291,59 @@ async function report(request, env) {
     release = await monthRelease(env, token, now);
     files = await releaseFiles(env, token, release);
   } catch (e) { console.error('dumps repository', e.message); return json(503, { error: GITHUB_DOWN }); }
-  const today = files.filter(f => f.name.startsWith(day + '-'));
-  if (today.length >= int(env.DAILY_CAP, 30))
-    return json(429, { error: 'The report service is full for today; the report is sent again tomorrow.' });
-  if (today.filter(f => (f.label || '').endsWith('from ' + who)).length >= int(env.PER_IP_DAILY, 10))
-    return json(429, { error: 'Too many reports from this connection today.' });
+  // This report sent before (its answer lost, or its issue not made): it is not sent up again.
+  // A report sent in another month is in that month's release and is taken as a new one.
+  const id = await reportId(file);
+  let asset = files.find(f => (f.label || '').includes('report ' + id));
+  const issueOf = n => ({ issue: n, url: `https://github.com/${env.GITHUB_REPO}/issues/${n}` });
+  const made = /issue #(\d+)/.exec(asset?.label || '');
+  if (made) return json(201, issueOf(+made[1]));
+  let name = asset?.name;
+  if (asset) {
+    let before;
+    try { before = await issueFor(env, token, asset); }
+    catch (e) { console.error('issues', name, e.message); return json(503, { error: GITHUB_DOWN }); }
+    if (before) {
+      await labelMade(token, env, asset, before.number, who, id);
+      return json(201, issueOf(before.number));
+    }
+  } else {
+    const today = files.filter(f => f.name.startsWith(day + '-'));
+    if (today.length >= int(env.DAILY_CAP, 30))
+      return json(429, { error: 'The report service is full for today; the report is sent again tomorrow.' });
+    if (today.filter(f => (f.label || '').includes('from ' + who)).length >= int(env.PER_IP_DAILY, 10))
+      return json(429, { error: 'Too many reports from this connection today.' });
 
-  const name = `${day}-${hex(crypto.getRandomValues(new Uint8Array(8)))}.zip`;
-  const uploadUrl = `${UPLOADS}/repos/${env.DUMPS_REPO}/releases/${release.id}/assets`
-    + `?name=${encodeURIComponent(name)}&label=${encodeURIComponent('from ' + who)}`;
-  let asset;
-  try {
-    asset = await gh(token, 'POST', uploadUrl, file, { 'Content-Type': 'application/zip' });
-  } catch (e) { console.error('upload', name, e.message); return json(503, { error: GITHUB_DOWN }); }
+    name = `${day}-${hex(crypto.getRandomValues(new Uint8Array(8)))}.zip`;
+    const uploadUrl = `${UPLOADS}/repos/${env.DUMPS_REPO}/releases/${release.id}/assets`
+      + `?name=${encodeURIComponent(name)}&label=${encodeURIComponent(`from ${who}, report ${id}`)}`;
+    try {
+      asset = await gh(token, 'POST', uploadUrl, file, { 'Content-Type': 'application/zip' });
+    } catch (e) { console.error('upload', name, e.message); return json(503, { error: GITHUB_DOWN }); }
+  }
 
   const attachments = entries.filter(e => e.name.startsWith('attachments/') && !e.name.endsWith('/')).length;
   const issue = forkIssue(meta, sysInfo, asset.browser_download_url, attachments, now);
-  let made;
+  let opened;
   try {
-    made = await createIssue(env, issue);
+    opened = await createIssue(env, issue);
   } catch (e) {
-    // No issue, no dump: the app keeps the report and sends it again (its outbox), so
-    // nothing waits here to be opened later.
+    // The dump stays up: the app sends the report again (its outbox), and that send takes the
+    // issue GitHub made without answering, or makes it, with the dump already up.
     console.error('issue for', name, e.message);
-    await gh(token, 'DELETE', `${API}/repos/${env.DUMPS_REPO}/releases/assets/${asset.id}`)
-      .catch(d => console.error('delete', name, d.message));
     return json(503, { error: GITHUB_DOWN });
   }
-  await gh(token, 'PATCH', `${API}/repos/${env.DUMPS_REPO}/releases/assets/${asset.id}`,
-    { name, label: `issue #${made.number}, from ${who}` }).catch(e => console.error('label', name, e.message));
-  return json(201, { issue: made.number, url: made.html_url });
+  await labelMade(token, env, asset, opened.number, who, id);
+  return json(201, { issue: opened.number, url: opened.html_url });
+}
+
+// The dump's label once its issue is made: the issue, who sent it up (sent again from another
+// connection, it still counts for the first one), the report.
+function labelMade(token, env, asset, issue, who, id) {
+  const from = /from ([0-9a-f]+)/.exec(asset.label || '')?.[1] || who;
+  return gh(token, 'PATCH', `${API}/repos/${env.DUMPS_REPO}/releases/assets/${asset.id}`,
+    { name: asset.name, label: `issue #${issue}, from ${from}, report ${id}` })
+    .catch(e => console.error('label', asset.name, e.message));
 }
 
 export default {

@@ -29,13 +29,21 @@ public interface ITurnPlanner
     /// <summary>The lowest and highest pass with a stretch in the field; null when no pass has one.</summary>
     (int Lowest, int Highest)? PassRange { get; }
 
-    /// <summary>The stretches of a pass, the way the track runs; empty when it has none.</summary>
+    /// <summary>The stretches of a pass, the way the track runs; empty when it has none. With a tool to one
+    /// side a pass can have stretches for one way only, which lie over those of the other way
+    /// (<see cref="Stretch.Allows"/>): ground worked on one is worked on the others.</summary>
     IReadOnlyList<Stretch> Stretches(int pass);
 
     /// <summary>The point <paramref name="s"/> metres along a pass, on the line the tractor steers
     /// when driving it <paramref name="way"/> (beside the pass, with a tool to one side), heading
     /// that way.</summary>
     Vec3 PointOn(int pass, double s, Along way);
+
+    /// <summary>The part of a stretch that is ground to work, in metres along its pass: from where the tool's line
+    /// first lies inside the work area (the operator's headland line) to where it last does, to 5 m. A pass runs
+    /// on to the turn line, through the headland. All of the stretch with no headland, and for a stretch with
+    /// none of it inside (a pass in the headland band, which turns like any other).</summary>
+    (double From, double To) WorkedPart(Stretch stretch);
 
     // ── 2. Where this stretch ends ──────────────────────────────────────────────────────────────
 

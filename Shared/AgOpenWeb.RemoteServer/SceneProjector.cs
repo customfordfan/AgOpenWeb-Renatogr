@@ -72,6 +72,14 @@ public sealed class SceneProjector : System.IDisposable
     /// <summary>Steering the tractor for the implement (phase 8; fork only); null with it off.</summary>
     public System.Func<ImplementSteerDto?>? ImplementSteerProvider { get; set; }
     public System.Func<ImplementPoseDto?>? ImplementPoseProvider { get; set; }
+    // ... and its roll for the roll gauge (deg, + right side down), NaN while it is not heard.
+    public System.Func<double>? ImplementRollProvider { get; set; }
+    // The implement's own steer angle in work now (fork only): what the work switch says for the steering
+    // (SteerWork) and the angle added. Host-supplied; none is "not told apart", nothing added.
+    public System.Func<(int Work, double AppliedDeg)>? SteerTrimProvider { get; set; }
+    // The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only). Host-supplied; none writes
+    // none looked at.
+    public System.Func<TractorRollTurnDto?>? TractorRollTurnProvider { get; set; }
 
     /// <summary>Host-supplied projector for the generated tram lines (ITramLineService's
     /// ParallelTramLines — pipeline state, but the service isn't injected here). Set by the
@@ -175,8 +183,10 @@ public sealed class SceneProjector : System.IDisposable
         int nSec = Math.Clamp(_sections.NumSections, 0, ToolConfig.MaxSections);
         var states = _sections.SectionStates;
         var toolSections = new List<SectionSpanDto>(nSec);
+        // A plough or a mower conditioner on the side where it works this pass (fork only): where the map paints it
+        double workShift = _sections.WorkSideShift;
         for (int i = 0; i < nSec && i < states.Count; i++)
-            toolSections.Add(new SectionSpanDto(states[i].PositionLeft, states[i].PositionRight));
+            toolSections.Add(new SectionSpanDto(states[i].PositionLeft + workShift, states[i].PositionRight + workShift));
 
         // Planned U-turn path through the headland (when a turn is active). While a recorded path
         // plays, no U-turn is planned or driven, and this is the way from the tractor to the path
@@ -320,6 +330,11 @@ public sealed class SceneProjector : System.IDisposable
         AgOpenWeb.Models.Tool.RigGeometry.Mount(_config.Tool) is AgOpenWeb.Models.Tool.ToolMount.Trailing or AgOpenWeb.Models.Tool.ToolMount.TBT
             ? AgOpenWeb.Models.Tool.RigGeometry.Geometry(_config.Vehicle, _config.Tool, 0) : null;
 
+    // Fork Extras › Map drawings (fork only): on, the paths are drawn where the implement goes; off,
+    // as planned. The door of WhereTheToolGoes, and in the scene's fingerprint so that switching it
+    // draws a path already on the map again.
+    private bool PathsDrawnForTheTool => _config.ForkExtras.IsOn(AgOpenWeb.Models.ForkExtra.MapDrawings);
+
     /// <summary>
     /// A path planned and driven for the pivot (a U-turn, the way onto a pass, the S onto a line
     /// beside a fence), as it is drawn: where the implement's working centre goes. With a front
@@ -331,11 +346,12 @@ public sealed class SceneProjector : System.IDisposable
     /// the model the U-turn's own checks follow the implement with, in line behind the path's
     /// first point): a drill whose discs are 2.55 m behind the hitch pin runs 1.1 m inside a 6 m
     /// turn. With an implement fixed behind the tractor the path itself. Only the drawing: the
-    /// path steered is the pivot's. Fork only.
+    /// path steered is the pivot's. Fork only; with Fork Extras › Map drawings off the path is drawn
+    /// as planned, for the pivot, as official draws it.
     /// </summary>
     private IReadOnlyList<AgOpenWeb.Models.Base.Vec3> WhereTheToolGoes(IReadOnlyList<AgOpenWeb.Models.Base.Vec3> pivotPath)
     {
-        if (pivotPath.Count < 2) return pivotPath;
+        if (pivotPath.Count < 2 || !PathsDrawnForTheTool) return pivotPath;
         if (TrailedTool() is { } trailed)
             return AgOpenWeb.Models.Tool.ImplementSweptPath.Compute(pivotPath, trailed).ToolCenter;
         if (FrontToolCentre() is not { } c || (c.Ahead == 0 && c.Right == 0)) return pivotPath;
@@ -500,7 +516,8 @@ public sealed class SceneProjector : System.IDisposable
             _state.Field.IsOutOfBounds,
             _state.Guidance.IsContourMode ? _state.Guidance.ContourAhead : 0,
             _state.Guidance.ContourAheadM,
-            ImplementPoseProvider?.Invoke());
+            ImplementPoseProvider?.Invoke(),
+            ImplementRollProvider?.Invoke() ?? double.NaN);
     }
 
     // Top status-bar readouts (Phase 1). All state-projected: fix/age/sats from
@@ -590,8 +607,21 @@ public sealed class SceneProjector : System.IDisposable
             c.IsOnTwoLinks,
             DataQualityProvider?.Invoke(),
             ImplementGpsProvider?.Invoke(),
+            sw.SectionOnShare,
+            sw.NotStraight,
+            sw.NoFix,
+            BuildSteerTrim(sw),
+            TractorRollTurnProvider?.Invoke(),
             _state.Simulator.IsRealistic,
             ImplementSteerProvider?.Invoke());
+    }
+
+    // What Smart WAS learned of the implement's angle in work, and what is added now (fork only).
+    private SteerTrimDto BuildSteerTrim(SmartWasSnapshot sw)
+    {
+        var now = SteerTrimProvider?.Invoke() ?? (0, 0.0);
+        return new SteerTrimDto(sw.Splits, sw.HasValidTrim, sw.WorkSampleCount, sw.RecommendedTrim, sw.TrimConfidence,
+            sw.Settling, now.Work, now.AppliedDeg);
     }
 
     // The NTRIP session for the Network IO card, read live for every status frame.
@@ -974,8 +1004,8 @@ public sealed class SceneProjector : System.IDisposable
                 t.IsSectionOffWhenOut, t.IsHeadlandSectionControl, t.MinCoverage, t.SlowSpeedCutoff,
                 t.CoverageMargin, t.IsWorkSwitchEnabled, t.IsWorkSwitchActiveLow, t.IsWorkSwitchManualSections,
                 t.IsSteerSwitchEnabled, t.IsSteerSwitchManualSections, _config.ActualToolWidth, (int)t.Picture, t.PictureColor,
-                (int)t.PaintedArea, t.PassesOverLowObstacles, t.TrailingMaxAngle),
-            new UturnConfigDto(g.UTurnStyle, g.UTurnExtension, g.UTurnSmoothing, g.UTurnRadius, g.UTurnDistanceFromBoundary,
+                (int)t.PaintedArea, t.PassesOverLowObstacles, t.TrailingMaxAngle, t.SteerTrimInWork),
+            new UturnConfigDto(g.UTurnStyle, g.UTurnExtension, g.UTurnSmoothing, g.UTurnRadius, g.UTurnDistanceFromBoundary, g.MaxTurnLength,
                 g.GoAroundRadius, g.GoAroundMargin, g.UTurnCrossGap, (int)g.LineEntryMode, g.LineEntryStraight,
                 g.UTurnForFrontTool, g.UTurnForTrailedTool, g.UTurnTrailedOpen, (int)g.DeadEndWay, g.UTurnTeardrop,
                 g.UTurnNearCrop),
@@ -1087,10 +1117,11 @@ public sealed class SceneProjector : System.IDisposable
         h = h * 31 + (int)t.PaintedArea; // fork only
         h = h * 31 + (t.PassesOverLowObstacles ? 1 : 0); // fork only
         h = h * 31 + t.TrailingMaxAngle.GetHashCode(); // fork only
+        h = h * 31 + t.SteerTrimInWork.GetHashCode(); // fork only
         foreach (var d in new[] { t.WorkingPointFromHitch, t.TrailingHitchLength, t.TankTrailingHitchLength, t.Length,
                                   t.LookAheadOnSetting, t.LookAheadOffSetting, t.TurnOffDelay, t.Offset, t.Overlap,
                                   t.TrailingToolToPivotLength, t.DefaultSectionWidth, t.SlowSpeedCutoff, t.CoverageMargin,
-                                  g.UTurnExtension, g.UTurnRadius, g.UTurnDistanceFromBoundary, g.GoAroundRadius, g.GoAroundMargin,
+                                  g.UTurnExtension, g.UTurnRadius, g.UTurnDistanceFromBoundary, g.MaxTurnLength, g.GoAroundRadius, g.GoAroundMargin,
                                   g.UTurnCrossGap, g.LineEntryStraight, mc.LookAhead })
             h = h * 31 + d.GetHashCode();
         for (int i = 0; i < 16; i++) h = h * 31 + t.GetSectionWidth(i).GetHashCode() + (int)t.GetSectionColor(i);
@@ -1253,9 +1284,12 @@ public sealed class SceneProjector : System.IDisposable
         var states = _sections.SectionStates;
         for (int i = 0; i < nSec && i < states.Count; i++)
             h = h * 31 + (long)System.Math.Round((states[i].PositionLeft + states[i].PositionRight) * 100);
+        h = h * 31 + (long)System.Math.Round(_sections.WorkSideShift * 100); // the side a plough works (fork only)
 
         // A front implement's place: the U-turn and the way onto a pass are drawn where it goes.
-        // The values themselves, not rounded: any change draws the paths again.
+        // The values themselves, not rounded: any change draws the paths again. So does Fork
+        // Extras › Map drawings switched off or on (drawn as planned, or where the implement goes).
+        h = h * 31 + (PathsDrawnForTheTool ? 1 : 0);
         var ftc = FrontToolCentre();
         h = h * 31 + (ftc is { } fc ? System.BitConverter.DoubleToInt64Bits(fc.Ahead) : -1);
         h = h * 31 + (ftc is { } fo ? System.BitConverter.DoubleToInt64Bits(fo.Right) : -1);

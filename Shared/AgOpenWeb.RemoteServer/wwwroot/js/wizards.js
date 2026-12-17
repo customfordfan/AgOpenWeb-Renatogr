@@ -109,6 +109,64 @@ function wzCircleTest() {
   return '<div class="wz-center wz-circle"><div class="wz-btnrow"><button class="wz-testbtn" data-act="StartRecording" id="wz-recbtn">Record</button></div>' +
     '<div class="wz-hint" data-live="hint"></div><div class="wz-desc wz-phase" data-live="phase"></div><div class="wz-result" data-live="result"></div></div>';
 }
+// The Roll step's zero by turning round (fork only; the host's TractorRollTurnZeroService, the frame's rollTurn): one
+// button for both ways and Cancel, then the checks, the turn and the spot as the implement's card draws them
+// (drawRollTurnBox in js/network.js). Shown only when the frame carries it.
+function wzRollTurn() {
+  return '<div class="wz-rt" id="wz-rt" hidden><div class="wz-row"><div class="lbl">' + esc(tr('No level ground')) + '</div>' +
+    '<div class="wz-rt-btns"><button class="wz-testbtn" id="wz-rt-go" data-act="TurnRoundStart">' + esc(tr('Zero by turning round')) + '</button>' +
+    '<button class="wz-testbtn" id="wz-rt-cancel" data-act="TurnRoundCancel" hidden>' + esc(tr('Cancel')) + '</button></div></div>' +
+    '<div class="rt-step" id="wz-rt-step"></div>' +
+    '<div class="rt-checks" id="wz-rt-checks"><div class="rt-check" id="wz-rt-c1"></div><div class="rt-check" id="wz-rt-c2"></div>' +
+    '<div class="rt-check" id="wz-rt-c3"></div></div>' +
+    '<div class="rt-turnbox" id="wz-rt-turnbox" hidden><div class="rt-turned" id="wz-rt-turned"></div>' +
+    '<div class="rt-bar"><div class="rt-zone"></div><div class="rt-mid"></div><div class="rt-pin" id="wz-rt-pin"></div></div>' +
+    '<div class="rt-scale"><span>' + esc(tr('20° left')) + '</span><span>180°</span><span>' + esc(tr('20° right')) + '</span></div>' +
+    '<div class="sa-hint" id="wz-rt-side"></div><div class="rt-check" id="wz-rt-spot"></div></div>' +
+    '<div class="wz-hint" id="wz-rt-hint"></div></div>';
+}
+// Draws it from the frame's rollTurn (null: not shown). The button names the way to measure; it takes no tap while a way
+// is measured (no data-act then), as the host would refuse it.
+function wzRenderRollTurn(t) {
+  const box = document.getElementById('wz-rt');
+  box.hidden = !t;
+  if (!t) return;
+  const step = t.step || 0, texts = tractorTurnTexts(t);
+  document.getElementById('wz-rt-step').textContent = texts.step;
+  const go = document.getElementById('wz-rt-go');
+  go.textContent = texts.button;
+  go.dataset.act = step === 2 ? 'TurnRoundSecond' : step === 0 ? 'TurnRoundStart' : '';
+  go.classList.toggle('disabled', !iHoldControl || step === 1 || step === 3);
+  document.getElementById('wz-rt-cancel').hidden = !step;
+  drawRollTurnBox('wz-rt-', tractorTurnBox(t));
+  document.getElementById('wz-rt-hint').textContent = texts.hint;
+}
+// The words of the tractor's roll zero by turning round for its step (t.step, t.left, t.first), shared by the steer
+// wizard's Roll step and the Tractor Roll Zero card (renderTractorTurn in js/hud-tools.js): the step's line, the button
+// for both ways and the hint under it.
+function tractorTurnTexts(t) {
+  const step = t.step || 0, num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—', left = Math.ceil(t.left || 0);
+  return {
+    step: [tr('Not started'), tr('Measuring the first way'), tr('First way measured: turn round'), tr('Measuring the second way')][step] || '',
+    button: step === 1 ? tr('Measuring the first way… {s} s', { s: left })
+      : step === 2 ? tr('Turned round: measure the second way')
+      : step === 3 ? tr('Measuring the second way… {s} s', { s: left })
+      : tr('Zero by turning round'),
+    hint: step === 2
+      ? tr('First way: roll {r}° as sent. Turn round and put the rear wheels on the marks, swapped (each wheel on the other\'s mark), until the turn and the spot are green, stand still and press.', { r: num(t.first, 2) })
+      : step === 1 || step === 3 ? tr('Keep still. The tractor\'s GPS must stay RTK fixed.')
+      : tr('Ground that looks level may not be. Stand still with the checks above green, mark where the rear wheels stand and press. Turn round, put the rear wheels on the marks swapped, stand still and press again. The roll is averaged 10 s each way and the zero is the mean of the two ways, so the ground\'s own roll cancels.'),
+  };
+}
+// What drawRollTurnBox draws of the tractor's (the rear axle's spot, 1 m along at most), from the wizard's frame or the
+// Status frame's tail.
+function tractorTurnBox(t) {
+  return {
+    checks: t.checks, off: t.off, across: t.across, along: t.along,
+    notHeard: tr('The tractor\'s GPS is not heard'),
+    spot: (a, l) => tr('Rear axle from the first spot: {a} cm across (50 at most), {l} m along (1 at most)', { a, l }),
+  };
+}
 function wzLive(lbl, key) { return '<div class="wz-live"><div class="big" data-live="' + key + '">—</div><div class="lbl">' + esc(lbl) + '</div></div>'; }
 function buildWizardContent(w) {
   const cfg = config || {}, veh = cfg.vehicle || {}, ast = cfg.autosteer || {}, roll = cfg.roll || {};
@@ -152,7 +210,7 @@ function buildWizardContent(w) {
         '<div class="wz-rows">' + wzTgl(tr('Invert roll'), null, 'roll.isRollInvert') +
         '<div class="wz-row"><div class="lbl">Zero Roll</div><button class="wz-testbtn" data-act="ZeroRoll">Zero Roll</button></div>' +
         '<div class="wz-row"><div class="lbl">Roll Zero Offset</div><div class="lbl"><span data-live="rollzero">—</span></div></div></div>' +
-        '<div class="wz-desc" data-live="result"></div>';
+        wzRollTurn() + '<div class="wz-desc" data-live="result"></div>';
     case 'was':
       return head + wzLive(tr('Live Steer Angle'), 'angle') +
         '<div class="wz-rows"><div class="wz-row"><div class="lbl">Zero WAS</div><button class="wz-testbtn" data-act="ZeroWas">Zero WAS</button></div>' +
@@ -316,6 +374,7 @@ function renderWizard() {
   const rb = document.getElementById('wz-roll-bar');
   if (rb) { const rv = w.liveRoll || w.statusRoll || 0; rb.setAttribute('transform', 'rotate(' + rv.toFixed(2) + ' 100 40)'); const rd = document.getElementById('wz-roll-deg'); if (rd) rd.textContent = rv.toFixed(1); }
   live('hint', w.recordHint || '');
+  if (document.getElementById('wz-rt')) wzRenderRollTurn(w.rollTurn);
   const rec = document.getElementById('wz-recbtn');
   if (rec) {
     rec.textContent = w.testActive ? tr('Stop') : tr('Record'); rec.dataset.act = w.testActive ? 'StopRecording' : 'StartRecording';
@@ -352,10 +411,11 @@ function renderSettings() {
   wizardDirty = false;
   if (wzOverlay.classList.contains('open')) renderWizard();
   // Re-read the hub when a fresh profiles frame arrives.
-  if (profilesDirty) { profilesDirty = false; if (document.getElementById('vehtoolhub').classList.contains('open')) refreshHub(); }
+  if (profilesDirty) { profilesDirty = false; if (document.getElementById('vehtoolhub').classList.contains('open')) refreshHub(true); }
   // Network IO panel: module/NTRIP readouts ride the Status frame → refresh each frame.
   if (nioPanel.classList.contains('open')) renderNetworkIo();
   if (ntsPanel.classList.contains('open')) renderNtripSettings();
+  if (rtPanel.classList.contains('open')) renderRollTurn(statusBar);
   if (sdPanel.classList.contains('open')) renderSystemData();
   // The profile list marks the one in use: redrawn only when that changes, not on every frame.
   const useKey = ntripProfiles ? ntripProfiles.profiles.map(ntripProfileInUse).join() : '';
@@ -412,7 +472,9 @@ const HUB = {
   status: document.getElementById('vth-status'), load: document.getElementById('vth-load'),
 };
 function hubSend(cmd, arg) { transport.send(arg == null ? cmd : cmd + '|' + arg); }
-function fillHubList(sel, entries, activeName) {
+// keepPick: the name picked stays picked (a profiles frame while the hub is open); otherwise the list
+// shows the profile in use.
+function fillHubList(sel, entries, activeName, keepPick) {
   const prev = sel.value;
   sel.innerHTML = '';
   for (const e of entries) {
@@ -420,7 +482,7 @@ function fillHubList(sel, entries, activeName) {
     o.value = e.name; o.textContent = e.name + (e.name === activeName ? '  ●' : '');
     sel.appendChild(o);
   }
-  sel.value = entries.some(e => e.name === prev) ? prev : activeName;
+  sel.value = keepPick && entries.some(e => e.name === prev) ? prev : activeName;
 }
 function hubPreview(entries, name) { const e = entries.find(x => x.name === name); return e ? e.preview : ''; }
 function hubUpdatePreviews() {
@@ -431,16 +493,33 @@ function hubUpdatePreviews() {
     ' / ' + (HUB.toolList.value || profiles.activeTool) });
   HUB.load.disabled = (HUB.vehList.value === profiles.activeVehicle && HUB.toolList.value === profiles.activeTool);
 }
-function refreshHub() {
+// The lists show the profiles in use each time the hub opens (refreshHub(), lnOpen's call), and go to
+// the one in use again when it changes while the hub is open (refreshHub(true) on a profiles frame:
+// another screen, a hand test's setup, New, a rename). A name picked on an earlier visit and not
+// loaded stayed picked, and Configure Tool… loads the name picked: a hand test set up with the
+// sprayer's boom was driven with the seed drill the app had started with (6 Dec 2026). Fork only.
+let hubShownVeh = null, hubShownTool = null;   // the profiles in use when the lists were last filled
+function refreshHub(keepPick) {
   if (!profiles) return;
+  const keepVeh = keepPick === true && profiles.activeVehicle === hubShownVeh;
+  const keepTool = keepPick === true && profiles.activeTool === hubShownTool;
+  hubShownVeh = profiles.activeVehicle; hubShownTool = profiles.activeTool;
   HUB.curVeh.textContent = 'Current: ' + profiles.activeVehicle;
   HUB.curTool.textContent = 'Current: ' + profiles.activeTool;
-  fillHubList(HUB.vehList, profiles.vehicles, profiles.activeVehicle);
-  fillHubList(HUB.toolList, profiles.tools, profiles.activeTool);
+  fillHubList(HUB.vehList, profiles.vehicles, profiles.activeVehicle, keepVeh);
+  fillHubList(HUB.toolList, profiles.tools, profiles.activeTool, keepTool);
+  hubNameFollows(HUB.vehName, HUB.vehList.value);
+  hubNameFollows(HUB.toolName, HUB.toolList.value);
   hubUpdatePreviews();
 }
-HUB.vehList.addEventListener('change', () => { HUB.vehName.value = HUB.vehList.value; hubUpdatePreviews(); });
-HUB.toolList.addEventListener('change', () => { HUB.toolName.value = HUB.toolList.value; hubUpdatePreviews(); });
+// A name box filled by a pick follows the list when the list moves, as New and Rename read it; once
+// the operator types in it, what is there is theirs and is left as it is, even the same name.
+const hubNameFromList = new Set();
+function hubNameFollows(box, now) { if (hubNameFromList.has(box)) box.value = now; }
+function hubNameFromPick(box, list) { box.value = list.value; hubNameFromList.add(box); hubUpdatePreviews(); }
+HUB.vehList.addEventListener('change', () => hubNameFromPick(HUB.vehName, HUB.vehList));
+HUB.toolList.addEventListener('change', () => hubNameFromPick(HUB.toolName, HUB.toolList));
+for (const box of [HUB.vehName, HUB.toolName]) box.addEventListener('input', () => hubNameFromList.delete(box));
 for (const b of document.querySelectorAll('#vehtoolhub .hub-cbtn'))
   b.addEventListener('pointerdown', e => {
     e.stopPropagation();

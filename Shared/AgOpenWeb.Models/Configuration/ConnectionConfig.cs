@@ -155,6 +155,16 @@ public class ConnectionConfig : ObservableObject
         set => SetProperty(ref _implementSteerEnabled, value);
     }
 
+    // ... and the sections are switched and the coverage painted where its GPS puts the implement, turned about the pin
+    // from the model's (Models.GPS.ImplementSectionPlacement), back to the model's when its GPS can't be trusted. Off by
+    // default.
+    private bool _implementGpsSections;
+    public bool ImplementGpsSections
+    {
+        get => _implementGpsSections;
+        set => SetProperty(ref _implementGpsSections, value);
+    }
+
     // PGN 100, corrected position (Network IO, #337): sent on every fix to the module subnet
     // and to AgIO's loopback port, for seed monitors, rate controllers and GPS_Out. With it,
     // PGN 214 (speed, heading, fix quality) to AgIO's GPS loopback port for GPS_Out (#364).

@@ -61,7 +61,10 @@ public sealed record RuntimeStateCapture(string Json, string? FieldDirectory)
                 state.Guidance.SteerAngle,
                 state.Guidance.HeadingError,
                 // The pass and the nudge (m, + right of A to B) the line is on: a line 1 m off all day was a nudge
-                // the dump did not show (fork only, 3 Dec 2026).
+                // the dump did not show (fork only, 3 Dec 2026). With the track they are for: the GPS cycle sets them,
+                // so until its next fix they are the line steered before Field.ActiveTrack was chosen (Sourcery on
+                // fork #479).
+                Track = state.Guidance.ActiveTrack?.Name,
                 state.Guidance.HowManyPathsAway,
                 state.Guidance.CurrentLineLabel,
                 state.Guidance.NudgeOffset,

@@ -122,7 +122,10 @@ public class CoverageMapService : ICoverageMapService
     private bool _coverageDirty;
     private double _pendingAreaAdded;
 
-    public double TotalWorkedArea => _totalWorkedArea;
+    // Read whole by other threads (the field card's Session row samples it on the host loop while the cycle thread
+    // paints): a double is not read in one piece on a 32-bit device (android-arm), so it is read and written as one
+    // (fork only; Sourcery on fork #671).
+    public double TotalWorkedArea => Volatile.Read(ref _totalWorkedArea);
     public double TotalWorkedAreaUser => _totalWorkedAreaUser;
 
     // Cells of the detection grid covered at least once, all zones. Kept beside
@@ -208,7 +211,7 @@ public class CoverageMapService : ICoverageMapService
     // GetCoveragePerimeter() walks these and keeps only vertices whose OUTWARD side is
     // unworked — the true worked-area boundary — which self-prunes as adjacent passes fill
     // in, so it stays bounded by perimeter length, not worked area. Live-only: a reloaded
-    // field's coverage has no ribbons and falls back to the alpha-AA feather until re-driven.
+    // field's coverage has no ribbons; the client's cut of the painted area keeps its edge sharp.
     // All of this is mutated/read under _coverageLock.
     private sealed class EdgeRun { public readonly List<Vec2> Left = new(); public readonly List<Vec2> Right = new(); }
     private readonly Dictionary<int, EdgeRun> _edgeRunByZone = new();
@@ -355,7 +358,7 @@ public class CoverageMapService : ICoverageMapService
             (rightEdge.Easting, rightEdge.Northing),
             (leftEdge.Easting, leftEdge.Northing));
 
-        _totalWorkedArea += area;
+        Volatile.Write(ref _totalWorkedArea, _totalWorkedArea + area);
         _totalWorkedAreaUser += area;
         _pendingAreaAdded += area;
         _coverageDirty = true;
@@ -872,8 +875,9 @@ public class CoverageMapService : ICoverageMapService
     /// <summary>
     /// Coverage fraction (0..255) of a display cell: the share of its underlying 0.1 m
     /// detection cells that are covered. 255 = fully covered (interior, opaque); a partial
-    /// value is an edge cell the client draws with that alpha, so the boundary feathers
-    /// instead of stair-stepping. Reads detection bits lock-free (same as the emit scans);
+    /// value is an edge cell: the client cuts the painted area where this alpha says half
+    /// painted (COV_HALF in js/map-layers.js, which follows FULL below), so the boundary is
+    /// sharp instead of stair-stepped. Reads detection bits lock-free (same as the emit scans);
     /// a race only yields a slightly stale fraction, which is harmless.
     /// </summary>
     public int GetDisplayCellAlpha255(int displayX, int displayY)
@@ -1184,6 +1188,10 @@ public class CoverageMapService : ICoverageMapService
     /// <inheritdoc/>
     public int WorkedGeneration => Volatile.Read(ref _workedGeneration);
 
+    private int _timesCleared;
+    /// <inheritdoc/>
+    public int TimesCleared => System.Threading.Volatile.Read(ref _timesCleared);
+
     /// <summary>The detection grid as read together under the lock.</summary>
     private readonly record struct DetectionView(byte[]? Bits, int OriginE, int OriginN, int Width, int Height);
 
@@ -1291,6 +1299,7 @@ public class CoverageMapService : ICoverageMapService
     /// </summary>
     public void ClearAll()
     {
+        System.Threading.Interlocked.Increment(ref _timesCleared);
         lock (_coverageLock) // the cycle thread paints concurrently
         {
             _coverageGeneration++;
@@ -1318,7 +1327,7 @@ public class CoverageMapService : ICoverageMapService
             ClearEdges();
 
             // Reset totals
-            _totalWorkedArea = 0;
+            Volatile.Write(ref _totalWorkedArea, 0);
             _totalWorkedAreaUser = 0;
             _coverageDirty = false;
             _pendingAreaAdded = 0;
@@ -2322,7 +2331,7 @@ public class CoverageMapService : ICoverageMapService
             }
 
             double area = manifest.TotalWorkedArea > 0 ? manifest.TotalWorkedArea : setBits * BITMAP_CELL_SIZE * BITMAP_CELL_SIZE;
-            _totalWorkedArea = area;
+            Volatile.Write(ref _totalWorkedArea, area);
             _totalWorkedAreaUser = area;
             _cellCountPerZone.Clear();
             _cellCountPerZone[0] = setBits;
@@ -2434,7 +2443,8 @@ public class CoverageMapService : ICoverageMapService
             {
                 // Worked area = covered cells (each counted once, so overlapping strips aren't
                 // double-counted). It was left at 0, and the job then saved 0 with its coverage.
-                _totalWorkedArea = _totalWorkedAreaUser = totalCells * BITMAP_CELL_SIZE * BITMAP_CELL_SIZE;
+                _totalWorkedAreaUser = totalCells * BITMAP_CELL_SIZE * BITMAP_CELL_SIZE;
+                Volatile.Write(ref _totalWorkedArea, _totalWorkedAreaUser);
                 Console.WriteLine($"[Coverage] Loaded legacy Sections.txt: {totalCells} cells rasterized, {_totalWorkedArea:F0} m²");
                 return true;
             }
@@ -2662,7 +2672,7 @@ public class CoverageMapService : ICoverageMapService
             // A job migrated from Sections.txt before the legacy loader totalled its area was
             // saved with area 0: recover it from the covered cells.
             if (area <= 0 && setBits > 0) area = setBits * BITMAP_CELL_SIZE * BITMAP_CELL_SIZE;
-            _totalWorkedArea = area;
+            Volatile.Write(ref _totalWorkedArea, area);
             _totalWorkedAreaUser = area;
             _cellCountPerZone[0] = setBits;
             System.Threading.Interlocked.Exchange(ref _coveredCells, setBits);

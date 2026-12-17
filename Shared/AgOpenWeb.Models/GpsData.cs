@@ -36,6 +36,29 @@ public class GpsData
     /// <summary>IMU roll angle in degrees (from $PANDA field 13)</summary>
     public double ImuRoll { get; set; }
 
+    /// <summary>
+    /// <see cref="ImuRoll"/> was read (the sentence's own roll, or a fresh one from the steer module's or an IMU
+    /// module's IMU), so it is calibrated (Invert roll, Roll zero); false when it is the 0 a fix with none carries.
+    /// Fork only: the tractor's roll zero by turning round takes no fix without one.
+    /// </summary>
+    public bool RollRead { get; set; }
+
+    /// <summary>
+    /// <see cref="ImuRoll"/> as the receiver or the IMU sent it, before Invert roll and Roll zero; NaN when
+    /// <see cref="RollRead"/> is false. Fork only: Zero Roll takes the zero from it, so a roll calibrated with the
+    /// settings before a change is never added to the zero again, and the roll zero by turning round takes its rolls
+    /// from it, whatever settings the fix was calibrated with.
+    /// </summary>
+    public double RollSent { get; set; } = double.NaN;
+
+    /// <summary>
+    /// How old <see cref="RollSent"/> was when the fix was published (ms): 0 for the sentence's own roll, the time since
+    /// it came for a steer module's or an IMU module's roll, which is carried by every fix until it is
+    /// <c>AutoSteerService.ImuRollStaleMs</c> old. Fork only: Zero Roll's last second goes by when the roll was measured,
+    /// not by when the fix that carried it came (Sourcery on fork #674).
+    /// </summary>
+    public long RollSentAgeMs { get; set; }
+
     /// <summary>IMU pitch angle in degrees (from $PANDA field 14)</summary>
     public double ImuPitch { get; set; }
 

@@ -91,6 +91,101 @@ public class OperatorMessageLogTests
     }
 
     [Test]
+    public void Sent_with_no_screen_connected_says_so_and_does_not_hold_back_the_one_shown_after()
+    {
+        // It read as shown, and the same message on a screen that connected a second later was then left out as a
+        // repeat (Sourcery on fork #282).
+        var (log, lines, _) = Make();
+
+        log.Toast("RTK lost", screenConnected: false);
+        log.Sound(SoundEffect.RtkLost, screenConnected: false);
+        log.ModuleMessage("XIAO silent", warning: false, screenConnected: false);
+        log.Toast("RTK lost");
+
+        Assert.That(lines.Lines, Is.EqualTo(new[]
+        {
+            "[Screen] No screen connected: Toast: RTK lost",
+            "[Screen] No screen connected: Sound: RtkLost",
+            "[Screen] No screen connected: Module message: XIAO silent",
+            "[Screen] Toast: RTK lost",
+        }));
+    }
+
+    [Test]
+    public void A_refusal_toast_and_a_dialog_answer_with_its_title_are_written()
+    {
+        // The toast a screen without control is given had no line, and two dialogs answered with the same button
+        // were two lines "Dialog answered: OK", the second left out as a repeat (Sourcery on fork #282).
+        var (log, lines, _) = Make();
+
+        log.RefusalToast("This screen is view only: another screen has control");
+        log.DialogAnswer("No field", "OK");
+        log.DialogAnswer("No job", "OK");
+
+        Assert.That(lines.Lines, Is.EqualTo(new[]
+        {
+            "[Screen] Toast on a screen without control: This screen is view only: another screen has control",
+            "[Screen] Dialog answered: No field: OK",
+            "[Screen] Dialog answered: No job: OK",
+        }));
+    }
+
+    private sealed class ThrowingLogger : ILogger
+    {
+        public bool Throw = true;
+        public readonly List<string> Lines = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (Throw) throw new System.IO.IOException("disk full");
+            Lines.Add(formatter(state, exception));
+        }
+    }
+
+    [Test]
+    public void A_log_that_throws_never_stops_the_operator_being_told_and_the_line_is_tried_again()
+    {
+        // It is written before the toast, the sound or the dialog goes out: a throw there kept the operator from
+        // being told (Sourcery on fork #282).
+        var logger = new ThrowingLogger();
+        long now = 1_000_000;
+        var log = new OperatorMessageLog(logger) { NowMs = () => now };
+
+        Assert.DoesNotThrow(() => log.Toast("RTK lost"));
+        logger.Throw = false;
+        now += 1000;
+        log.Toast("RTK lost");
+
+        Assert.That(logger.Lines, Is.EqualTo(new[] { "[Screen] Toast: RTK lost" }), "not kept as written when it was not");
+    }
+
+    [Test]
+    public void A_listener_that_throws_never_stops_the_operator_being_told()
+    {
+        var (log, lines, _) = Make();
+        log.Told += _ => throw new InvalidOperationException("hand tests");
+
+        Assert.DoesNotThrow(() => log.Toast("RTK lost"));
+        Assert.That(lines.Lines, Is.EqualTo(new[] { "[Screen] Toast: RTK lost" }));
+    }
+
+    [Test]
+    public void A_terminal_escape_in_a_message_is_written_as_its_number()
+    {
+        // ESC and the C1 controls move the cursor or wipe lines when the log is read in a terminal (Sourcery on
+        // fork #310); a tab is written as \t.
+        Assert.Multiple(() =>
+        {
+            Assert.That(OperatorMessageLog.OneLine("a\u001B[2Jb"), Is.EqualTo("a\\u001B[2Jb"));
+            Assert.That(OperatorMessageLog.OneLine("a\u009B2Jb"), Is.EqualTo("a\\u009B2Jb"));
+            Assert.That(OperatorMessageLog.OneLine("a\tb\r\nc"), Is.EqualTo("a\\tb\\r\\nc"));
+            Assert.That(OperatorMessageLog.OneLine("Pass 12 ‹ 30 cm"), Is.EqualTo("Pass 12 ‹ 30 cm"), "text as it is");
+        });
+    }
+
+    [Test]
     public void Without_a_logger_nothing_happens()
     {
         var log = new OperatorMessageLog(null);
@@ -123,5 +218,25 @@ public class OperatorMessageLogTests
         noLog.Told += heard.Add;
         noLog.Dialog("Exit", "Close the field?");
         Assert.That(heard, Is.EqualTo(new[] { "Dialog: Exit - Close the field?" }));
+    }
+
+    [Test]
+    public void A_planner_toast_with_values_is_written_as_its_English_words()
+    {
+        // The planner's messages (official 2.5b) reach the toast as templates and values joined by control
+        // characters, for the page to translate; the log is read by people, so it has the words the operator saw.
+        var (log, lines, _) = Make();
+        var wire = AgOpenWeb.Models.OperatorText.Say("No U-turn: it needs {length}.",
+                AgOpenWeb.Models.OperatorText.Metres("length", 412))
+            .ThenSay("Take over manually.").Wire;
+
+        log.Toast(wire);
+        log.RefusalToast(wire);
+
+        Assert.That(lines.Lines, Is.EqualTo(new[]
+        {
+            "[Screen] Toast: No U-turn: it needs 412 m. Take over manually.",
+            "[Screen] Toast on a screen without control: No U-turn: it needs 412 m. Take over manually.",
+        }));
     }
 }

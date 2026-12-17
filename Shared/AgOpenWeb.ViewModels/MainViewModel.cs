@@ -1293,9 +1293,9 @@ public partial class MainViewModel : ObservableObject
             double hectaresPerHour = squareMetersPerHour / 10000.0;
 
             if (ConfigStore.IsMetric)
-                return $"{hectaresPerHour:F1} ha/hr";
+                return $"{hectaresPerHour:F1} ha/h";
             else
-                return $"{hectaresPerHour * 2.47105:F1} ac/hr";
+                return $"{hectaresPerHour * 2.47105:F1} ac/h";
         }
     }
 
@@ -4225,8 +4225,8 @@ public partial class MainViewModel : ObservableObject
         if (refreshNudgeFromGuidance && SelectedTrack != null && ReferenceEquals(State.Guidance.ActiveTrack, SelectedTrack))
         {
             double widthMinusOverlap = ConfigStore.ActualToolWidth - Tool.Overlap;
-            SelectedTrack.NudgeDistance = State.Guidance.HowManyPathsAway * widthMinusOverlap + State.Guidance.NudgeOffset;
-            SelectedTrack.PassWidth = widthMinusOverlap; // what the pass was counted in (TrackPassPosition)
+            // the pass, the width it was counted in and the nudge (TrackPassPosition)
+            (SelectedTrack.NudgeDistance, SelectedTrack.PassWidth, SelectedTrack.Nudge) = TrackPassPosition.Keep(State.Guidance.HowManyPathsAway, State.Guidance.NudgeOffset, widthMinusOverlap);
             _logger.LogDebug($"[NUDGE] SaveTracksToFile: SelectedTrack '{SelectedTrack.Name}' NudgeDistance = {State.Guidance.HowManyPathsAway} * {widthMinusOverlap:F2} + {State.Guidance.NudgeOffset:F3} = {SelectedTrack.NudgeDistance:F2}m");
         }
 

@@ -176,6 +176,58 @@ addEventListener('pointermove', e => {
   camN += (_sinRR * dsx + _cosRR * dsy) / pxPerM;
   lastX = e.clientX; lastY = e.clientY;
 });
+// Two fingers on the map: pinch zooms, twist turns. Only fingers that began on the map count (a
+// panel stops its own pointerdown), the first two of them; a third is ignored. Spreading the
+// fingers zooms in, bringing them together zooms out, by the same ratio as their distance, so the
+// map grows and shrinks under the fingers as they move. A twist turns the map the way the fingers
+// turn, but only after TWIST_DEAD_RAD: a pinch is never quite straight, and a pinch alone must
+// not drop the follow mode. Turning the map holds it in Free mode (as a pan does); the camera
+// button brings it back. A gesture with two fingers is never a tap or a pan, and the finger left
+// when the other lifts does nothing until it is lifted too.
+const TWIST_DEAD_RAD = 8 * Math.PI / 180;
+const PINCH_MIN_PX = 20; // fingers closer than this give no steady distance or angle
+const _fingers = new Map(); // pointerId → { x, y }, the touch pointers that began on the map
+let pinch = null;           // { id1, id2, d0, aLast, turn, zoom0, rot0, twisted } while two fingers hold the map
+function pinchSpan() {
+  const a = _fingers.get(pinch.id1), b = _fingers.get(pinch.id2);
+  return a && b ? { d: Math.hypot(b.x - a.x, b.y - a.y), a: Math.atan2(b.y - a.y, b.x - a.x) } : null;
+}
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' || !gestureOnMap) return; // a mouse zooms with its wheel
+  _fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch || _fingers.size < 2 || editDragIdx >= 0) return;
+  const [id1, id2] = _fingers.keys();
+  pinch = { id1, id2, d0: 0, aLast: 0, turn: 0, zoom0: pxPerM, rot0: mapRotation, twisted: false };
+  const s = pinchSpan();
+  pinch.d0 = s.d; pinch.aLast = s.a;
+  dragging = false; moved = true; // the first finger's pan or tap is over
+});
+addEventListener('pointermove', e => {
+  const f = _fingers.get(e.pointerId);
+  if (!f) return;
+  f.x = e.clientX; f.y = e.clientY;
+  if (!pinch) return;
+  const s = pinchSpan();
+  if (!s || s.d < PINCH_MIN_PX || pinch.d0 < PINCH_MIN_PX) return;
+  pxPerM = Math.min(200, Math.max(0.2, pinch.zoom0 * s.d / pinch.d0));
+  // The turn is added up a step at a time (each the short way round), so a twist past a half turn goes on.
+  let step = s.a - pinch.aLast;
+  step -= 2 * Math.PI * Math.round(step / (2 * Math.PI));
+  pinch.turn += step; pinch.aLast = s.a;
+  const da = pinch.turn;
+  if (pinch.twisted || Math.abs(da) > TWIST_DEAD_RAD) {
+    if (!pinch.twisted) { pinch.twisted = true; cameraMode = 2; }
+    // The dead zone is taken off so the map does not jump when the turn begins.
+    mapRotation = pinch.rot0 + (Math.abs(da) > TWIST_DEAD_RAD ? da - Math.sign(da) * TWIST_DEAD_RAD : 0);
+  }
+});
+function pinchEnd(e) {
+  _fingers.delete(e.pointerId);
+  if (pinch && (e.pointerId === pinch.id1 || e.pointerId === pinch.id2)) pinch = null;
+  if (!_fingers.size) pinch = null;
+}
+addEventListener('pointerup', pinchEnd, true);
+addEventListener('pointercancel', pinchEnd, true);
 // ---- map-tap capture mode — the reusable on-map point-picking primitive ----
 // A feature arms capture with startMapTap({hint, onTap}); the next clean tap unprojects via
 // s2w and calls onTap(e,n,t) (field metres; t the release's event time, on performance.now()'s

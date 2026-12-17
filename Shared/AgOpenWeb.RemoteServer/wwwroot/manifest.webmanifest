@@ -1,6 +1,6 @@
 {
-  "name": "AgOpenWeb Remote",
-  "short_name": "AgOpenWeb",
+  "name": "AgOpenWeb (fork)",
+  "short_name": "AgOpenWeb (fork)",
   "start_url": "/",
   "scope": "/",
   "display": "fullscreen",

@@ -1,7 +1,7 @@
 // AgOpenWeb
 // Copyright (C) 2024-2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
-//
+
 // Network IO, NTRIP profiles and settings.
 
 // ---- Network IO — modules / scan / subnet / host IPs / NTRIP. Reads ride
@@ -137,10 +137,112 @@ for (const [el, key] of [[nioImplH, 'conn.implementGpsAntennaHeight'], [nioImplR
 document.getElementById('nio-impl-zero').addEventListener('pointerdown', e => {
   e.stopPropagation();
   const g = statusBar && statusBar.implementGps;
-  if (!iHoldControl || !g || !Number.isFinite(g.rollRaw)) return;
+  // not while the zero by turning round is under way: its end would put its own zero over this one
+  if (!iHoldControl || !g || g.turnStep || !Number.isFinite(g.rollRaw)) return;
   // the roll it reads now is "level": as the host uses it (turned round if set), before the zero
   cfgSend('conn.implementGpsRollZero', (g.rollInvert ? -g.rollRaw : g.rollRaw).toFixed(2));
 });
+// The roll zero by turning round (ImplementGpsService.RollZeroTurn) has its own card (#rollturn, below): this button
+// opens it, any screen (one that only looks sees the checks and the turn too).
+document.getElementById('nio-impl-turn').addEventListener('pointerdown', e => { e.stopPropagation(); openRollTurn(); });
+// The button's words and the hint under it, for each step.
+function implGpsTurnTexts(g) {
+  const num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—';
+  const left = Math.ceil(g.turnLeft || 0);
+  switch (g.turnStep) {
+    case 1: return { button: tr('Measuring the first way… {s} s', { s: left }),
+      hint: tr('Keep still. The implement\'s GPS must stay RTK fixed.') };
+    case 2: return { button: tr('Turned round: measure the second way'),
+      hint: tr('First way: roll {r}° as sent. Turn round on the same spot until the turn and the spot are green, stand still and press.', { r: num(g.turnFirst, 2) }) };
+    case 3: return { button: tr('Measuring the second way… {s} s', { s: left }),
+      hint: tr('Keep still. First way: roll {r}° as sent.', { r: num(g.turnFirst, 2) }) };
+    default: return { button: tr('Zero by turning round'),
+      hint: tr('No level ground: lift the implement and stand still with the checks above green, then press. Turn it round on the same spot, stand still and press again. The roll is averaged 10 s each way and the zero is the mean of the two ways, so the ground\'s own roll cancels.') };
+  }
+}
+// ---- The implement's roll zero by turning round: its own card (fork only; a tester asked for one, 8 Dec 2026: with no
+// marks on the ground he could not tell he was turned round within 5°). A sub-panel of Network IO with no scrim, so the
+// map shows while the implement is turned round: the checks every fix of a way must pass, then the turn and the spot
+// against the first way as they are made (the Status frame's implementGps.turn*, RollTurnZero.Checks), one
+// button for both ways and Cancel. The host runs it; the limits are the host's (it sends whether each is met). ----
+const RT_HEARD = 1, RT_RTK = 2, RT_HEADING = 4, RT_STILL = 8, RT_ROUND = 16, RT_SPOT = 32, RT_ROLL = 64;
+const RT_BAR_DEG = 20;   // the bar's half width: 20° either side of turned round exactly
+const rtPanel = document.getElementById('rollturn');
+function openRollTurn() { lnOpen('rollturn', 'ln-network', () => renderRollTurn(statusBar)); }
+document.getElementById('rt-back').addEventListener('pointerdown', e => { e.stopPropagation(); lnOpen('networkio', 'ln-network', renderNetworkIo); });
+document.getElementById('rt-x').addEventListener('pointerdown', e => { e.stopPropagation(); lnCloseAll(); });
+document.getElementById('rt-go').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const g = statusBar && statusBar.implementGps;
+  if (!iHoldControl || !g) return;
+  if (g.turnStep === 0) transport.send('implGps.rollZeroTurn|start');
+  else if (g.turnStep === 2) transport.send('implGps.rollZeroTurn|second');
+});
+document.getElementById('rt-cancel').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  if (iHoldControl) transport.send('implGps.rollZeroTurn|cancel');
+});
+function renderRollTurn(s) {
+  const g = s && s.implementGps, step = g ? g.turnStep || 0 : 0;
+  const set = (id, text) => { document.getElementById(id).textContent = text; };
+  const turn = g ? implGpsTurnTexts(g) : null;
+  set('rt-step', !g ? tr('Implement GPS is off: switch it on in Network IO.')
+    : !g.listening ? tr('Port 9990 not open')
+    : [tr('Not started'), tr('Measuring the first way'), tr('First way measured: turn round'), tr('Measuring the second way')][step] || '');
+  drawRollTurnBox('rt-', g && {
+    checks: g.turnChecks || 0, off: g.turnOff, across: g.turnAcross, along: g.turnAlong,
+    notHeard: tr('The implement\'s GPS is not heard'),
+    spot: (a, l) => tr('From the first spot: {a} cm across (50 at most), {l} m along (5 at most)', { a, l }),
+  });
+  // one button for both ways; Cancel while it is under way
+  const go = document.getElementById('rt-go');
+  go.textContent = turn ? turn.button : tr('Zero by turning round');
+  go.classList.toggle('disabled', !iHoldControl || !g || step === 1 || step === 3);
+  const cancel = document.getElementById('rt-cancel');
+  cancel.hidden = !step;
+  cancel.classList.toggle('disabled', !iHoldControl);
+  set('rt-hint', turn ? turn.hint : '');
+  set('rt-zero', g ? tr('Roll zero in use: {z}°', { z: Number.isFinite(g.rollZero) ? g.rollZero.toFixed(2) : '—' }) : '');
+}
+// The checks, the turn and the spot of a roll zero by turning round (RollTurnZero.Checks and Live, the host's limits),
+// drawn into the elements whose ids start with p: the implement's card ('rt-', above) and the steer wizard's Roll step
+// ('wz-rt-', wzRenderRollTurn in js/wizards.js). t: the checks' bits, the heading from turned round (+ right) and the
+// spot compared from the first way's, across and along (NaN before the first way), the words when nothing is heard and
+// those of the spot; null hides the checks.
+function drawRollTurnBox(p, t) {
+  const el = id => document.getElementById(p + id);
+  const set = (id, text) => { el(id).textContent = text; };
+  const mark = (id, ok) => { const e = el(id); e.classList.toggle('rt-ok', !!ok); e.classList.toggle('rt-bad', !ok); };
+  const c = t ? t.checks || 0 : 0;
+  el('checks').hidden = !t;
+  // the checks every fix of a way must pass, on the last fix heard
+  const row = (id, bit, text) => { set(id, text); mark(id, c & bit); };
+  if (t && !(c & RT_HEARD)) { row('c1', 0, t.notHeard); set('c2', ''); set('c3', ''); }
+  else if (t) {
+    // a fix with no roll in it is refused, RTK fixed or not (RollTurnZero.NoRoll): its row is red then too
+    if ((c & RT_RTK) && !(c & RT_ROLL)) row('c1', 0, tr('RTK fixed, but no roll in its sentences'));
+    else row('c1', RT_RTK, tr('RTK fixed'));
+    row('c2', RT_HEADING, tr('The antennas\' heading ($PAOGI, a dual receiver)'));
+    row('c3', RT_STILL, tr('Standing still'));
+  }
+  // the turn and the spot against the first way, once it is measured
+  const off = t ? t.off : NaN;
+  el('turnbox').hidden = !Number.isFinite(off);
+  if (!Number.isFinite(off)) return;
+  const turned = 180 - Math.abs(off), deg = Math.abs(off);
+  set('turned', tr('Turned {n}°', { n: turned.toFixed(1) }));
+  mark('turned', c & RT_ROUND);
+  set('side', deg < 0.05 ? tr('Turned round exactly') : off > 0
+    ? tr('Pointing {n}° right of turned round (5° at most)', { n: deg.toFixed(1) })
+    : tr('Pointing {n}° left of turned round (5° at most)', { n: deg.toFixed(1) }));
+  const pos = 50 + Math.max(-RT_BAR_DEG, Math.min(RT_BAR_DEG, off)) / RT_BAR_DEG * 50;
+  const pin = el('pin');
+  pin.style.left = pos.toFixed(1) + '%';
+  pin.classList.toggle('rt-bad', !(c & RT_ROUND));
+  set('spot', t.spot(Number.isFinite(t.across) ? Math.round(Math.abs(t.across) * 100) : '—',
+    Number.isFinite(t.along) ? Math.abs(t.along).toFixed(1) : '—'));
+  mark('spot', c & RT_SPOT);
+}
 function implGpsFixName(q) {
   return q === 4 ? tr('RTK fixed') : q === 5 ? tr('RTK float') : q === 2 ? tr('DGPS') : q === 1 ? tr('GPS, no corrections') : tr('no fix');
 }
@@ -164,6 +266,7 @@ function implGpsWhy(code) {
     case 'antenna_not_placed': return tr('A tow-between tool: set how far behind the tool\'s hitch the antenna is (below)');
     case 'chain_apart': return tr('The cart\'s length and the antenna\'s place behind the tool\'s hitch do not reach the antenna from the tractor\'s pin: check both measures');
     case 'antenna_on_pin': return tr('The antenna is too near the pin: check the tractor\'s hitch and the antenna');
+    case 'not_rtk': return tr('The implement\'s receiver has no RTK (its corrections are not arriving): not drawn, its place is metres out');
     default: return code || '';
   }
 }
@@ -232,7 +335,12 @@ function renderImplementGps(s) {
   if (document.activeElement !== nioImplB) nioImplB.value = num(g.antennaBehindHitch, 2);
   const inv = document.getElementById('nio-impl-inv');
   if (document.activeElement !== inv) inv.checked = !!g.rollInvert;
-  document.getElementById('nio-impl-zero').textContent = tr('Zero roll (on level ground)') + (Math.abs(g.rollZero) > 0.005 ? ' · ' + num(g.rollZero, 1) + '°' : '');
+  const levelZero = document.getElementById('nio-impl-zero');
+  levelZero.textContent = tr('Zero roll (on level ground)') + (Math.abs(g.rollZero) > 0.005 ? ' · ' + num(g.rollZero, 1) + '°' : '');
+  levelZero.classList.toggle('disabled', !iHoldControl || !!g.turnStep);
+  // the card's button: where it is, while it is under way
+  document.getElementById('nio-impl-turnhint').textContent = g.turnStep ? implGpsTurnTexts(g).button
+    : tr('No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.');
   const work = document.getElementById('nio-impl-work');
   if (document.activeElement !== work) work.checked = g.workUse !== 0;
   const ww = document.getElementById('nio-impl-workwarn');
@@ -242,6 +350,38 @@ function renderImplementGps(s) {
     : '';
   ww.hidden = !wwText;
   ww.textContent = wwText;
+  const sections = document.getElementById('nio-impl-sections');
+  // the option as ticked (and saved), not whether it is in use: with a fixed tool it is kept and not used, and the box
+  // must still show it, and untick it
+  if (document.activeElement !== sections) sections.checked = !!g.sectionsSet;
+  document.getElementById('nio-impl-sections-line').textContent = implGpsSectionsLine(g);
+}
+// Where the sections and the painted area are placed: by the implement's own GPS, going back to the model's place, or the
+// model's (with the option on, why: the host's ImplementSectionsWhy)
+function implGpsSectionsLine(g) {
+  const cm = Math.round(Math.abs(g.sectionsAcross || 0) * 100);
+  const side = cm === 0 ? tr('on the model') : g.sectionsAcross > 0 ? tr('{n} cm right of the model', { n: cm })
+    : tr('{n} cm left of the model', { n: cm });
+  if (g.sectionsByGps) return tr('Sections and painting by its GPS: {side}', { side });
+  // ticked and kept, and not used: only a trailed implement turns about the pin
+  if (g.sectionsSet && !g.sectionsOn && !g.trailed && cm === 0) return tr('Not used: the tool is not a trailed one');
+  const why = g.sectionsOn ? implGpsSectionsWhy(g.sectionsWhy) : '';
+  if (cm > 0) return why ? tr('Sections going back to the model\'s place: {side}; {why}', { side, why })
+    : tr('Sections going back to the model\'s place: {side}', { side });
+  return why ? tr('Sections and painting by the model: {why}', { why }) : '';
+}
+// Why its GPS is not followed (ImplementSectionsWhy): 1 not heard, 2 no pose (its own line above says why), 3 a receiver
+// not RTK fixed, 4 the tractor's fix on old corrections or held since RTK was lost, 5 past 15°, else no fix of both
+// receivers at the same instant in the last second
+function implGpsSectionsWhy(why) {
+  switch (why) {
+    case 1: return tr('no position from its GPS for 2 s');
+    case 2: return tr('no pose of the implement');
+    case 3: return tr('a receiver is not RTK fixed');
+    case 4: return tr('the tractor\'s fix is on old corrections or held since RTK was lost');
+    case 5: return tr('more than 15° off the model');
+    default: return tr('no fix of both receivers at the same instant in the last second');
+  }
 }
 // Steering the tractor for the implement (phase 8; fork only): the switch, why it can't steer, and what it does now.
 // The box always shows the host's choice, or the value just asked for while the host's answer is awaited (HOLD_TAP_MS,

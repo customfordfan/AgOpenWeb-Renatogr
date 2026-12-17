@@ -38,10 +38,14 @@ const _wtStep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e
 // A spacing near s that goes a whole number of times into L: rows, furrows and marks meet at the tile's edges.
 const _wtFit = (L, s) => L / Math.max(1, Math.round(L / s));
 
-// Each work: `passes` (the tile's width in passes) and `rgb(x, y, W, H, px)`: the colour at (x, y) m of a tile W by
-// H m (W the passes' width), px a pixel's size in metres (for the speckles, which are a pixel or two).
+// Each work: `passes` (the tile's width in passes) and `rgb(x, y, W, H, px, o)`: the colour at (x, y) m of a tile W by
+// H m (W the passes' width), px a pixel's size in metres (for the speckles, which are a pixel or two), o what the
+// implement adds (workTile): the tractor's track for the sprayer's tramlines, `pair` for a rake that lays its swath
+// beside the next pass's.
 const WORK_TEXTURES = {
   // Turned furrow slices every 40 cm: the shadowed furrow wall, the bright crest, the back slope; clods along them.
+  // The same in every pass, whichever way it was driven: a reversible plough turns over at each headland so that it
+  // throws the soil the same way across the field, and the ground keeps one pattern (a tester, 6 Dec 2026).
   ploughed: { passes: 1, rgb(x, y, W, H) {
     const f = _wtFit(W, 0.4), w = (_wtNoise(x, y, 4, 0.9, W, H, 3) - 0.5) * 0.1;
     const u = ((((x + w) % f) + f) % f) / f;
@@ -61,9 +65,11 @@ const WORK_TEXTURES = {
     if (clod < 0.2) b -= 0.18 * (0.2 - clod) / 0.2;
     return _wtMul([146, 104, 68], b);
   } },
-  // Smooth pressed soil, the roller's rings along the pass; every other pass a shade lighter.
+  // Smooth pressed soil, the roller's rings along the pass; every other pass a shade lighter: the passes rolled one way
+  // light, the other way dark (drawCoverageWorkSk puts the light one under the passes driven north or east), as a
+  // rolled field shows its stripes. 6 % either way was hardly seen (a tester, 6 Dec 2026).
   rolled: { passes: 2, rgb(x, y, W, H) {
-    const pass = x < W ? 1.06 : 0.94;
+    const pass = x < W ? 1.1 : 0.9;
     const ring = 0.5 + 0.5 * Math.sin(2 * Math.PI * x / _wtFit(W, 0.12)), n = _wtFbm(x, y, 0.4, 0.4, 2 * W, H, 41, 3);
     const f = _wtNoise(x, y, 0.03, 0.03, 2 * W, H, 43);
     return _wtMul([156, 120, 84], pass * (0.9 + 0.1 * ring + 0.12 * (n - 0.5) + 0.06 * (f - 0.5)));
@@ -82,9 +88,11 @@ const WORK_TEXTURES = {
     const n = _wtFbm(x, y, 0.07, 0.07, W, H, 61, 3), big = _wtNoise(x, y, 0.9, 0.9, W, H, 63);
     return _wtMul([150, 106, 70], 0.86 + 0.3 * (n - 0.5) * (1 - band * 0.7) + 0.1 * (big - 0.5) + 0.1 * band + 0.14 * press - 0.4 * slot);
   } },
-  // The crop, wet (darker, a little blue), droplets catching the light, and the tractor's tramline in each pass.
-  sprayed: { passes: 1, rgb(x, y, W, H, px) {
-    const track = Math.min(Math.abs(x - (W / 2 - 0.9)), Math.abs(x - (W / 2 + 0.9)));
+  // The crop, wet (darker, a little blue), droplets catching the light, and the tractor's tramline in each pass: its
+  // wheels either side of the pass's middle, the tractor's track apart (1.8 m when there is none).
+  sprayed: { passes: 1, rgb(x, y, W, H, px, o) {
+    const t2 = (o && o.track > 0.5 ? o.track : 1.8) / 2;
+    const track = Math.min(Math.abs(x - (W / 2 - t2)), Math.abs(x - (W / 2 + t2)));
     const row = 0.5 + 0.5 * Math.cos(2 * Math.PI * x / _wtFit(W, 0.15)), n = _wtFbm(x, y, 0.08, 0.14, W, H, 71, 3);
     const big = _wtNoise(x, y, 1.2, 1.6, W, H, 73);
     let col = _wtMul([70, 128, 64], 0.84 + 0.2 * (n - 0.5) + 0.12 * row + 0.1 * (big - 0.5));
@@ -123,9 +131,13 @@ const WORK_TEXTURES = {
     const mark = (y % 0.4) < 0.04 ? 0.9 : 1, n = _wtFbm(x, y, 0.06, 0.12, W, H, 105, 3);
     return _wtMul([170, 200, 124], mark * (0.95 + 0.14 * (n - 0.5)));
   } },
-  // Raked stubble with the tines' marks, and the windrow in the middle, its shadow on one side.
-  raked: { passes: 1, rgb(x, y, W, H) {
-    const c = W / 2, half = Math.min(0.55, W / 6), e = (_wtNoise(x, y, 0.25, 0.22, W, H, 111) - 0.5) * 0.18, d = x - c;
+  // Raked stubble with the tines' marks, and the windrow in the middle, its shadow on one side. A rake that lays its
+  // swath to one side (one rotor, two rotors side delivery: `pair`) lays it beside the swath of the pass next to it,
+  // so the tile is two passes wide with one windrow of both where they meet (a tester, 6 Dec 2026: the windrow was in
+  // the middle of every pass whatever the rake).
+  raked: { passes: 1, rgb(x, y, W, H, px, o) {
+    const pair = !!(o && o.pair), c = pair ? W : W / 2, half = pair ? Math.min(0.75, W / 4) : Math.min(0.55, W / 6);
+    const e = (_wtNoise(x, y, 0.25, 0.22, pair ? 2 * W : W, H, 111) - 0.5) * 0.18, d = x - c;
     if (Math.abs(d) < half + e) {
       const s = _wtFbm(x, y, 0.03, 0.3, W, H, 113, 3);
       return _wtMul([110, 152, 62], 0.72 + 0.5 * (s - 0.5) + 0.25 * (1 - Math.abs(d) / (half + 0.05)) + (d > 0.35 * half ? -0.12 : 0));
@@ -150,20 +162,21 @@ function workName(work) {
 // The tile of a work for passes `width` m apart, made once per work and width: { canvas, width (m), mean (its mean
 // colour [r,g,b] 0-255), luma (the mean of its brightness, 0-1) }. Null for a work that has none.
 const _workTiles = new Map();
-function workTile(work, width) {
+function workTile(work, width, o = {}) {
   const tex = WORK_TEXTURES[work];
   if (!tex || !(width > 0.05)) return null;
-  const W = width, key = work + '|' + W.toFixed(4);
+  const W = width, passes = o.pair ? 2 : tex.passes;
+  const key = work + '|' + W.toFixed(4) + '|' + (o.track > 0 ? o.track.toFixed(2) : '') + (o.pair ? '|pair' : '');
   let t = _workTiles.get(key);
   if (t) return t;
-  const TWm = W * tex.passes, ppm = Math.min(WORK_TILE_PX_PER_M, WORK_TILE_MAX_PX / Math.max(TWm, WORK_TILE_M));
+  const TWm = W * passes, ppm = Math.min(WORK_TILE_PX_PER_M, WORK_TILE_MAX_PX / Math.max(TWm, WORK_TILE_M));
   const TW = Math.max(8, Math.round(TWm * ppm)), TH = Math.max(8, Math.round(WORK_TILE_M * ppm));
   const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
   const ctx = cv.getContext('2d'), img = ctx.createImageData(TW, TH), d = img.data;
   const sx = TWm / TW, sy = WORK_TILE_M / TH;
   let r = 0, g = 0, b = 0;
   for (let j = 0; j < TH; j++) for (let i = 0; i < TW; i++) {
-    const c = tex.rgb((i + 0.5) * sx, (j + 0.5) * sy, W, WORK_TILE_M, sx), k = (j * TW + i) * 4;
+    const c = tex.rgb((i + 0.5) * sx, (j + 0.5) * sy, W, WORK_TILE_M, sx, o), k = (j * TW + i) * 4;
     d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255; // the array clamps
     r += d[k]; g += d[k + 1]; b += d[k + 2];
   }

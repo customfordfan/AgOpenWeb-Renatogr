@@ -361,4 +361,48 @@ public class FrontToolLineTests
             Assert.That(FrontToolLine.TightestBendAt(line, 1, 2), Is.NaN);
         });
     }
+
+    // A 40 m square lap clockwise, a point a metre, its corners rounded at 10 m but the south-west
+    // one, which is a sharp 90° corner, the lap's first point turned to start at point `start`.
+    private static List<Vec3> LapWithOneSharpCorner(int start)
+    {
+        var pts = new List<Vec3> { new(0, 0, 0) };
+        for (int i = 1; i < 30; i++) pts.Add(new Vec3(0, i, 0));                        // west side, going north
+        foreach (var (ce, cn, a0, straight) in new[] { (10.0, 30.0, Math.PI, 20), (30.0, 30.0, Math.PI / 2, 20), (30.0, 10.0, 0.0, 30) })
+        {
+            // a rounded corner (a quarter circle of 10 m, clockwise), then a straight side
+            for (int i = 0; i < 16; i++)
+            {
+                double a = a0 - Math.PI / 2 * i / 16;
+                pts.Add(new Vec3(ce + 10 * Math.Cos(a), cn + 10 * Math.Sin(a), 0));
+            }
+            double ea = ce + 10 * Math.Cos(a0 - Math.PI / 2), na = cn + 10 * Math.Sin(a0 - Math.PI / 2);
+            double de = Math.Round(Math.Cos(a0 - Math.PI), 6), dn = Math.Round(Math.Sin(a0 - Math.PI), 6);
+            for (int i = 0; i < straight; i++) pts.Add(new Vec3(ea + de * i, na + dn * i, 0));
+        }
+        return pts.Skip(start).Concat(pts.Take(start)).ToList();
+    }
+
+    /// <summary>
+    /// A loop's tightest bend is measured round its seam too: a lap bent round Go around obstacles
+    /// is refused when its line bends tighter than the tractor turns anywhere, and the line closed
+    /// at its first point left out the 2 m either side of it (Sourcery on fork #318).
+    /// </summary>
+    [Test]
+    public void A_loop_is_measured_round_its_seam_too()
+    {
+        var atSeam = LapWithOneSharpCorner(0);
+        var inMiddle = LapWithOneSharpCorner(atSeam.Count / 2);
+        double round = FrontToolLine.TightestBendRound(atSeam);
+        double closedAtFirstPoint = FrontToolLine.TightestBend(new List<Vec3>(atSeam) { atSeam[0] });
+        TestContext.Out.WriteLine($"round {round:F2} m, the corner in the middle {FrontToolLine.TightestBendRound(inMiddle):F2} m, "
+            + $"closed at the first point {closedAtFirstPoint:F2} m");
+        Assert.Multiple(() =>
+        {
+            Assert.That(round, Is.EqualTo(Math.Sqrt(2)).Within(0.01), "the sharp corner at the seam: 2 m chords, a 1.41 m circle");
+            Assert.That(FrontToolLine.TightestBendRound(inMiddle), Is.EqualTo(round).Within(1e-9), "wherever the seam is");
+            Assert.That(closedAtFirstPoint, Is.GreaterThan(9), "closed at its first point, the corner was not measured");
+            Assert.That(FrontToolLine.TightestBendRound(Circle(20)), Is.EqualTo(20).Within(0.2), "a circle all round");
+        });
+    }
 }

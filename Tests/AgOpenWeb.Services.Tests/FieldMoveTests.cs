@@ -214,4 +214,29 @@ public class FieldMoveTests
         Assert.That(result, Is.EqualTo(new GeoJsonFieldService.FieldMoveResult(1, 0, 0, 0, false)));
         Assert.That(File.Exists(Path.Combine(_dir, "HeadlandSegments.json")), Is.False, "no segments file is made");
     }
+
+    [Test]
+    public void Each_implements_own_headland_moves_with_the_field()
+    {
+        // Through the field's move, not PerImplementFile.Move alone (Sourcery on fork #480).
+        SaveFullField();
+        var root = new System.Text.Json.Nodes.JsonObject();
+        foreach (var name in new[] { "Drill", "Sprayer" })
+            PerImplementFile.SetHeadland(root, name, new ImplementHeadland(HeadlandSegmentFileService.Load(_dir),
+                new List<Vec3> { new(0, 18, 0), new(200, 18, 0) }, 18));
+        PerImplementFile.Save(_dir, root);
+
+        GeoJsonFieldService.MoveField(_dir, DE, DN, moveTracks: true);
+
+        var back = PerImplementFile.Load(_dir)!;
+        Assert.Multiple(() =>
+        {
+            foreach (var name in new[] { "Drill", "Sprayer" })
+            {
+                var h = PerImplementFile.Headland(back, name)!;
+                AssertMoved(h.Segments[0].BoundaryPoints[1].Easting, h.Segments[0].BoundaryPoints[1].Northing, 200, 0, name + " segment");
+                AssertMoved(h.Line![1].Easting, h.Line[1].Northing, 200, 18, name + " line");
+            }
+        });
+    }
 }

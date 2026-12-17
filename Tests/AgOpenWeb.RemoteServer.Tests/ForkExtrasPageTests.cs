@@ -2,6 +2,8 @@
 // Copyright (C) 2026 AgOpenWeb Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using AgOpenWeb.Models;
 using NUnit.Framework;
@@ -30,6 +32,88 @@ public class ForkExtrasPageTests
             foreach (var (key, bit) in rows)
                 Assert.That(bit, Is.EqualTo((uint)ForkExtras.Find(key)!.Extra), key);
         });
+    }
+
+    [Test]
+    public void The_page_shows_the_extras_in_its_groups_each_in_one_and_a_groups_rows_together()
+    {
+        // Every row names one of the page's groups, and the rows of a group come together, in the groups' order (as
+        // ForkExtras.All lists them, the test above): a row naming no group, or one the page does not have, would
+        // never be shown; a group with no row would be an empty header.
+        var js = File.ReadAllText(Path.Combine(WwwRoot(), "js", "fork-extras.js"));
+        var groups = Regex.Matches(js, @"\{ id: '(\w+)', name: tr\(").Select(m => m.Groups[1].Value).ToList();
+        var rows = Regex.Matches(js, @"\{ key: '(\w+)', bit: FX\.\w+, group: '(\w+)',")
+            .Select(m => (Key: m.Groups[1].Value, Group: m.Groups[2].Value)).ToList();
+        Assert.That(groups, Is.Not.Empty.And.Unique);
+        Assert.That(rows.Select(r => r.Key), Is.EqualTo(ForkExtras.All.Select(x => x.Key)), "every row names its group");
+        var order = rows.Select(r => r.Group).Where((g, i) => i == 0 || g != rows[i - 1].Group).ToList();
+        Assert.That(order, Is.EqualTo(groups), "each group's rows together, in the groups' order, and no group empty");
+    }
+
+    [Test]
+    public void The_page_draws_its_groups_folded_and_a_groups_rows_once_it_is_opened_by_a_tap_or_the_keyboard()
+    {
+        // The page's own render() over stand-in elements (Sourcery on fork #647: the test above reads the source only).
+        // Each line: what the page shows after a step, a group "id+" open or "id-" folded (its header's aria-expanded),
+        // "@" where the focus is, an open group's rows by key.
+        var r = RunWholePage("""
+            const show = () => list.children.map(b => {
+              const head = b.querySelector('.fx-ghead'), open = head.getAttribute('aria-expanded') === 'true';
+              if (open !== b.className.includes('open')) throw new Error('header out of step with its group');
+              const rows = open ? b.children[0].children.map(r => r.dataset.key) : [];
+              const name = FX_GROUPS.find(g => g.id === b.dataset.group).name;
+              return b.dataset.group + (open ? '+' : '-') + (focused === head ? '@' : '') + (rows.length ? ' ' + rows.join(',') : '')
+                + (b.querySelector('.fx-gname').textContent === name ? '' : ' (no name)');
+            }).join('|');
+            const head = id => list.children.find(b => b.dataset.group === id).querySelector('.fx-ghead');
+            const lines = [];
+            $('fm-forkextras').fire('pointerdown');                  // opened from the menu
+            lines.push(show());
+            head('map').fire('pointerdown');                          // a tap
+            head('map').fire('click', 1);                             // the tap's own click, on the header drawn again
+            lines.push(show());
+            head('steering').focus();                                 // Tab to the header,
+            head('steering').fire('click', 0);                        // and Enter
+            lines.push(show());
+            head('steering').fire('click', 0);                        // Enter again: the header drawn again has the focus
+            lines.push(show());
+            for (const g of FX_GROUPS) if (head(g.id).getAttribute('aria-expanded') !== 'true') head(g.id).fire('pointerdown');
+            lines.push(list.children.flatMap(b => b.children[0].children.map(r => r.dataset.key)).join(','));
+            $('forkextras').classList.add('open');
+            ForkExtras.onConfig({ forkExtrasOff: 0 });                // a Config frame draws the page again, the groups kept open
+            lines.push(list.children.filter(b => b.className.includes('open')).length
+              + (focused === head('steering') ? ' focus kept' : ' focus lost'));
+            focused = null;                                           // the menu's button pressed
+            $('fm-forkextras').fire('pointerdown');                  // opened from the menu again: all folded
+            lines.push(show());
+            out(lines.join('\n'));
+            """).Split('\n');
+        const string folded = "steering-|uTurns-|field-|fieldCard-|map-|simulator-|reports-|cards-";
+        Assert.That(r[0], Is.EqualTo(folded));
+        Assert.That(r[1], Is.EqualTo("steering-|uTurns-|field-|fieldCard-|map+ mapDrawings,cameraPad,barButtons,kmh|simulator-|reports-|cards-"));
+        Assert.That(r[2], Is.EqualTo(
+            "steering+@ frontBends,sideStep,steerTests,steerTrim|uTurns-|field-|fieldCard-|map+ mapDrawings,cameraPad,barButtons,kmh|simulator-|reports-|cards-"));
+        Assert.That(r[3], Is.EqualTo("steering-@|uTurns-|field-|fieldCard-|map+ mapDrawings,cameraPad,barButtons,kmh|simulator-|reports-|cards-"));
+        Assert.That(r[4], Is.EqualTo(string.Join(",", ForkExtras.All.Select(x => x.Key))), "every extra drawn once, in the host's order");
+        Assert.That(r[5], Is.EqualTo("8 focus kept"), "the header the focus is on keeps it when a Config frame draws the page again");
+        Assert.That(r[6], Is.EqualTo(folded));
+    }
+
+    // A group's header says how many of its extras are on, "!" here where some are off (orange on the page).
+    [TestCase("null", "steering all on|uTurns all on|field all on|fieldCard all on|map all on|simulator all on|reports 2 of 3 on!|cards all on",
+        TestName = "Before the first Config frame: as by default, the diagnostics line off")]
+    [TestCase("{ forkExtrasOff: 0 }", "steering all on|uTurns all on|field all on|fieldCard all on|map all on|simulator all on|reports all on|cards all on",
+        TestName = "Every extra on")]
+    [TestCase("{ forkExtrasOff: FX.MAP_DRAWINGS | FX.KMH | FX.FRONT_BENDS | FX.SIDE_STEP | FX.STEER_TESTS | FX.STEER_TRIM }",
+        "steering 0 of 4 on!|uTurns all on|field all on|fieldCard all on|map 2 of 4 on!|simulator all on|reports all on|cards all on",
+        TestName = "Some off: counted in their own group")]
+    public void A_groups_header_says_how_many_of_its_extras_are_on(string config, string expected)
+    {
+        var r = RunPage($$"""
+            let config = {{config}};
+            out(FX_GROUPS.map(g => { const c = fxGroupCount(g.id); return g.id + ' ' + c.text + (c.allOn ? '' : '!'); }).join('|'));
+            """);
+        Assert.That(r, Is.EqualTo(expected));
     }
 
     [Test]
@@ -197,13 +281,14 @@ public class ForkExtrasPageTests
         {
             Assert.That(draw, Does.Contain("if (!tl || !veh || !extraOn(FX.MAP_DRAWINGS)) return false;"), "no implement picture: the section bars");
             Assert.That(draw, Does.Contain("if (!extraOn(FX.MAP_DRAWINGS)) return null; // Fork Extras"), "the vehicle picture as it is: no colour, its own lights and links");
-            Assert.That(draw, Does.Contain("return extraOn(FX.MAP_DRAWINGS) && !!(config"), "no rolling wheels");
+            Assert.That(draw, Does.Contain("return extraOn(FX.MAP_DRAWINGS) && treadPaint(TREADS.l)"), "the pictures' own tyres, none rolling");
             Assert.That(draw, Does.Contain("veh && extraOn(FX.MAP_DRAWINGS) ? Math.max(0, Math.min(2, veh.dualWheels | 0)) : 0"), "no dual wheels");
             Assert.That(draw, Does.Contain("const cols = extraOn(FX.MAP_DRAWINGS) ? ART_SINGLE : [0, 256];"), "the articulated halves whole");
             Assert.That(layers, Does.Contain("drawnByCpu() || !extraOn(FX.MAP_DRAWINGS)) return null;"), "the plain coverage colour");
             foreach (var setting in new[] { "data-key=\"display.rollingWheels\" data-fx=\"mapDrawings\"",
                          "<div class=\"cfg-label\" data-fx=\"mapDrawings\">Machine brand</div>",
                          "<div class=\"cfg-label\" data-fx=\"mapDrawings\">Wheels</div>",
+                         "<div class=\"cfg-label\" data-fx=\"mapDrawings\">Tyres, as written on them</div>",
                          "<div class=\"cfg-label\" data-fx=\"mapDrawings\">Picture on the map</div>",
                          "data-key=\"tool.picture\" data-fx=\"mapDrawings\"",
                          "<div id=\"tc-piccolrow\" data-fx=\"mapDrawings\" hidden>" })
@@ -369,6 +454,106 @@ public class ForkExtrasPageTests
         Assert.That(Regex.IsMatch(decode.Replace("\r\n", "\n"),
                 @"const forkExtrasOff = i32\(\) >>> 0;\n\s*const barButtonsHidden = i32\(\) >>> 0;\n\s*// The frame's tail"),
             Is.True, "the page reads them in the same order, and only the frame's tail after them");
+    }
+
+    // The page's lists and its group count run in node (tr fills in its values, as i18n.js does).
+    private static string RunPage(string body)
+    {
+        var js = File.ReadAllText(Path.Combine(WwwRoot(), "js", "fork-extras.js"));
+        var script = new StringBuilder("const tr = (s, v) => s.replace(/\\{(\\w+)\\}/g, (_, k) => v[k]);\n");
+        foreach (var name in new[] { "FX", "FX_GROUPS", "FORK_EXTRAS", "FX_OFF_BY_DEFAULT" })
+            script.AppendLine(Const(js, name));
+        foreach (var name in new[] { "extraOn", "fxGroupCount" })
+            script.AppendLine(Definition(js, name));
+        script.AppendLine("const out = v => process.stdout.write(String(v));");
+        script.AppendLine(body);
+        return Node(script.ToString());
+    }
+
+    // The whole of fork-extras.js, as the page loads it, over stand-in elements: one made for each id asked for, and
+    // one for each selector asked of an element whose markup was set (the page's markup is not parsed); what the page
+    // adds is in `children`. The menu's lnOpen opens the panel and runs its callback.
+    private static string RunWholePage(string body)
+    {
+        var js = File.ReadAllText(Path.Combine(WwwRoot(), "js", "fork-extras.js"));
+        var script = new StringBuilder("""
+            class Classes {
+              constructor() { this.s = new Set(); }
+              add(c) { this.s.add(c); } remove(c) { this.s.delete(c); } contains(c) { return this.s.has(c); }
+              toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); return on; }
+            }
+            let focused = null;
+            class El {
+              constructor() { this.children = []; this.parts = new Map(); this.on = {}; this.attrs = {}; this.dataset = {};
+                this.classList = new Classes(); this.className = ''; this.textContent = ''; this.html = ''; }
+              set innerHTML(h) { this.html = h; this.children = []; this.parts = new Map(); }
+              get innerHTML() { return this.html; }
+              querySelector(sel) { if (!this.parts.has(sel)) this.parts.set(sel, new El()); return this.parts.get(sel); }
+              appendChild(c) { this.children.push(c); return c; }
+              addEventListener(type, f) { (this.on[type] = this.on[type] || []).push(f); }
+              setAttribute(k, v) { this.attrs[k] = String(v); }
+              getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+              focus() { focused = this; }
+              fire(type, detail) { for (const f of this.on[type] || []) f({ type, detail: detail || 0, stopPropagation() {} }); }
+            }
+            const els = new Map();
+            const document = { body: new El(), createElement: () => new El(), get activeElement() { return focused; },
+              getElementById: id => { if (!els.has(id)) els.set(id, new El()); return els.get(id); } };
+            const $ = id => document.getElementById(id), list = $('fx-list');
+            const tr = (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => v[k]);
+            let config = null;
+            const transport = { send() {} }, LN_NAV_PANELS = [], brShowTo = () => {};
+            const WebCards = { enable() {}, disable() {} }, UNIT_DEFS = { kmh: {} }, applyUnits = () => {}, I18n = { setKph() {} };
+            let areaDraw = null; const endAreaDraw = () => {};
+            const lnOpen = (id, from, then) => { $(id).classList.add('open'); then(); };
+            const out = v => process.stdout.write(String(v));
+
+            """);
+        script.AppendLine(js);
+        script.AppendLine(body);
+        return Node(script.ToString());
+    }
+
+    private static string Node(string script)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "aow-forkextras-" + Guid.NewGuid().ToString("N") + ".js");
+        File.WriteAllText(path, script);
+        try
+        {
+            var start = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add(path); // one argument, a temporary folder with a space in its path too
+            Process p;
+            try { p = Process.Start(start)!; }
+            catch (System.ComponentModel.Win32Exception) { Assert.Ignore("node is not installed"); throw; }
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEnd();
+            Assert.That(p.WaitForExit(30_000), Is.True, "node did not finish");
+            Assert.That(p.ExitCode, Is.Zero, stderr);
+            return stdout.Result;
+        }
+        finally { File.Delete(path); }
+    }
+
+    // A `const NAME = ...;` of the page, as written (one statement, up to its semicolon at a line's end).
+    private static string Const(string js, string name)
+    {
+        var m = Regex.Match(js, @"^const " + Regex.Escape(name) + @" = .*?;\s*$", RegexOptions.Multiline | RegexOptions.Singleline);
+        Assert.That(m.Success, Is.True, $"fork-extras.js has no {name}");
+        return m.Value.Trim();
+    }
+
+    // A `function name(...) { ... }` of the page, as written.
+    private static string Definition(string js, string name)
+    {
+        var f = Regex.Match(js, @"^function " + Regex.Escape(name) + @"\(", RegexOptions.Multiline);
+        Assert.That(f.Success, Is.True, $"fork-extras.js has no {name}");
+        int i = js.IndexOf('{', f.Index), depth = 0;
+        for (; i < js.Length; i++)
+        {
+            if (js[i] == '{') depth++;
+            else if (js[i] == '}' && --depth == 0) break;
+        }
+        return js[f.Index..(i + 1)].Trim();
     }
 
     private static string WwwRoot()

@@ -31,6 +31,16 @@ public class SteerWizardViewModel : WizardViewModel
     /// </summary>
     public Action<string>? Log { get; set; }
 
+    private readonly RollCalibrationStepViewModel _rollCal;
+
+    /// <summary>The tractor's roll zero by turning round for the Roll step (fork only): set by the backend as the wizard
+    /// opens, before that step is shown.</summary>
+    public AgOpenWeb.Services.AutoSteer.TractorRollTurnZeroService? RollTurn
+    {
+        get => _rollCal.RollTurn;
+        set => _rollCal.RollTurn = value;
+    }
+
     public SteerWizardViewModel(IConfigurationService configService,
         IUiDispatcher dispatcher, IAutoSteerService? autoSteerService = null)
     {
@@ -58,7 +68,7 @@ public class SteerWizardViewModel : WizardViewModel
         hwConfig.SetHardwareStep(hardwareStep);
         AddStep(hwConfig);
 
-        var rollCal = new RollCalibrationStepViewModel(configService, autoSteerService);
+        var rollCal = _rollCal = new RollCalibrationStepViewModel(configService, autoSteerService);
         rollCal.SetHardwareStep(hardwareStep);
         AddStep(rollCal);
 

@@ -75,7 +75,7 @@ public class JobPaceTests
         {
             Assert.That(pace.WorkSeconds, Is.EqualTo(130));
             Assert.That(pace.PaintedSqM, Is.EqualTo(13 * 233));
-            Assert.That(pace.PaceSqMPerSecond, Is.EqualTo(23.3).Within(1e-9), "8.4 ha/hr, as at 1x");
+            Assert.That(pace.PaceSqMPerSecond, Is.EqualTo(23.3).Within(1e-9), "8.4 ha/h, as at 1x");
         });
 
         pace.Sample(130 + 70, 13 * 233 + 500, true, realSeconds: 13 + 7); // 7 real seconds with no sample: a gap at 10x too
@@ -128,7 +128,7 @@ public class JobPaceTests
         {
             Assert.That(pace.WorkSeconds, Is.EqualTo(3601));
             Assert.That(pace.PaintedSqM, Is.EqualTo(20020));
-            Assert.That(pace.PaceSqMPerSecond * 3600 / 10000, Is.EqualTo(2.0).Within(0.01), "2 ha/hr at once");
+            Assert.That(pace.PaceSqMPerSecond * 3600 / 10000, Is.EqualTo(2.0).Within(0.01), "2 ha/h at once");
         });
     }
 
@@ -238,6 +238,101 @@ public class JobPaceTests
             Assert.That(pace.PaintedSqM, Is.Zero);
             Assert.That(pace.SectionsOnSeconds, Is.Zero, "the time with a section on too");
         });
+    }
+
+    [Test]
+    public void Each_sample_says_what_it_added_the_ground_painted_for_the_first_time_working_or_not()
+    {
+        // The field card's Session row adds these (SessionWorkTotals): its area agrees with Actual, which grows with
+        // every cell painted for the first time, moving or standing, on the field or off it; its time with Work time.
+        var pace = new JobPace();
+        pace.Start(600, 10000);
+        pace.Sample(0, 10000, true);
+        Assert.That((pace.StepWorkSeconds, pace.StepNewSqM), Is.EqualTo((0.0, 0.0)), "the first sample adds nothing");
+
+        pace.Sample(1, 10020, true);
+        Assert.That((pace.StepWorkSeconds, pace.StepNewSqM), Is.EqualTo((1.0, 20.0)), "a second of work, 20 m² new");
+
+        pace.Sample(2, 10030, false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(pace.StepWorkSeconds, Is.Zero, "standing or off the field is no work");
+            Assert.That(pace.StepNewSqM, Is.EqualTo(10), "but the ground painted then is new ground");
+            Assert.That(pace.PaintedSqM, Is.EqualTo(10020), "which the pace leaves out");
+        });
+
+        pace.Sample(3, 10030, true);
+        Assert.That(pace.StepNewSqM, Is.Zero, "over ground already painted: nothing new");
+
+        pace.Sample(30, 10050, true); // 27 s with no sample: the tablet slept
+        Assert.That((pace.StepWorkSeconds, pace.StepNewSqM), Is.EqualTo((0.0, 0.0)), "a gap adds nothing");
+
+        pace.Sample(31, 60050, true); // 5 ha in a second: another job's coverage loaded
+        Assert.That(pace.StepNewSqM, Is.Zero, "a coverage loading is not ground painted");
+
+        pace.Sample(32, 0, true); // the applied area deleted
+        Assert.That((pace.StepWorkSeconds, pace.StepNewSqM), Is.EqualTo((0.0, 0.0)), "the job started again adds nothing");
+
+        pace.Sample(33, 15, true);
+        pace.Start(0, 0);
+        Assert.That((pace.StepWorkSeconds, pace.StepNewSqM), Is.EqualTo((0.0, 0.0)), "another job: nothing added yet");
+    }
+
+    [Test]
+    public void The_sessions_totals_add_what_each_sample_added_and_never_go_down()
+    {
+        var s = SessionWorkTotals.None.Plus(1, 20, 20).Plus(0, 10, 12).Plus(1, 0, 0);
+        Assert.Multiple(() =>
+        {
+            Assert.That(s, Is.EqualTo(new SessionWorkTotals(2, 0, 30, 32)));
+            Assert.That(s.PaintedSqM, Is.EqualTo(30), "the ground painted once, overlap left out");
+            Assert.That(s.Plus(-5, -100, -100), Is.SameAs(s), "a step down (the job started again) takes nothing away");
+            Assert.That(s.Plus(double.NaN, double.PositiveInfinity, double.NaN), Is.SameAs(s), "nor does a step that is no number");
+            Assert.That(s.Plus(0, 0, 0), Is.SameAs(s), "nothing added: the same object, not a new one a second");
+        });
+    }
+
+    [Test]
+    public void The_next_job_keeps_the_jobs_ground_within_its_own_strips()
+    {
+        // Sourcery on fork #671: one job's edge cells ahead of its strips, another's overlap.
+        var s = SessionWorkTotals.None.Plus(10, 210, 200).NextJob();
+        Assert.That(s, Is.EqualTo(new SessionWorkTotals(10, 200, 0, 0)), "the first job's 210 kept within its 200");
+        Assert.That(s.NextJob(), Is.SameAs(s), "nothing counted since: the same object");
+        s = s.Plus(10, 100, 200);
+        Assert.That(s.PaintedSqM, Is.EqualTo(300), "the second job's 100 within its 200: 300, where summed first it was 310");
+    }
+
+    [Test]
+    public void The_sessions_ground_is_kept_within_what_the_strips_covered_as_the_card_keeps_Actual_within_Worked()
+    {
+        // In the simulator, a 3 m implement with no overlap: the cells on its edges count as painted a little before its
+        // strips do, Actual read 0.33 ha beside Worked 0.32 (12 Dec 2026), and the card shows 0.32 for both.
+        var pace = new JobPace();
+        pace.Start(0, 0);
+        var s = SessionWorkTotals.None;
+        pace.Sample(0, 0, true, workedSqM: 0);
+        for (int t = 1; t <= 10; t++)
+        {
+            pace.Sample(t, t * 20.6, true, workedSqM: t * 20.0);
+            s = s.Plus(pace.StepWorkSeconds, pace.StepNewSqM, pace.StepWorkedSqM);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(pace.StepWorkedSqM, Is.EqualTo(20).Within(1e-9), "the strips' step, by the same rules");
+            Assert.That(s.PaintedSqM, Is.EqualTo(200).Within(1e-9), "within the strips: what the card shows as Actual");
+        });
+
+        // Overlap: the strips cover the same ground again, nothing new is painted, and the session's ground stays.
+        for (int t = 11; t <= 15; t++)
+        {
+            pace.Sample(t, 206, true, workedSqM: t * 20.0);
+            s = s.Plus(pace.StepWorkSeconds, pace.StepNewSqM, pace.StepWorkedSqM);
+        }
+        Assert.That(s.PaintedSqM, Is.EqualTo(206).Within(1e-9), "the cells painted once, now under the strips");
+
+        pace.Sample(16, 226, true); // a sample with no worked area given
+        Assert.That(pace.StepWorkedSqM, Is.Zero, "none given: no step");
     }
 
     [Test]

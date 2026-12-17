@@ -7,6 +7,7 @@ using System.Text.Json;
 using AgOpenWeb.Models;
 using AgOpenWeb.Models.Configuration;
 using AgOpenWeb.Models.State;
+using AgOpenWeb.Services.GeoJson;
 using AgOpenWeb.Services.Interfaces;
 using NSubstitute;
 
@@ -192,6 +193,136 @@ public class DebugDumpJobContentTests
         });
     }
 
+    // A field's background placement may name another image than background.png: a field brought in from
+    // AgOpenGPS keeps its BackPic.png. Left out by its name too (fork only; Sourcery on the review copy of
+    // official #823).
+    [Test]
+    public void Dump_leaves_out_the_image_the_fields_background_names_when_asked()
+    {
+        var fieldDir = Path.Combine(_dir, "Fields", "backpic");
+        Directory.CreateDirectory(fieldDir);
+        GeoJsonFieldService.Save(new Field
+        {
+            Name = "backpic",
+            DirectoryPath = fieldDir,
+            Origin = new Position { Latitude = 52.0, Longitude = 5.0 },
+        }, tracks: null);
+        GeoJsonFieldService.SaveBackground(fieldDir, new FieldBackground("BackPic.png", 52.001, 4.999, 51.999, 5.001, null));
+        File.WriteAllBytes(Path.Combine(fieldDir, "BackPic.png"), new byte[2 * 1048576]);
+        File.WriteAllBytes(Path.Combine(fieldDir, "Other.png"), new byte[16]);
+        var state = new ApplicationState();
+        state.Field.ActiveField = new Field { Name = "backpic", DirectoryPath = fieldDir };
+        var snap = DebugDumpService.Capture(Settings(), RuntimeStateCapture.From(state), new ConfigurationStore());
+
+        using var with = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: Path.Combine(_dir, "with")));
+        using var without = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: Path.Combine(_dir, "without"),
+            includeBackgroundImage: false));
+        var note = without.GetEntry("field_background_left_out.txt");
+        Assert.Multiple(() =>
+        {
+            Assert.That(with.GetEntry("field/BackPic.png"), Is.Not.Null, "included when asked");
+            Assert.That(without.GetEntry("field/BackPic.png"), Is.Null, "the image the field names is left out");
+            Assert.That(without.GetEntry("field/Other.png"), Is.Not.Null, "another picture in the folder is not the background");
+            Assert.That(without.GetEntry("field/field.geojson"), Is.Not.Null, "the rest of the field stays");
+            Assert.That(note, Is.Not.Null);
+            Assert.That(new StreamReader(note!.Open()).ReadToEnd(), Does.Contain("field/BackPic.png (2.0 MB) was left out"));
+        });
+    }
+
+    // With no field.geojson that reads, which image is the background can't be told: every image of the field's
+    // folder is left out, and the note says why (taken as none, a background of another name went in; Sourcery on
+    // fork #643).
+    [Test]
+    public void Dump_leaves_out_every_image_when_the_fields_file_does_not_read()
+    {
+        var fieldDir = Path.Combine(_dir, "Fields", "unread");
+        Directory.CreateDirectory(fieldDir);
+        File.WriteAllText(Path.Combine(fieldDir, "field.geojson"), "not a field");
+        File.WriteAllBytes(Path.Combine(fieldDir, "Aerial.JPG"), new byte[1048576]);
+        File.WriteAllBytes(Path.Combine(fieldDir, "background.png"), new byte[16]);
+        File.WriteAllText(Path.Combine(fieldDir, "elevation.csv"), "1,2,3");
+        var state = new ApplicationState();
+        state.Field.ActiveField = new Field { Name = "unread", DirectoryPath = fieldDir };
+        var snap = DebugDumpService.Capture(Settings(), RuntimeStateCapture.From(state), new ConfigurationStore());
+
+        using var with = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: Path.Combine(_dir, "with")));
+        using var without = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: Path.Combine(_dir, "without"),
+            includeBackgroundImage: false));
+        var note = without.GetEntry("field_background_left_out.txt");
+        Assert.Multiple(() =>
+        {
+            Assert.That(with.GetEntry("field/Aerial.JPG"), Is.Not.Null, "included when asked");
+            Assert.That(without.GetEntry("field/Aerial.JPG"), Is.Null, "an image of another name is left out");
+            Assert.That(without.GetEntry("field/background.png"), Is.Null);
+            Assert.That(without.GetEntry("field/elevation.csv"), Is.Not.Null, "what is not an image stays");
+            Assert.That(without.GetEntry("field/field.geojson"), Is.Not.Null);
+            Assert.That(note, Is.Not.Null);
+            var text = new StreamReader(note!.Open()).ReadToEnd();
+            Assert.That(text, Does.Contain("field/Aerial.JPG (1.0 MB) was left out"));
+            Assert.That(text, Does.Contain("field/background.png"));
+            Assert.That(text, Does.Contain("which image is the background could not be told"));
+        });
+    }
+
+    // The image the field names is the file of that spelling where the disk has one: a disk that tells case apart can
+    // hold another file whose name differs only by case, and that one is not the background (Sourcery on fork #643).
+    [Test]
+    public void Dump_leaves_out_the_image_the_field_names_and_not_one_whose_name_differs_only_by_case()
+    {
+        var fieldDir = Path.Combine(_dir, "Fields", "cases");
+        Directory.CreateDirectory(fieldDir);
+        GeoJsonFieldService.Save(new Field
+        {
+            Name = "cases",
+            DirectoryPath = fieldDir,
+            Origin = new Position { Latitude = 52.0, Longitude = 5.0 },
+        }, tracks: null);
+        GeoJsonFieldService.SaveBackground(fieldDir, new FieldBackground("BackPic.png", 52.001, 4.999, 51.999, 5.001, null));
+        File.WriteAllBytes(Path.Combine(fieldDir, "BackPic.png"), new byte[16]);
+        bool tellsCaseApart = !File.Exists(Path.Combine(fieldDir, "BACKPIC.PNG"));
+        if (tellsCaseApart)
+            File.WriteAllBytes(Path.Combine(fieldDir, "backpic.png"), new byte[16]);
+        var state = new ApplicationState();
+        state.Field.ActiveField = new Field { Name = "cases", DirectoryPath = fieldDir };
+        var snap = DebugDumpService.Capture(Settings(), RuntimeStateCapture.From(state), new ConfigurationStore());
+
+        using var without = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: Path.Combine(_dir, "without"),
+            includeBackgroundImage: false));
+        Assert.Multiple(() =>
+        {
+            Assert.That(without.GetEntry("field/BackPic.png"), Is.Null, "the image the field names");
+            if (tellsCaseApart)
+                Assert.That(without.GetEntry("field/backpic.png"), Is.Not.Null, "another file on a disk that tells case apart");
+        });
+    }
+
+    // A file only in another case than the name the field gives (Sourcery on fork #643): on a disk that tells case
+    // apart the app does not find it under that name, so it is not the background and goes in; on one that does not,
+    // it is the background and is left out.
+    [Test]
+    public void Dump_takes_an_image_spelled_in_another_case_for_the_background_only_where_the_disk_does()
+    {
+        var fieldDir = Path.Combine(_dir, "Fields", "othercase");
+        Directory.CreateDirectory(fieldDir);
+        GeoJsonFieldService.Save(new Field
+        {
+            Name = "othercase",
+            DirectoryPath = fieldDir,
+            Origin = new Position { Latitude = 52.0, Longitude = 5.0 },
+        }, tracks: null);
+        GeoJsonFieldService.SaveBackground(fieldDir, new FieldBackground("BackPic.png", 52.001, 4.999, 51.999, 5.001, null));
+        File.WriteAllBytes(Path.Combine(fieldDir, "backpic.png"), new byte[16]);
+        bool tellsCaseApart = !File.Exists(Path.Combine(fieldDir, "BackPic.png"));
+        var state = new ApplicationState();
+        state.Field.ActiveField = new Field { Name = "othercase", DirectoryPath = fieldDir };
+        var snap = DebugDumpService.Capture(Settings(), RuntimeStateCapture.From(state), new ConfigurationStore());
+
+        using var without = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: Path.Combine(_dir, "without"),
+            includeBackgroundImage: false));
+        Assert.That(without.GetEntry("field/backpic.png") != null, Is.EqualTo(tellsCaseApart),
+            tellsCaseApart ? "not the background where the disk tells case apart" : "the background where it does not");
+    }
+
     // The line's pass and nudge (fork only): a tester's line ran 1 m right of its passes all day, and the dump had
     // to be read through the track file and the GPS log to see it was a nudge (3 Dec 2026).
     [Test]
@@ -199,8 +330,11 @@ public class DebugDumpJobContentTests
     {
         var state = new ApplicationState();
         state.Field.ActiveTrack = new AgOpenWeb.Models.Track.Track { Name = "A+ 15:45", NudgeDistance = -149 };
+        state.Guidance.ActiveTrack = new AgOpenWeb.Models.Track.Track { Name = "AB 2" }; // the line before, until a fix
         state.Guidance.HowManyPathsAway = -50;
         state.Guidance.NudgeOffset = 1.0;
+        state.Guidance.CurrentLineLabel = "↓50L";
+        state.Guidance.IsHeadingSameWay = false;
 
         using var json = JsonDocument.Parse(RuntimeStateCapture.From(state).Json);
         var guidance = json.RootElement.GetProperty("Guidance");
@@ -209,8 +343,9 @@ public class DebugDumpJobContentTests
         {
             Assert.That(guidance.GetProperty("HowManyPathsAway").GetInt32(), Is.EqualTo(-50));
             Assert.That(guidance.GetProperty("NudgeOffset").GetDouble(), Is.EqualTo(1.0));
-            Assert.That(guidance.TryGetProperty("CurrentLineLabel", out _), Is.True);
-            Assert.That(guidance.TryGetProperty("IsHeadingSameWay", out _), Is.True);
+            Assert.That(guidance.GetProperty("CurrentLineLabel").GetString(), Is.EqualTo("↓50L"));
+            Assert.That(guidance.GetProperty("IsHeadingSameWay").GetBoolean(), Is.False);
+            Assert.That(guidance.GetProperty("Track").GetString(), Is.EqualTo("AB 2"), "the track the pass and the nudge are for");
             Assert.That(json.RootElement.GetProperty("Field").GetProperty("ActiveTrackNudgeDistance").GetDouble(), Is.EqualTo(-149));
         });
     }
@@ -267,6 +402,50 @@ public class DebugDumpJobContentTests
         using var a = ZipFile.OpenRead(zip);
         using var cfg = JsonDocument.Parse(new StreamReader(a.GetEntry("configuration.json")!.Open()).ReadToEnd());
         Assert.That(cfg.RootElement.GetProperty("AutoSteer").GetProperty("CountsPerDegree").GetDouble(), Is.EqualTo(100));
+    }
+
+    // Create pressed twice: two reports of one name in the same second were written to one path from two threads, and
+    // the second wrote over the first or failed (Sourcery on fork #618). Each gets a file of its own, whole.
+    [Test]
+    public void Dumps_of_one_name_written_at_once_are_each_a_whole_file_of_its_own()
+    {
+        var snap = DebugDumpService.Capture(Settings(), RuntimeStateCapture.From(new ApplicationState()), new ConfigurationStore());
+        using var start = new ManualResetEventSlim();
+        var writes = Enumerable.Range(1, 4).Select(i => Task.Run(() =>
+        {
+            start.Wait();
+            return DebugDumpService.WriteDump(snap, additionalNotes: "report " + i, outputDirectory: _dir, filePrefix: "bugreport_same");
+        })).ToArray();
+        start.Set();
+        var zips = Task.WhenAll(writes).GetAwaiter().GetResult();
+
+        var notes = zips.Select(z =>
+        {
+            using var a = ZipFile.OpenRead(z);
+            return new StreamReader(a.GetEntry("user_notes.txt")!.Open()).ReadToEnd();
+        }).ToList();
+        Assert.Multiple(() =>
+        {
+            Assert.That(zips.Distinct().Count(), Is.EqualTo(4), string.Join(", ", zips.Select(Path.GetFileName)));
+            Assert.That(notes, Is.EquivalentTo(new[] { "report 1", "report 2", "report 3", "report 4" }));
+            Assert.That(zips.Select(Path.GetFileName), Has.All.Match(@"^bugreport_same_\d{8}_\d{6}(_\d+)?\.zip$"));
+        });
+    }
+
+    [Test]
+    public void A_name_taken_a_hundred_times_and_more_still_gives_a_file_of_its_own()
+    {
+        // Sourcery on fork #618's third round: the names stopped at the hundredth and the report was not written.
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "bugreport_full_20261207_120000.zip"), "taken");
+        for (var n = 2; n <= 120; n++)
+            File.WriteAllText(Path.Combine(_dir, $"bugreport_full_20261207_120000_{n}.zip"), "taken");
+
+        var (path, stream) = DebugDumpService.NewZip(_dir, "bugreport_full_20261207_120000");
+        stream.Dispose();
+
+        Assert.That(Path.GetFileName(path), Is.EqualTo("bugreport_full_20261207_120000_121.zip"));
+        Assert.That(File.ReadAllText(Path.Combine(_dir, "bugreport_full_20261207_120000_100.zip")), Is.EqualTo("taken"));
     }
 
     // #922: the dump said "Unix 36.0.0.0, localhost, 8 processors" of an Android tablet, and
@@ -337,6 +516,28 @@ public class DebugDumpJobContentTests
             Assert.That(SystemInfo(null), Does.Contain("Browsers: none reported"));
             Assert.That(SystemInfo(null), Does.Contain("Display quality: Ultra (coverage resolution multiplier 1)"));
         });
+    }
+
+    // A report says which U-turn method made its turns: the planner, or the one before it turned on by name.
+    [Test]
+    public void System_info_says_which_u_turn_method_runs()
+    {
+        string SystemInfo()
+        {
+            var snap = DebugDumpService.Capture(Settings(), RuntimeStateCapture.From(new ApplicationState()), new ConfigurationStore());
+            using var a = ZipFile.OpenRead(DebugDumpService.WriteDump(snap, outputDirectory: _dir));
+            return new StreamReader(a.GetEntry("system_info.txt")!.Open()).ReadToEnd();
+        }
+
+        var before = FeatureSwitches.Enabled;
+        try
+        {
+            FeatureSwitches.Enabled = SwitchedFeature.None;
+            Assert.That(SystemInfo(), Does.Contain("U-turn method: search planner"));
+            FeatureSwitches.Enabled = SwitchedFeature.OldUTurn;
+            Assert.That(SystemInfo(), Does.Contain("U-turn method: the one before the planner"));
+        }
+        finally { FeatureSwitches.Enabled = before; }
     }
 
     [Test]

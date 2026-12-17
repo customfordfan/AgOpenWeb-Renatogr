@@ -188,6 +188,42 @@ public partial class YouTurnCreationService
     }
 
     /// <summary>
+    /// Each obstacle's own fingerprint (its whole outline, choice and level, as <see cref="ObstacleStamp"/> reads them),
+    /// in the order of the inner boundaries: kept with a planned turn, so an obstacle changed under it is told from the
+    /// ones it was made with (<see cref="ChangedObstacles"/>). Fork only.
+    /// </summary>
+    public static long[] ObstacleStamps(Boundary? boundary)
+    {
+        if (boundary == null || boundary.InnerBoundaries.Count == 0) return Array.Empty<long>();
+        var stamps = new long[boundary.InnerBoundaries.Count];
+        for (int i = 0; i < stamps.Length; i++)
+        {
+            var inner = boundary.InnerBoundaries[i];
+            stamps[i] = (inner.OutlineStamp * 31 + (int)inner.AtObstacle) * 31 + (int)inner.Level;
+        }
+        return stamps;
+    }
+
+    /// <summary>
+    /// The obstacles (their inner indices) that are not among <paramref name="before"/>, the fingerprints a turn was made
+    /// with (<see cref="ObstacleStamps"/>): added, moved, drawn again, or given another choice or level. One deleted, or
+    /// another moved up the list by it, is none of them; two the same are counted as two. Fork only.
+    /// </summary>
+    public static List<int> ChangedObstacles(Boundary boundary, IReadOnlyList<long> before)
+    {
+        var left = new Dictionary<long, int>();
+        foreach (long b in before) left[b] = left.TryGetValue(b, out int n) ? n + 1 : 1;
+        var now = ObstacleStamps(boundary);
+        var changed = new List<int>();
+        for (int i = 0; i < now.Length; i++)
+        {
+            if (left.TryGetValue(now[i], out int n) && n > 0) left[now[i]] = n - 1;
+            else changed.Add(i);
+        }
+        return changed;
+    }
+
+    /// <summary>
     /// The turn area test with the obstacles, AgOpenGPS's IsPointInsideTurnArea: -1 outside the
     /// outer turn line, 0 in the workable area, k inside obstacle <paramref name="obstacles"/>[k - 1]'s
     /// turn line (turn line k of the input, the outer one being 0).
@@ -311,7 +347,7 @@ public partial class YouTurnCreationService
     /// try (fork only: a tester's field, the farm job harness).</param>
     private bool ClearsTurnObstacles(IReadOnlyList<Vec3> path, Boundary boundary, ConfigurationStore config,
         out int innerIndex, double exitReach = 0, int turnedAt = -1, List<TurnObstacle>? obstacles = null,
-        IReadOnlyList<int>? promoted = null, int arcFrom = 0, List<Vec3>? exitAlong = null)
+        IReadOnlyList<int>? promoted = null, int arcFrom = 0, List<Vec3>? exitAlong = null, IReadOnlyCollection<int>? only = null)
     {
         innerIndex = -1;
         obstacles ??= TurnObstacles(boundary, config.Guidance.UTurnDistanceFromBoundary, promoted, HardReach(config));
@@ -352,6 +388,7 @@ public partial class YouTurnCreationService
         }
         foreach (var o in obstacles)
         {
+            if (only != null && !only.Contains(o.InnerIndex)) continue;
             var area = o.InnerIndex == turnedAt ? o.Tight : o.Area;
             if (pivot.Any(p => area.Contains(p.Easting, p.Northing)))
             {
@@ -371,6 +408,7 @@ public partial class YouTurnCreationService
         foreach (var r in round)
         {
             if (obstacles.Any(o => o.InnerIndex == r.InnerIndex)) continue; // promoted: tested above
+            if (only != null && !only.Contains(r.InnerIndex)) continue;
             int settleEnd = Math.Min(pivot.Count, pathPoints + (int)Math.Ceiling(settle / 0.5));
             for (int i = roundFrom; i < settleEnd; i++)
                 if (r.Clear.Contains(pivot[i].Easting, pivot[i].Northing))
@@ -476,10 +514,11 @@ public partial class YouTurnCreationService
     /// under the turn: the path from the point nearest the tractor on, and the first metres of the
     /// next pass, tested as at planning (<see cref="ClearsTurnObstacles"/>), <paramref name="turnedAt"/>
     /// the obstacle the turn is made at (its inner index, or -1). Returns the obstacle's index in
-    /// the inner boundaries, or -1 when the turn is still clear.
+    /// the inner boundaries, or -1 when the turn is still clear. With <paramref name="only"/>, only those
+    /// obstacles (their inner indices) are looked at: the ones that changed (fork only).
     /// </summary>
     public int RestOfTurnBlockedBy(IReadOnlyList<Vec3> path, Position tractor, Boundary boundary, int turnedAt,
-        IReadOnlyList<int>? promoted = null, Vec3? arcStart = null)
+        IReadOnlyList<int>? promoted = null, Vec3? arcStart = null, IReadOnlyCollection<int>? only = null)
     {
         if (path.Count < 2) return -1;
         int nearest = 0;
@@ -493,9 +532,9 @@ public partial class YouTurnCreationService
         IReadOnlyList<Vec3> rest = start == 0 ? path : path.Skip(start).ToList();
         // The entry leg is the pass, as at planning (ClearsTurnObstacles' arcFrom).
         int arcFrom = arcStart is { } at ? Math.Max(0, PassEnds.NearestIndex(path, at.Easting, at.Northing) - start) : 0;
-        if (!ClearsTurnObstacles(rest, boundary, _configStore, out int inner, ExitReach, turnedAt, promoted: promoted, arcFrom: arcFrom))
+        if (!ClearsTurnObstacles(rest, boundary, _configStore, out int inner, ExitReach, turnedAt, promoted: promoted, arcFrom: arcFrom, only: only))
             return inner;
-        return arcFrom > 0 ? EntryLegRunsInto(rest, arcFrom, boundary, promoted) : -1;
+        return arcFrom > 0 ? EntryLegRunsInto(rest, arcFrom, boundary, promoted, only) : -1;
     }
 
     /// <summary>
@@ -511,7 +550,8 @@ public partial class YouTurnCreationService
     /// are U-turn obstacles, tested with the whole path. A low obstacle (a ditch) the implement passes over keeps
     /// the tractor's room alone, as its bend does (<see cref="Track.GoAroundPasses.LowKeepOutFor"/>). Fork only.
     /// </summary>
-    private int EntryLegRunsInto(IReadOnlyList<Vec3> path, int arcFrom, Boundary boundary, IReadOnlyList<int>? promoted)
+    private int EntryLegRunsInto(IReadOnlyList<Vec3> path, int arcFrom, Boundary boundary, IReadOnlyList<int>? promoted,
+        IReadOnlyCollection<int>? only = null)
     {
         var c = _configStore;
         double grow = AgOpenWeb.Services.Track.ObstacleDetour.KeepOutFor(c.ActualToolWidth, c.Tool.Offset, c.Vehicle.TrackWidth, 0);
@@ -522,6 +562,7 @@ public partial class YouTurnCreationService
             var obstacle = boundary.InnerBoundaries[i];
             if (!obstacle.IsValid || obstacle.AtObstacle != ObstacleAction.GoRound) continue;
             if (promoted != null && promoted.Contains(i)) continue;
+            if (only != null && !only.Contains(i)) continue;
             var outline = obstacle.Points.Select(p => new Vec2(p.Easting, p.Northing)).ToList();
             // An outline that can't be grown is held to itself, not left out.
             var ring = _polygonOffsetService.CreateOutwardOffset(outline,

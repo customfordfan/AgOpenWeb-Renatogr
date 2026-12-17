@@ -204,10 +204,52 @@ public class DebugDumpService
             additionalNotes, screenshotPng, outputDirectory, filePrefix, userAttachments, activeJobTaskName);
 
     /// <summary>
+    /// The file name of the image the field's background placement names (field.geojson), null with none. A
+    /// field brought in from AgOpenGPS keeps its <c>BackPic.png</c>, and another program may name any file:
+    /// compared with the default name only, the image went into a report made with it left out (fork only;
+    /// Sourcery on the review copy of official #823). <paramref name="known"/> is false when there is no
+    /// field.geojson or it does not read: the image can then be any of the folder's, and every image is left
+    /// out (taken as none, a background of another name went in; Sourcery on fork #643).
+    /// </summary>
+    private static string? BackgroundImageOf(string fieldDir, out bool known)
+    {
+        try
+        {
+            var image = GeoJson.GeoJsonFieldService.LoadBackground(fieldDir)?.ImageFile;
+            known = true;
+            return string.IsNullOrEmpty(image) ? null : Path.GetFileName(image);
+        }
+        catch (Exception) { known = false; return null; }
+    }
+
+    private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"];
+
+    /// <summary>
+    /// The folder's file a name stands for, as it is spelled on the disk: the same spelling where there is
+    /// one; else, where the disk finds the name in another case (one that does not tell case apart), that
+    /// file; else none. Compared without case, a disk that tells case apart could have a file of another
+    /// case left out that the name is not (Sourcery on fork #643).
+    /// </summary>
+    private static string? FileOnDisk(string dir, IReadOnlyList<string> names, string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return null;
+        var same = names.FirstOrDefault(n => string.Equals(n, name, StringComparison.Ordinal));
+        if (same != null)
+            return same;
+        if (!File.Exists(Path.Combine(dir, name)))
+            return null;
+        return names.FirstOrDefault(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Write a captured dump to its zip with the field's files, the active job's coverage tiles,
     /// the screenshot, notes and attachments. Reads only the disk and the snapshot: any thread.
     /// With <paramref name="includeBackgroundImage"/> off the field's background image (it can be
     /// 10 MB or more, and is rarely what a bug is about) is left out and a note says so.
+    /// <paramref name="moreParts"/> adds entries of its own after the attachments (the whole day's logs, fork only:
+    /// <c>DayLogService.AddToReport</c>), told how many bytes the zip has so far; one that throws leaves the rest of
+    /// the report as it is, with a note.
     /// Returns the path to the created zip file.
     /// </summary>
     public static string WriteDump(
@@ -219,15 +261,16 @@ public class DebugDumpService
         IReadOnlyList<string>? userAttachments = null,
         string? activeJobTaskName = null,
         bool includeBackgroundImage = true,
-        string? deviceInfo = null)
+        string? deviceInfo = null,
+        Action<ZipArchive, Func<long>>? moreParts = null)
     {
         var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
         var dumpDir = outputDirectory
             ?? Path.Combine(Path.GetTempPath(), "AgOpenWeb", "dumps");
         Directory.CreateDirectory(dumpDir);
-        var zipPath = Path.Combine(dumpDir, $"{filePrefix}_{timestamp}.zip");
+        var (zipPath, newZip) = NewZip(dumpDir, $"{filePrefix}_{timestamp}");
 
-        using var zipStream = File.Create(zipPath);
+        using var zipStream = newZip;
         using var archive = new ZipArchive(zipStream, ZipArchiveMode.Create);
 
         // 1-5c. The live parts, as captured.
@@ -245,7 +288,13 @@ public class DebugDumpService
             var fieldDir = snapshot.FieldDirectory;
             if (!string.IsNullOrEmpty(fieldDir) && Directory.Exists(fieldDir))
             {
-                foreach (var file in Directory.GetFiles(fieldDir))
+                var files = Directory.GetFiles(fieldDir);
+                var names = files.Select(f => Path.GetFileName(f)).ToList();
+                var background = BackgroundImageOf(fieldDir, out bool placementKnown);
+                var backgroundFile = FileOnDisk(fieldDir, names, background);
+                var defaultFile = FileOnDisk(fieldDir, names, FieldBackground.DefaultImageFile);
+                var leftOut = new StringBuilder();
+                foreach (var file in files)
                 {
                     var fileName = Path.GetFileName(file);
                     // Skip large binary files
@@ -254,15 +303,23 @@ public class DebugDumpService
                         continue;
 
                     if (!includeBackgroundImage
-                        && fileName.Equals(FieldBackground.DefaultImageFile, StringComparison.OrdinalIgnoreCase))
+                        && (string.Equals(fileName, defaultFile, StringComparison.Ordinal)
+                            || string.Equals(fileName, backgroundFile, StringComparison.Ordinal)
+                            || (!placementKnown && ImageExtensions.Contains(ext))))
                     {
                         var mb = new FileInfo(file).Length / 1048576.0;
-                        AddTextEntry(archive, "field_background_left_out.txt", string.Create(CultureInfo.InvariantCulture,
+                        leftOut.Append(string.Create(CultureInfo.InvariantCulture,
                             $"field/{fileName} ({mb:0.0} MB) was left out: \"Include the field's background image\" was off.\n"));
                         continue;
                     }
 
                     AddFileEntry(archive, $"field/{fileName}", file);
+                }
+                if (leftOut.Length > 0)
+                {
+                    if (!placementKnown)
+                        leftOut.Append("field.geojson is not there or did not read, so which image is the background could not be told: every image of the field's folder was left out.\n");
+                    AddTextEntry(archive, "field_background_left_out.txt", leftOut.ToString());
                 }
             }
         }
@@ -338,6 +395,13 @@ public class DebugDumpService
             }
         }
 
+        // 11. What the caller adds (fork only: the whole day's logs).
+        if (moreParts != null)
+        {
+            try { moreParts(archive, () => zipStream.Position); }
+            catch (Exception ex) { AddTextEntry(archive, "more_parts_error.txt", ex.ToString()); }
+        }
+
         return zipPath;
     }
 
@@ -401,6 +465,22 @@ public class DebugDumpService
         return finalPath;
     }
 
+    // A file of its own for each dump: two reports of one name in the same second (Create pressed twice) were written
+    // to one path from two threads, and the second wrote over the first or failed (Sourcery on fork #618; official
+    // develop the same). CreateNew fails when the file is there, so taking a name and making the file are one step:
+    // the second is <name>_2.zip, and so on. Every name taken is a file there, so the next is tried however many there
+    // are (Sourcery on fork #618: it stopped at the hundredth and the report was not written); a name that fails for
+    // another reason (the folder refused) is the error it is.
+    internal static (string Path, FileStream Stream) NewZip(string dir, string name)
+    {
+        for (var n = 1; ; n++)
+        {
+            var path = Path.Combine(dir, n == 1 ? name + ".zip" : name + "_" + n.ToString(CultureInfo.InvariantCulture) + ".zip");
+            try { return (path, new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)); }
+            catch (IOException) when (File.Exists(path)) { /* taken: the next name */ }
+        }
+    }
+
     private static string BuildSystemInfo(string? ntripSummary, string? browsersSummary = null, double? displayQuality = null,
         IReadOnlyList<AgOpenWeb.Models.State.SecondLink>? secondLinks = null,
         string? dataQualityReport = null, string? forkExtras = null)
@@ -430,6 +510,10 @@ public class DebugDumpService
         sb.AppendLine(inv, $"Machine: {Environment.MachineName}");
         sb.AppendLine(inv, $"Processors: {Environment.ProcessorCount}");
         sb.AppendLine(inv, $"Working Set: {Environment.WorkingSet / 1024 / 1024}MB");
+        // Which method made the turns of this report: the two have different rules and different faults.
+        sb.AppendLine(FeatureSwitches.UTurnPlanner
+            ? "U-turn method: search planner"
+            : "U-turn method: the one before the planner (AGOPENWEB_FEATURES=oldturn)");
         if (!string.IsNullOrEmpty(ntripSummary)) sb.AppendLine(inv, $"NTRIP: {ntripSummary}");
         if (!string.IsNullOrEmpty(forkExtras)) sb.AppendLine(inv, $"Fork extras: {forkExtras}");
         // A module found on two network links: nothing from it was used while it was.
@@ -500,7 +584,9 @@ public class DebugDumpService
                 store.Tool.Length,
                 store.Tool.IsWorkSwitchEnabled,
                 store.Tool.IsWorkSwitchActiveLow,
-                store.Tool.IsWorkSwitchManualSections
+                store.Tool.IsWorkSwitchManualSections,
+                // The steer angle the implement needs in work, added while the work switch says in work (fork only).
+                store.Tool.SteerTrimInWork
             },
             Guidance = new
             {
@@ -524,7 +610,8 @@ public class DebugDumpService
                 store.Guidance.UTurnSmoothing,
                 store.Guidance.UTurnCompensation,
                 store.Guidance.GoAroundRadius,
-                store.Guidance.GoAroundMargin
+                store.Guidance.GoAroundMargin,
+                store.Guidance.MaxTurnLength
             },
             // GPS / dual-antenna / heading settings (#157: a heading bug report had none of
             // these). ConnectionConfig also holds NTRIP and AgShare credentials — listed
@@ -592,8 +679,8 @@ public class DebugDumpService
         var entries = LogStore.Instance.GetSnapshot();
         foreach (var entry in entries)
         {
-            sb.AppendLine(CultureInfo.InvariantCulture,
-                $"[{entry.Timestamp:HH:mm:ss.fff}] [{entry.Level}] {entry.Category}: {entry.Message}");
+            entry.AppendTo(sb);
+            sb.AppendLine();
         }
         return sb.ToString();
     }

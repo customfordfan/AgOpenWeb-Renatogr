@@ -294,12 +294,165 @@ public class TwoLinkDetectorTests
         Assert.That(link.CableAndWiFi, Is.EqualTo(wifiOff));
     }
 
+    // ---- After Sourcery's review of fork #328 (6 Dec 2026) ----------------------------------
+
     [Test]
-    public void The_app_reports_no_module_on_two_links_without_allocating()
+    public void A_module_on_three_links_at_once_is_found_too()
     {
+        // Two links were kept, and a third took the place of one and started its run again: a
+        // module heard on three links at once was never found, and everything from it was used.
+        const int Usb = 11;
+        var d = new TwoLinkDetector();
+        int foundAt = -1, usedAfter = 0;
+        for (int i = 0; i < 50; i++)
+            foreach (int link in new[] { Cable, WiFi, Usb })
+            {
+                bool use = d.Take(Teensy, link, i * 100L + link, out var change);
+                if (change == TwoLinkDetector.Change.Detected) foundAt = i;
+                if (foundAt >= 0 && use) usedAfter++;
+            }
+        Assert.That(foundAt, Is.EqualTo(TwoLinkDetector.Repeats - 1), "found with the tenth datagram in a row on the second link");
+        Assert.That(usedAfter, Is.Zero);
+        Assert.That(d.Links(Teensy), Is.EqualTo((Cable, WiFi)));
+    }
+
+    [Test]
+    public void A_run_counts_up_to_what_a_finding_needs_and_stays_there()
+    {
+        // Counted on for ever, an int turns negative after 2^31 datagrams (248 days at 100 a
+        // second) and that link never carried the module again.
+        var d = new TwoLinkDetector();
+        for (int i = 0; i < 500; i++) Use(d, Teensy, Cable, i * 10);
+        Assert.That(d.RunOn(Teensy, Cable), Is.EqualTo(TwoLinkDetector.Repeats));
+        for (int i = 0; i < TwoLinkDetector.Repeats; i++) Use(d, Teensy, WiFi, 5000 + i * 10);
+        Assert.That(Use(d, Teensy, Cable, 5100), Is.False, "and it is found as before");
+    }
+
+    [Test]
+    public void A_module_held_back_stays_held_back_whatever_strangers_come()
+    {
+        // At 64 senders the list started again: a module held back was used at once, and Network
+        // IO and the bug report lost it.
+        var d = new TwoLinkDetector();
+        for (int i = 0; i < 20; i++) { Use(d, Teensy, Cable, i * 100); Use(d, Teensy, WiFi, i * 100 + 50); }
+        Assume.That(Use(d, Teensy, Cable, 2000), Is.False);
+
+        // A thousand addresses broadcasting to the port, one datagram each, all heard after the module.
+        for (uint k = 0; k < 1000; k++) Use(d, 0x0A000000 + k, Cable, 2001);
+
+        Assert.That(d.Take(Teensy, WiFi, 2050, out var change), Is.False, "still held back");
+        Assert.That(change, Is.EqualTo(TwoLinkDetector.Change.None));
+        var list = new List<TwoLinkDetector.ModuleOnTwoLinks>();
+        d.AddTo(list, 2050);
+        Assert.That(list.Select(m => m.Sender), Is.EqualTo(new[] { Teensy }), "and still reported");
+    }
+
+    [Test]
+    public void A_full_list_still_finds_a_module_on_two_links()
+    {
+        var d = new TwoLinkDetector();
+        for (uint k = 0; k < TwoLinkDetector.MaxSenders; k++) Use(d, 0x0A000000 + k, Cable, 0);
+        for (int i = 0; i < 20; i++) { Use(d, Machine, Cable, 100 + i * 100); Use(d, Machine, WiFi, 150 + i * 100); }
+        Assert.That(Use(d, Machine, Cable, 2100), Is.False, "the stranger heard longest ago gave its place");
+    }
+
+    [TestCase(new byte[] { 0x80, 0x81, 0x7E, 0xFD, 8, 0 }, true, TestName = "A PGN counts")]
+    [TestCase(new byte[] { (byte)'$', (byte)'G', (byte)'N' }, true, TestName = "GPS text counts")]
+    [TestCase(new byte[] { 0x80, 0x81, 0x7E }, false, TestName = "A PGN header alone does not")]
+    [TestCase(new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06 }, false, TestName = "Other bytes do not")]
+    [TestCase(new byte[0], false, TestName = "Nothing does not")]
+    public void Only_what_the_app_uses_counts(byte[] datagram, bool counts)
+    {
+        Assert.That(TwoLinkDetector.IsModuleData(datagram), Is.EqualTo(counts));
+    }
+
+    [Test]
+    public void A_stranger_on_two_links_never_stops_the_app()
+    {
+        // The detector took every datagram, so anything on two links that the app does not even
+        // use took AutoSteer and the sections off.
+        var d = new TwoLinkDetector();
+        var other = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08 };
+        for (int i = 0; i < 100; i++)
+        {
+            Assert.That(d.Take(Teensy, Cable, other, i * 100, out var c1), Is.True);
+            Assert.That(d.Take(Teensy, WiFi, other, i * 100 + 50, out var c2), Is.True);
+            Assert.That((c1, c2), Is.EqualTo((TwoLinkDetector.Change.None, TwoLinkDetector.Change.None)));
+        }
+        Assert.That(d.Any(), Is.False);
+
+        for (int i = 100; i < 120; i++) { d.Take(Teensy, Cable, Pgn253(true), i * 100, out _); d.Take(Teensy, WiFi, Fix(1), i * 100 + 50, out _); }
+        Assert.That(d.Take(Teensy, Cable, Pgn253(true), 12_000, out _), Is.False, "what the app uses still finds it");
+        Assert.That(d.Take(Teensy, Cable, other, 12_010, out _), Is.True, "and what it does not use is not held back");
+    }
+
+    private static async Task<UdpCommunicationService> StartedOrIgnored()
+    {
+        try
+        {
+            using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            probe.Bind(new IPEndPoint(IPAddress.Any, UdpCommunicationService.ModulePort));
+        }
+        catch (SocketException)
+        {
+            Assert.Ignore("port 9999 is held by another process on this machine");
+        }
         var udp = new UdpCommunicationService(new Loopback());
-        Assert.That(udp.GetSecondLinks(), Is.Empty);
-        Assert.That(udp.GetSecondLinks(), Is.SameAs(udp.GetSecondLinks()), "the same empty list");
+        await udp.StartAsync();
+        return udp;
+    }
+
+    [Test]
+    [NonParallelizable] // real sockets on the module and GPS ports
+    public async Task Every_socket_that_gives_the_link_shares_one_detector()
+    {
+        // One each: a module found on two links on one port went on being used on another until
+        // that one found it too.
+        var udp = await StartedOrIgnored();
+        try
+        {
+            var detectors = udp.SocketDetectors().Where(x => x != null).ToArray();
+            if (detectors.Length < 2) Assert.Ignore("fewer than two sockets give the link on this system");
+            Assert.That(detectors.Distinct().Count(), Is.EqualTo(1));
+        }
+        finally
+        {
+            await udp.StopAsync();
+            udp.Dispose();
+        }
+    }
+
+    [Test]
+    [NonParallelizable] // real sockets on the module and GPS ports
+    public async Task The_app_reports_no_module_on_two_links_without_allocating()
+    {
+        // Asked ten times a second by the host loop. Checked on a service that listens: the same
+        // empty list was returned while a copy of the sockets' list was made on every call.
+        var idle = new UdpCommunicationService(new Loopback());
+        Assert.That(idle.GetSecondLinks(), Is.Empty, "not started");
+        var udp = await StartedOrIgnored();
+        try
+        {
+            var first = udp.GetSecondLinks();
+            IReadOnlyList<AgOpenWeb.Models.State.SecondLink>? last = null;
+            for (int i = 0; i < 100; i++) last = udp.GetSecondLinks();
+            const int calls = 1000;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < calls; i++) last = udp.GetSecondLinks();
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.That(last, Is.Empty);
+            Assert.That(last, Is.SameAs(first), "the same empty list");
+            // The smallest object is 24 bytes, so a call that makes one adds 24 a call; the
+            // runtime's own work on the thread can add a few hundred bytes once (a CI run of
+            // another allocation test saw 1928 over 1000 calls).
+            Assert.That(allocated, Is.LessThan(calls * 8), $"{allocated} bytes allocated by {calls} calls");
+        }
+        finally
+        {
+            await udp.StopAsync();
+            udp.Dispose();
+        }
     }
 
     /// <summary>The system says which link a datagram came in on: the detector's input.</summary>

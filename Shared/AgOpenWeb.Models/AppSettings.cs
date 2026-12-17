@@ -161,6 +161,7 @@ namespace AgOpenWeb.Models
         public bool ImplementGpsWorkSwitch { get; set; } = false;
         /// <summary>Steer the tractor for the implement (fork only, phase 8; ConnectionConfig.ImplementSteerEnabled).</summary>
         public bool ImplementSteerEnabled { get; set; } = false;
+        public bool ImplementGpsSections { get; set; } = false;
 
         /// <summary>Send PGN 100 (corrected position) for seed monitors and rate controllers.</summary>
         public bool SendCorrectedPosition { get; set; } = false;

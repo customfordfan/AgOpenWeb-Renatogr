@@ -122,6 +122,63 @@ public class FrontToolPathOnMapTests
         Assert.That(projector.SceneFingerprint(), Is.Not.EqualTo(before), "no longer a front implement");
     }
 
+    // Fork Extras › Map drawings off: the paths are drawn as planned, for the pivot, as official
+    // draws them; switching it draws a path already on the map again.
+    [Test]
+    public void Switched_off_the_paths_are_drawn_as_planned_for_the_pivot()
+    {
+        var (projector, state, config) = Make("front");
+        config.Tool.Offset = 0.5;
+        state.YouTurn.TurnPath = North();
+        state.Operation.LineEntryPath = North();
+        long on = projector.SceneFingerprint();
+        var whereItGoes = projector.BuildScene(1);
+        // Every point where the boom goes: 0.5 m east of the pivot's path and 4.7 m ahead (Sourcery on fork #577).
+        var boom = North().Select(p => (p.Easting + 0.5, p.Northing + Reach)).ToList();
+        AssertPath(whereItGoes.UTurnPath!, boom, "the U-turn, switched on");
+        AssertPath(whereItGoes.EntryPath!, boom, "the way onto a pass, switched on");
+
+        config.ForkExtras.Off = ForkExtra.MapDrawings;
+        Assert.That(projector.SceneFingerprint(), Is.Not.EqualTo(on), "the Scene is sent again when it is switched off");
+        var scene = projector.BuildScene(1);
+        Assert.That(scene.UTurnPath!.Select(p => (p.E, p.N)), Is.EqualTo(North().Select(p => (p.Easting, p.Northing))));
+        Assert.That(scene.EntryPath!.Select(p => (p.E, p.N)), Is.EqualTo(North().Select(p => (p.Easting, p.Northing))));
+
+        config.ForkExtras.Off = ForkExtra.None; // switched on again
+        Assert.That(projector.SceneFingerprint(), Is.EqualTo(on), "and when it is switched on again");
+        var again = projector.BuildScene(1);
+        AssertPath(again.UTurnPath!, boom, "the U-turn, switched on again");
+        AssertPath(again.EntryPath!, boom, "the way onto a pass, switched on again");
+    }
+
+    [Test]
+    public void Another_extra_switched_off_leaves_the_paths_where_the_implement_goes()
+    {
+        var (projector, state, config) = Make("front");
+        state.YouTurn.TurnPath = North();
+        state.Operation.LineEntryPath = North();
+
+        config.ForkExtras.Off = ForkExtra.FieldTools | ForkExtra.BugReport;
+        var boom = North().Select(p => (p.Easting, p.Northing + Reach)).ToList();
+        var scene = projector.BuildScene(1);
+        AssertPath(scene.UTurnPath!, boom, "the U-turn");
+        AssertPath(scene.EntryPath!, boom, "the way onto a pass");
+    }
+
+    // Every point of a path drawn, in order (Sourcery on fork #577: the first point alone was looked at).
+    internal static void AssertPath(IReadOnlyList<Vec2Dto> drawn, IReadOnlyList<(double E, double N)> expected, string what)
+    {
+        Assert.That(drawn, Has.Count.EqualTo(expected.Count), what + ": its points");
+        Assert.Multiple(() =>
+        {
+            for (int i = 0; i < expected.Count; i++)
+            {
+                Assert.That(drawn[i].E, Is.EqualTo(expected[i].E).Within(1e-9), $"{what}: point {i} east");
+                Assert.That(drawn[i].N, Is.EqualTo(expected[i].N).Within(1e-9), $"{what}: point {i} north");
+            }
+        });
+    }
+
     [Test]
     public void The_way_to_a_recorded_path_is_drawn_as_it_is()
     {

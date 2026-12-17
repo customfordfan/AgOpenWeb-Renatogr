@@ -163,6 +163,7 @@ public static class ToolProfileJsonService
                 PaintedArea = (int)store.Tool.PaintedArea,
                 PassesOverLowObstacles = store.Tool.PassesOverLowObstacles,
                 TrailingMaxAngle = store.Tool.TrailingMaxAngle,
+                SteerTrimInWork = store.Tool.SteerTrimInWork,
             },
             Sections = new SectionsDto
             {
@@ -201,6 +202,7 @@ public static class ToolProfileJsonService
                 Smoothing = store.Guidance.UTurnSmoothing,
                 GoAroundRadius = store.Guidance.GoAroundRadius,
                 GoAroundMargin = store.Guidance.GoAroundMargin,
+                MaxTurnLength = store.Guidance.MaxTurnLength,
             },
             Tram = new TramDto
             {
@@ -222,7 +224,8 @@ public static class ToolProfileJsonService
         // behavior as an unmodified store.
         store.Tool.Width = dto.Tool?.Width ?? 6.0;
         store.Tool.Overlap = dto.Tool?.Overlap ?? 0.0;
-        store.Tool.Offset = dto.Tool?.Offset ?? 0.0;
+        // Held to the settings page's range; a value that is no number is 0 (a file edited by hand: fork only).
+        store.Tool.Offset = VehicleToolLimits.Hold("tool.offset", dto.Tool?.Offset ?? 0.0, 0.0);
         store.Tool.Length = dto.Tool?.Length ?? 0.0;
         // Legacy AOG sign convention used negative TrailingHitchLength; canonicalize.
         store.Tool.TrailingHitchLength = Math.Abs(dto.Tool?.TrailingHitchLength ?? 2.5);
@@ -274,6 +277,8 @@ public static class ToolProfileJsonService
         store.Tool.PassesOverLowObstacles = dto.Tool?.PassesOverLowObstacles ?? false;
         // A trailed implement's largest angle to the tractor (fork only); missing = 0, no limit, as before it.
         store.Tool.TrailingMaxAngle = VehicleToolLimits.Hold("tool.trailingMaxAngle", dto.Tool?.TrailingMaxAngle ?? 0, 0);
+        // The steer angle it needs in work beside the tractor's zero (fork only); missing = 0, nothing added, as before it.
+        store.Tool.SteerTrimInWork = VehicleToolLimits.Hold("tool.steerTrimInWork", dto.Tool?.SteerTrimInWork ?? 0, 0);
         // Overlay saved colors onto the full MaxSections-length array so older
         // 16-color profiles keep palette defaults for sections 17–64.
         if (dto.Tool?.SectionColors != null && dto.Tool.SectionColors.Length > 0)
@@ -350,6 +355,7 @@ public static class ToolProfileJsonService
         store.Guidance.UTurnSmoothing = dto.YouTurn?.Smoothing ?? dg.UTurnSmoothing;
         store.Guidance.GoAroundRadius = GuidanceConfig.InRange(dto.YouTurn?.GoAroundRadius ?? dg.GoAroundRadius, dg.GoAroundRadius, GuidanceConfig.MinGoAroundRadius, GuidanceConfig.MaxGoAroundRadius);
         store.Guidance.GoAroundMargin = GuidanceConfig.InRange(dto.YouTurn?.GoAroundMargin ?? dg.GoAroundMargin, dg.GoAroundMargin, GuidanceConfig.MinGoAroundMargin, GuidanceConfig.MaxGoAroundMargin);
+        store.Guidance.MaxTurnLength = VehicleToolLimits.Hold("uturn.maxTurnLength", dto.YouTurn?.MaxTurnLength ?? dg.MaxTurnLength, dg.MaxTurnLength);
 
         store.Tram.TramWidth = dto.Tram?.Width ?? new TramConfig().TramWidth;
         store.Guidance.TramPasses = dto.Tram?.Passes ?? dg.TramPasses;
@@ -423,6 +429,8 @@ public static class ToolProfileJsonService
         public bool? PassesOverLowObstacles { get; set; }
         /// <summary>A trailed implement's largest angle to the tractor, degrees; fork only, 0 (no limit) when missing.</summary>
         public double? TrailingMaxAngle { get; set; }
+        /// <summary>The steer angle the implement needs in work beside the tractor's zero, degrees; fork only, 0 when missing.</summary>
+        public double? SteerTrimInWork { get; set; }
     }
 
     internal class SectionsDto
@@ -457,6 +465,7 @@ public static class ToolProfileJsonService
         public bool? NearCrop { get; set; }
         public int? Style { get; set; }
         public int? Smoothing { get; set; }
+        public double? MaxTurnLength { get; set; }
     }
 
     internal class TramDto

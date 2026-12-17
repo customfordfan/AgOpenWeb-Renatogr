@@ -299,6 +299,60 @@ public class BugReportOutboxTests
     }
 
     [Test]
+    public async Task AReportItsOwnServiceMayNotTake_IsNotSent_EvenOneQueuedBeforeTheCheck_AndLeavesTheOutbox()
+    {
+        // Fork only (Sourcery on fork #646): a report queued for the outbox's own service by a build that did not ask
+        // is asked before each try; one for another service is not.
+        var fork = new Uri("https://fork-reports.example/v1/reports");
+        const string Other = "bugreport_other_2026-10-20_090100.zip";
+        File.Copy(Path.Combine(_dir, Zip), Path.Combine(_dir, Other));
+        _outbox.Enqueue(Zip, Meta);
+        _outbox.Enqueue(Other, Meta, fork);
+        _svc.Replies.Enqueue(() => Reply(HttpStatusCode.Created, "{\"issue\":601,\"url\":\"u\"}"));
+        var asked = new List<string>();
+        var again = new BugReportOutbox(_dir, _svc, new Uri("https://reports.example/v1/reports"), () => _now,
+            whyNotToOwnService: zip => { asked.Add(Path.GetFileName(zip)); return "Not for this service."; });
+        var results = await again.SendDueAsync();
+        Assert.That(_svc.Urls, Is.EqualTo(new[] { fork }), "only the report for the other service went");
+        Assert.That(asked, Is.EqualTo(new[] { Zip }));
+        var refused = results.Single(r => r.Zip == Zip).Result;
+        Assert.That(refused.Outcome, Is.EqualTo(BugReportOutcome.Rejected));
+        Assert.That(refused.Message, Is.EqualTo("Not for this service."));
+        Assert.That(again.Pending, Is.Zero);
+        Assert.That(File.Exists(Path.Combine(_dir, Zip)), Is.True, "the reporter's zip is left");
+    }
+
+    [Test]
+    public void AReportLargerThanTheServiceTakes_IsRefusedBeforeItIsQueued()
+    {
+        // Sourcery on fork #646: sent, it went up whole over a mobile link and the service turned it away (official same)
+        const string Big = "bugreport_big_2026-10-20_090200.zip";
+        using (var f = new FileStream(Path.Combine(_dir, Big), FileMode.CreateNew)) f.SetLength(BugReportOutbox.MaxSentBytes + 1);
+        var ex = Assert.Throws<InvalidDataException>(() => _outbox.Enqueue(Big, Meta));
+        Assert.That(ex!.Message, Does.Contain("50 MB at most"));
+        Assert.That(_outbox.Pending, Is.Zero);
+        using (var f = new FileStream(Path.Combine(_dir, Big), FileMode.Open)) f.SetLength(0);
+    }
+
+    [Test]
+    public void AReportTheEmailTakesPastWhatTheServiceTakes_IsRefused()
+    {
+        // Sourcery on fork #646: measured only before the email was written into it, a report just under the limit with
+        // a long email that does not pack went past it
+        const string Near = "bugreport_near_2026-10-20_090300.zip";
+        using (var f = new FileStream(Path.Combine(_dir, Near), FileMode.CreateNew))
+        using (var zip = new ZipArchive(f, ZipArchiveMode.Create))
+        using (var e = zip.CreateEntry("system_info.txt", CompressionLevel.NoCompression).Open())
+            e.Write(new byte[BugReportOutbox.MaxSentBytes - 8 * 1024]);
+        var rnd = new Random(5);
+        var email = new string(Enumerable.Range(0, 64 * 1024).Select(_ => (char)('a' + rnd.Next(26))).ToArray()) + "@example.org";
+        var ex = Assert.Throws<InvalidDataException>(() => _outbox.Enqueue(Near, Meta with { Email = email }));
+        Assert.That(ex!.Message, Does.Contain("50 MB at most"));
+        Assert.That(_outbox.Pending, Is.Zero);
+        File.Delete(Path.Combine(_dir, Near));
+    }
+
+    [Test]
     public void Enqueue_OnlyTakesAZipInTheReportsFolder()
     {
         Assert.Throws<FileNotFoundException>(() => _outbox.Enqueue("../" + Zip, Meta));

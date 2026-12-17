@@ -194,11 +194,13 @@ const Sounds = (() => {
       a.muted = true;
       a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => { a.muted = false; });
     }
-    window.removeEventListener('pointerdown', unlock);
-    window.removeEventListener('keydown', unlock);
+    window.removeEventListener('pointerdown', unlock, true);
+    window.removeEventListener('keydown', unlock, true);
   }
-  window.addEventListener('pointerdown', unlock, { passive: true });
-  window.addEventListener('keydown', unlock);
+  // Heard on the way down (capture): a button that stops its event (a web card's ＋, the web cards' nav button) kept
+  // the first tap from reaching the window, and the first alert after it was silent (Sourcery on fork #42).
+  window.addEventListener('pointerdown', unlock, { capture: true, passive: true });
+  window.addEventListener('keydown', unlock, true);
 
   return {
     play(id) {
@@ -340,7 +342,8 @@ function glInfo() {
 // Whether this browser draws the map on the CPU: CanvasKit with no WebGL context, or a renderer that is a CPU (the
 // same names as ClientDiagnostics.Software on the host). Asked once. Such a screen keeps the painted area a
 // plain colour (map-layers.js): a texture is two more lookups for every pixel, nothing on a GPU, a fifth of the frame
-// rate on SwiftShader with the painted area filling the screen.
+// rate on SwiftShader with the painted area filling the screen; and keeps its bilinear edge (drawCoverageSharpSk): a
+// shader over every painted pixel is nothing on a GPU and costs a CPU frames.
 let _drawnByCpu;
 function drawnByCpu() {
   if (_drawnByCpu !== undefined) return _drawnByCpu;

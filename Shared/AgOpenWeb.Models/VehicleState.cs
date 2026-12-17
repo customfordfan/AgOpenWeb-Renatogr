@@ -62,6 +62,12 @@ public struct VehicleState
     /// </summary>
     public bool RollValid;
 
+    /// <summary>
+    /// <see cref="Roll"/> as the sentence sent it, before Invert roll and Roll zero (fork only): Zero Roll takes the zero
+    /// from it, so a roll calibrated with the settings before a change is never added to the zero again.
+    /// </summary>
+    public double RollSent;
+
     /// <summary>Pitch angle in degrees (positive = nose up)</summary>
     public double Pitch;
 

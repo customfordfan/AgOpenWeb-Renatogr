@@ -16,7 +16,7 @@ namespace AgOpenWeb.Services.Headland;
 /// </summary>
 public static class HeadlandSegmentFileService
 {
-    private const string FileName = "HeadlandSegments.json";
+    internal const string FileName = "HeadlandSegments.json";
 
     private static readonly JsonSerializerOptions _options = new()
     {

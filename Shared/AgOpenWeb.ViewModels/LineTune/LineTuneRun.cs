@@ -114,8 +114,8 @@ public sealed class LineTuneLevel
 /// <para>On a tractor (17 and 18 Nov 2026, 3 to 6 km/h): no value starts while the tractor is
 /// still on its way to the line, however early Start was pressed (<see cref="JoinNearM"/>,
 /// <see cref="JoinHoldS"/>; a value put in while AutoSteer was still joining the line was blamed
-/// for it), every wait is as long in metres at any speed (<see cref="TimeFactor"/>; in seconds,
-/// nothing came back in time at walking pace), the speed is a mean of <see cref="SpeedMeanS"/>
+/// for it), every wait for the guidance is as long in metres at any speed (<see cref="TimeFactor"/>;
+/// in seconds, nothing came back in time at walking pace; <see cref="AfterTurnS"/> is not one), the speed is a mean of <see cref="SpeedMeanS"/>
 /// (one reading dropped a value), and the calm value after a cut has only to stop the swing,
 /// not reach the line. A tractor with slack in its steering rests a few centimetres from where
 /// it was before a move: when the time is up and it rests steady near the line, the move
@@ -151,8 +151,8 @@ public sealed class LineTuneRun : ILineTuneSession
     /// on the line in 3 s, was cut for going 15 cm past a line it was 10 cm short of.</summary>
     public const double JoinHoldS = 4.0;
     /// <summary>Seconds the operator's own values have to hold the line once the tractor has
-    /// reached it (<see cref="JoinNearM"/>), before a value starts: the first one, and after
-    /// every interruption. Longer, the value starts all the same and is judged for it: values
+    /// reached it (<see cref="JoinNearM"/>), and in a row while it stays there, before a value
+    /// starts: the first one, and after every interruption. Longer, the value starts all the same and is judged for it: values
     /// that swing about a line are what the run is for.</summary>
     public const double JoinTimeoutS = 30.0;
     /// <summary>The operator's own values took the tractor this far (m) out on one side of the line,
@@ -219,8 +219,15 @@ public sealed class LineTuneRun : ILineTuneSession
     public const double RoomMarginM = 15.0;
     /// <summary>A value is dropped when the headland is nearer than this.</summary>
     public const double RoomStopM = 10.0;
-    /// <summary>Seconds after a turn before a value starts (the pass moves on as the turn ends).</summary>
+    /// <summary>Seconds after a turn before a value starts (the pass moves on as the turn ends).
+    /// Not stretched with the speed as the waits for the guidance are: it is for the pass to
+    /// change, and the join wait after it (<see cref="JoinHoldS"/>, stretched) is the guidance's.</summary>
     public const double AfterTurnS = 3.0;
+    /// <summary>Readings further apart than this (s) leave a gap a rest is not seen through: the
+    /// hold of a move starts again after it, and a rest the time-up looks at must have none (a
+    /// gap as long as the hold left one reading, taken for a rest; Sourcery on fork #284). The
+    /// GPS-lost check takes AutoSteer off after as long without a fix.</summary>
+    public const double MaxReadingGapS = 1.0;
     /// <summary>Seconds a requested move may take to show in the cycle.</summary>
     public const double NudgeTimeoutS = 1.5;
     /// <summary>With Stanley, a chosen value going further past the line than this share of the move gets heading gain trials.</summary>
@@ -260,8 +267,12 @@ public sealed class LineTuneRun : ILineTuneSession
     public string Description { get; private set; } = "";
     /// <summary>The outcome, for the page ("" until there is one).</summary>
     public string ResultText { get; private set; } = "";
-    /// <summary>Every value tried, one line each.</summary>
-    public string Measurements => BuildMeasurements();
+    /// <summary>Every value tried, one line each. Made again by the run's own thread (the host loop) each time
+    /// <see cref="Levels"/> changes and read whole: the web server's status frame reads it from the broadcaster's
+    /// thread, and made there from the list it enumerated the list while a value was added to it (Sourcery on the
+    /// review copy of official #805).</summary>
+    public string Measurements => _measurements;
+    private volatile string _measurements = "";
     /// <summary>The values tried, in order.</summary>
     public List<LineTuneLevel> Levels { get; } = new();
     /// <summary>The value being tried when the run ended, not in <see cref="Levels"/> (its moves so far); null between values.</summary>
@@ -382,6 +393,7 @@ public sealed class LineTuneRun : ILineTuneSession
     public void Start()
     {
         Levels.Clear();
+        _measurements = "";
         _byIndex.Clear();
         Found = null;
         ResultText = "";
@@ -671,20 +683,18 @@ public sealed class LineTuneRun : ILineTuneSession
             if (_joinTurns >= JoinSwingTurns)
                 return Join.Swings;
         }
-        if (double.IsNaN(_nearSince))
-        {
-            if (Math.Abs(s.Xte) > JoinNearM)
-                return Join.Wait;
-            _nearSince = s.TimeS;
-        }
-        if (s.TimeS - _nearSince <= JoinTimeoutS * TimeFactor)
-            return Join.Wait;
         if (Math.Abs(s.Xte) > JoinNearM)
         {
-            // Away again, without a swing: it has to reach the line anew.
+            // Not at the line (yet, or away again without a swing): the time at it starts anew
+            // when it is back. Kept running while it was away, a tractor at the line for 10 s,
+            // away for 20 and back had its 30 s at once (Sourcery on fork #284).
             _nearSince = double.NaN;
             return Join.Wait;
         }
+        if (double.IsNaN(_nearSince))
+            _nearSince = s.TimeS;
+        if (s.TimeS - _nearSince <= JoinTimeoutS * TimeFactor)
+            return Join.Wait;
         Note(string.Create(Inv, $"Your own values did not hold the line in {JoinTimeoutS * TimeFactor:0} s at it ({Math.Abs(s.Xte):0.00} m from it now): the value starts all the same."));
         return Join.Held;
     }
@@ -886,6 +896,8 @@ public sealed class LineTuneRun : ILineTuneSession
             return;
         }
         double hold = HoldS * TimeFactor;
+        if (_move.Count > 0 && s.TimeS - _move[^1].T > MaxReadingGapS)
+            _lastOut = s.TimeS;            // not seen in the gap: the hold starts again
         _move.Add((s.TimeS, s.Xte));
         if (_risen && s.TimeS - _lastOut >= hold)
         {
@@ -903,11 +915,25 @@ public sealed class LineTuneRun : ILineTuneSession
         // a rest; by now a swing has crossed that rest and is counted.
         double since = s.TimeS - hold;
         int from = _move.FindIndex(m => m.T >= since);
-        if (_move[0].T <= since && IsSteady(_move, from, band, out double rest)
+        if (_move[0].T <= since && SeenThroughout(_move, from, since) && IsSteady(_move, from, band, out double rest)
             && Math.Abs(rest - _baseline) <= SteadyMaxM)
             Finish(s, settled: true, cut: false, rest);
         else
             Finish(s, settled: false, cut: false);
+    }
+
+    /// <summary>The readings from <paramref name="from"/> on, the last one before them and the
+    /// start of the window (<paramref name="since"/>) included, are no more than
+    /// <see cref="MaxReadingGapS"/> apart: the window was seen all through.</summary>
+    private static bool SeenThroughout(List<(double T, double E)> w, int from, double since)
+    {
+        if (from < 0)
+            return false;
+        double before = from > 0 ? w[from - 1].T : since;
+        for (int i = from; i < w.Count; before = w[i].T, i++)
+            if (w[i].T - before > MaxReadingGapS)
+                return false;
+        return true;
     }
 
     /// <summary>The move so far (<see cref="_move"/>) measured against a line at
@@ -1012,6 +1038,7 @@ public sealed class LineTuneRun : ILineTuneSession
     {
         var level = _level!;
         Levels.Add(level);
+        _measurements = BuildMeasurements();
         if (level.Failure != null)
             Note(string.Create(Inv, $"{NameOf(level)} {level.Value:0.0#}: {level.Failure}."));
         if (!level.HeadingTrial)
@@ -1165,7 +1192,7 @@ public sealed class LineTuneRun : ILineTuneSession
             // Another heading trial only while the last one helped and it still goes past the line.
             var last = Levels[^1];
             var basis = Levels.First(l => !l.HeadingTrial && l.Gains == Found);
-            if (_headingTrial + 1 < HeadingTrials.Length && last.Good(StepM)
+            if (_headingTrial + 1 < HeadingTrials.Length && Usable(last, basis)
                 && last.OvershootM < basis.OvershootM && last.OvershootM > HeadingTrialShare * StepM
                 && _operator.StanleyHeadingGain * HeadingTrials[_headingTrial + 1] <= MaxHeadingGain)
             {
@@ -1251,9 +1278,14 @@ public sealed class LineTuneRun : ILineTuneSession
             // Heading trials: the one going least past the line, if it is not slower.
             var chosen = Found!;
             var basis = Levels.First(l => !l.HeadingTrial && l.Gains == chosen);
-            var better = Levels.Where(l => l.HeadingTrial && l.Good(StepM)
-                    && l.OvershootM < basis.OvershootM && l.SettleS <= basis.SettleS * ChoiceShare + ChoiceSlackS)
-                .OrderBy(l => l.OvershootM).FirstOrDefault();
+            // After a value that only came back (no good one), a trial is better for going
+            // clearly less far past the line, as that value was chosen; a good trial first.
+            bool basisGood = basis.Good(StepM);
+            var better = Levels.Where(l => l.HeadingTrial && Usable(l, basis)
+                    && (basisGood
+                        ? l.OvershootM < basis.OvershootM && l.SettleS <= basis.SettleS * ChoiceShare + ChoiceSlackS
+                        : l.Good(StepM) || l.OvershootM < basis.OvershootM - LeastPastSlackM))
+                .OrderBy(l => l.Good(StepM) ? 0 : 1).ThenBy(l => l.OvershootM).FirstOrDefault();
             if (better != null)
                 Found = better.Gains;
             Done();
@@ -1270,8 +1302,12 @@ public sealed class LineTuneRun : ILineTuneSession
         if (goods.Count == 0 && cameBack.Count > 0)
         {
             double least = cameBack.Min(l => l.OvershootM);
-            Found = cameBack.Where(l => l.OvershootM <= least + LeastPastSlackM).OrderBy(l => l.SettleS).First().Gains;
-            Done();
+            var fallback = cameBack.Where(l => l.OvershootM <= least + LeastPastSlackM).OrderBy(l => l.SettleS).First();
+            Found = fallback.Gains;
+            // With Stanley, going past the line is what Overshoot Reduction is for: it is tried
+            // on that value too, as on a good one (it was not: Sourcery on fork #284).
+            if (!StartHeadingTrials(fallback))
+                Done();
             return;
         }
         if (goods.Count == 0)
@@ -1288,18 +1324,28 @@ public sealed class LineTuneRun : ILineTuneSession
         double quickest = goods.Min(kv => kv.Value.SettleS);
         var pick = goods.First(kv => kv.Value.SettleS <= quickest * ChoiceShare + ChoiceSlackS);
         Found = pick.Value.Gains;
-
-        if (Stanley && pick.Value.OvershootM > HeadingTrialShare * StepM && Levels.Count < MaxLevels
-            && _operator.StanleyHeadingGain * HeadingTrials[0] <= MaxHeadingGain)
-        {
-            _headingTrial = 0;
-            Stage = LineTuneStage.Waiting;
-            _joinStart = double.NaN;
-            Description = "Now the overshoot reduction.";
-            return;
-        }
-        Done();
+        if (!StartHeadingTrials(pick.Value))
+            Done();
     }
+
+    /// <summary>With Stanley, a chosen value that goes past the line is tried with more heading
+    /// gain (Overshoot Reduction); false when there is nothing to try.</summary>
+    private bool StartHeadingTrials(LineTuneLevel chosen)
+    {
+        if (!Stanley || chosen.OvershootM <= HeadingTrialShare * StepM || Levels.Count >= MaxLevels
+            || _operator.StanleyHeadingGain * HeadingTrials[0] > MaxHeadingGain)
+            return false;
+        _headingTrial = 0;
+        Stage = LineTuneStage.Waiting;
+        _joinStart = double.NaN;
+        Description = "Now the overshoot reduction.";
+        return true;
+    }
+
+    /// <summary>A heading trial counts as its value was chosen: good after a good value, back on
+    /// the line both ways after one that only came back.</summary>
+    private bool Usable(LineTuneLevel trial, LineTuneLevel basis) =>
+        basis.Good(StepM) ? trial.Good(StepM) : trial.CameBack;
 
     private void Done()
     {
@@ -1323,7 +1369,7 @@ public sealed class LineTuneRun : ILineTuneSession
         if (!level.Good(StepM))
             sb.Append(string.Create(Inv,
                 $" No value tried came back without going more than {GoodOvershootShare * StepM * 100:0} cm past the line; this one went past it the least. ")
-                + "A calmer value does not cure that: look for slack in the steering (play at the wheels or at the wheel angle sensor, a Minimum To Move that is too low).");
+                + NotCleanAdvice);
         // The speed is part of the answer: the look-ahead grows little with it, the steering's
         // delay does not shrink at all, so a value found slow goes past the line when driven fast.
         sb.Append(" If you work faster than that, measure again at that speed: a value found slower can swing there.");
@@ -1337,6 +1383,12 @@ public sealed class LineTuneRun : ILineTuneSession
     /// <summary>What to do when no value holds the line: the wheels' own loop is the wizard's job,
     /// and only if it is the wheels (the run can't tell; it said "first" to an operator who had just done it).</summary>
     private const string WheelsAdvice = "If the wheels themselves swing or answer late, tune them in the Steer Wizard (Tune steering).";
+
+    /// <summary>Why no value came back cleanly, as a possibility: the run sees that every value
+    /// went past the line, not why. It said slack for certain, and a steering that answers late
+    /// was sent looking for play (Sourcery on fork #284).</summary>
+    internal const string NotCleanAdvice = "That may be slack in the steering (play at the wheels or at the wheel angle sensor, a Minimum To Move that is too low). "
+        + WheelsAdvice;
 
     /// <summary>A steady offset from the line in every settled stretch: not the gains' job.</summary>
     private string? OffsetAdvice()
