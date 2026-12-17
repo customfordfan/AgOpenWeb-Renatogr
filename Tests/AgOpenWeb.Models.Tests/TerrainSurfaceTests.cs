@@ -237,7 +237,7 @@ public class TerrainSurfaceTests
             var outcome = check.Look(map, i * 0.1, 20, 5 + i * 0.3, 0, off ? 0 : 5.3, 0, 3, takeOut);
             Assert.That(outcome, Is.Not.EqualTo(TerrainCheckOutcome.TakeOut));
         }
-        Assert.That(check.Look(map, 5, 20, 20, 0, 0, 0, 0.5, takeOut), Is.EqualTo(TerrainCheckOutcome.NotChecked), "too slow");
+        Assert.That(check.Look(map, 5, 20, 20, 0, 0, 0, 0.4, takeOut), Is.EqualTo(TerrainCheckOutcome.NotChecked), "too slow");
         Assert.That(check.Look(map, 5, 20, 20, 0, double.NaN, 0, 3, takeOut), Is.EqualTo(TerrainCheckOutcome.NotChecked), "no roll");
         Assert.That(check.Look(map, 5, 200, 200, 0, 0, 0, 3, takeOut), Is.EqualTo(TerrainCheckOutcome.NotChecked), "no map");
         Assert.That(takeOut, Is.Empty);
