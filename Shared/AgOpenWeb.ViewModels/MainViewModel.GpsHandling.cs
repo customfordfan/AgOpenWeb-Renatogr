@@ -250,14 +250,15 @@ public partial class MainViewModel
         }
     }
 
-    private DateTime _lastAutoTrackTime = DateTime.MinValue;
+    private DateTime _lastAutoTrackTime = DateTime.UnixEpoch; // MinValue: a first pick is wanted
     private const double AUTO_TRACK_INTERVAL_SECONDS = 1.0; // AgOpenGPS autoTrack3SecTimer (1 s loop)
 
     /// <summary>
     /// Auto Track, as AgOpenGPS (Position.designer.cs + CTrack.FindClosestRefTrack):
     /// while AutoSteer is off and a track is active, every second switch to the closest
-    /// visible, heading-aligned track. With no active track it does nothing, so turning
-    /// a track off sticks. It used to pick a track only when none was active and then
+    /// visible, heading-aligned track. With no active track it picks one only when its button
+    /// has just turned it on (a field just opened, no line chosen yet; fork only), so turning
+    /// a track off later sticks. It used to pick a track only when none was active and then
     /// never switch (#111).
     /// </summary>
     internal void UpdateAutoTrackSelection(AgOpenWeb.Models.Position position)
@@ -265,11 +266,10 @@ public partial class MainViewModel
         if (!IsAutoTrackEnabled || IsAutoSteerEngaged)
             return;
 
-        if (SelectedTrack == null)
+        if (SelectedTrack == null && _lastAutoTrackTime != DateTime.MinValue)
             return;
-
         var tracks = State.Field.Tracks;
-        if (tracks.Count < 2)
+        if (tracks.Count < (SelectedTrack == null ? 1 : 2))
             return;
 
         var now = DateTime.UtcNow;
@@ -282,11 +282,10 @@ public partial class MainViewModel
 
         var closest = Services.Track.AutoTrackSelectionService.FindClosestTrack(
             tracks, vehiclePos, headingRadians);
-
-        if (closest != null && !ReferenceEquals(closest, SelectedTrack))
-        {
+        if (closest == null && SelectedTrack == null)
+            _lastAutoTrackTime = DateTime.MinValue; // no line lies the way the tractor faces yet
+        else if (closest != null && !ReferenceEquals(closest, SelectedTrack))
             SelectedTrack = closest;
-        }
     }
 
     private bool _autoCoverageBoundsInitialized;
