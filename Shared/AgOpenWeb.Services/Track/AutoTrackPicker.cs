@@ -51,6 +51,8 @@ public sealed class AutoTrackPicker
     public const double SearchIntervalS = 0.5;
     /// <summary>How much (m of score) the line last engaged is preferred over the others, until another is engaged or picked.</summary>
     public const double LastEngagedBonusM = 0.5;
+    /// <summary>How many degrees closer the line last engaged shows its heading to the tractor than it is (the heading gate only).</summary>
+    public const double LastEngagedHeadingBonusRad = 3.0 * Math.PI / 180.0;
 
     private readonly Func<double> _seconds;
     private TrackModel? _pending;
@@ -120,8 +122,9 @@ public sealed class AutoTrackPicker
             var t = tracks[i];
             bool isSelected = ReferenceEquals(t, selected);
             if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
+            double headingBonus = ReferenceEquals(t, _lastEngaged) ? LastEngagedHeadingBonusRad : 0;
             if (!Score(t, pivot, headingRad, isSelected, widthMinusOverlap, toolOffset, nudgeOf(t),
-                    out double score, out double diff, lookAheadM))
+                    out double score, out double diff, lookAheadM, headingBonus))
             {
                 if (isSelected) curDiff = diff;
                 continue;
@@ -175,7 +178,8 @@ public sealed class AutoTrackPicker
         {
             var t = tracks[i];
             if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
-            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _, lookAheadM)
+            double headingBonus = ReferenceEquals(t, _lastEngaged) ? LastEngagedHeadingBonusRad : 0;
+            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _, lookAheadM, headingBonus)
                 && (score -= ReferenceEquals(t, _lastEngaged) ? LastEngagedBonusM : 0) < bestScore)
             {
                 bestScore = score;
@@ -209,7 +213,7 @@ public sealed class AutoTrackPicker
     /// </summary>
     public static bool Score(TrackModel track, Vec2 pivot, double headingRad, bool isSelected,
         double widthMinusOverlap, double toolOffset, double nudge, out double score, out double diff,
-        double lookAheadM = 0)
+        double lookAheadM = 0, double headingBonusRad = 0)
     {
         score = double.MaxValue;
         diff = Math.PI;
@@ -271,7 +275,8 @@ public sealed class AutoTrackPicker
         // The angle between the tractor and the track either way (0 to ½π).
         double raw = Math.Abs(Math.IEEERemainder(headingRad - trackHeading, 2 * Math.PI));
         diff = Math.Min(raw, Math.PI - raw);
-        if (diff > HeadingGateRad) return false;
+        // The line last engaged is held to the gate a few degrees wider (headingBonusRad).
+        if (diff - headingBonusRad > HeadingGateRad) return false;
 
         if (track.IsClosed && widthMinusOverlap > TrackPassPosition.MinWidth)
         {
