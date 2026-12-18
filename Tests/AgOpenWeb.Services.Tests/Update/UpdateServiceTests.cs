@@ -223,7 +223,7 @@ public class UpdateServiceTests
     }
 
     [Test]
-    public async Task On_Android_the_new_app_files_address_is_opened_in_the_browser_and_nothing_is_downloaded_by_the_app()
+    public async Task On_Android_the_release_page_is_opened_in_the_browser_and_nothing_is_downloaded_by_the_app()
     {
         var (svc, opened) = MakeAndroid();
         Assert.That(svc.IsSupported, Is.True);
@@ -231,7 +231,7 @@ public class UpdateServiceTests
         Assert.That(svc.Status.Channels[0].Relation, Is.EqualTo(UpdateRelation.Newer));
         Assert.That(svc.Install(UpdateChannel.Beta), Is.EqualTo(""));
         await Until(() => opened.Count > 0);
-        Assert.That(opened, Is.EqualTo(new[] { "https://example.test/a.apk" }));
+        Assert.That(opened, Is.EqualTo(new[] { "https://github.com/o/r/releases/tag/beta" }));
         await Until(() => svc.Status.Message.Contains("Install"));
         Assert.That(svc.Status.State, Is.EqualTo(UpdateStatus.Installing));
         Assert.That(Directory.Exists(Path.Combine(_dir, "work")), Is.False, "the app saved no file");
