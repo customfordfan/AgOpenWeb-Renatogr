@@ -49,8 +49,8 @@ public sealed class AutoTrackPicker
     /// <summary>A closed track is a candidate within this many pass widths of its first lap's centre.</summary>
     public const double ClosedTrackReachPasses = 1.5;
 
-    /// <summary>How often (s) the search looks for a line while the tractor is not on one.</summary>
-    public const double SearchIntervalS = 1.5;
+    /// <summary>How often (s) the search looks for a line while the tractor is not on one (every half second).</summary>
+    public const double SearchIntervalS = 0.5;
     /// <summary>How much (m of score) the line last engaged is preferred over the others, until another is engaged or picked.</summary>
     public const double LastEngagedBonusM = 0.5;
 

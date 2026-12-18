@@ -257,7 +257,7 @@ public partial class MainViewModel
     /// off and a track is active, the visible track whose heading and nearest pass fit the tractor best, the one in
     /// use kept unless another is clearly better (<see cref="Services.Track.AutoTrackPicker"/>; the boundary curve
     /// only on its first laps). With no active track it does nothing, so turning a track off sticks (#111), unless
-    /// its button has just turned it on: then it picks the best fit at once (a field just opened; fork only), every 1.5 s.
+    /// its button has just turned it on: then it picks the best fit at once (a field just opened; fork only), every 0.5 s.
     /// </summary>
     internal void UpdateAutoTrackSelection(AgOpenWeb.Models.Position position)
     {

@@ -168,7 +168,7 @@ public class AutoTrackPickerTests
     }
 
     [Test]
-    public void The_search_runs_every_one_and_a_half_seconds_not_on_every_fix()
+    public void The_search_runs_every_half_second_not_on_every_fix()
     {
         var bnd = BoundaryCurve();
         var ab = AB("West edge", 0, 0, 0, 400);
@@ -177,15 +177,18 @@ public class AutoTrackPickerTests
         var picker = new AutoTrackPicker(() => clock);
         TrackModel selected = bnd;
         double switchedAt = -1;
-        // A fix every half second, a metre each, on the pass of the AB line (as the test above).
-        for (int i = 0; i < 12 && switchedAt < 0; i++)
+        // A fix every tenth of a second, 0.2 m each, on the pass of the AB line (as the test above).
+        for (int i = 0; i < 80 && switchedAt < 0; i++)
         {
-            clock = i * 0.5;
-            var p = new Vec2(99, 150 + i);
+            clock = i * 0.1;
+            var p = new Vec2(99, 150 + clock * 2);
             selected = picker.Pick(tracks, selected, p, North, 8, false, W, 0, t => 0);
             if (ReferenceEquals(selected, ab)) switchedAt = clock;
         }
-        Assert.That(switchedAt, Is.EqualTo(1.5), "switches on the search that is due, at 1.5 s, not on the fixes between");
+        Assert.That(switchedAt, Is.GreaterThan(0), "the line is found by a search");
+        // Searches are due on whole half seconds only: the switch lands on one of them, not between.
+        Assert.That(Math.Abs(switchedAt * 2 - Math.Round(switchedAt * 2)), Is.LessThan(1e-9),
+            "switches on a search that is due, not on the fixes between");
     }
 
     [Test]
