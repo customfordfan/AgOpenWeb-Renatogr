@@ -983,7 +983,7 @@ public class AutoSteerService : IAutoSteerService
 
     public void SetSectionBits(ulong sectionBits) => _state.SectionStates = sectionBits;
 
-    // How fast the implement's tips go, in tenths of m/s as PGN 229 carries them (bytes 13 and 14): the left
+    // How fast the implement's tips go, in tenths of m/s as PGN 229 carries them (bytes 13 and 14; fork only): the left
     // tip (the left edge of section 1) in the low byte, the right tip (the right edge of the last section) in the high
     // byte. Written by the control tick in one write and read once, so a PGN 229 built on another thread (the GPS
     // cycle's loopback copy) never pairs one tick's left tip with another's right. Kept out of _state: a receiver's

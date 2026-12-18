@@ -287,7 +287,7 @@ public static class PgnBuilder
         // The implement's left and right tips' speed in m/s * 10, as AgOpenGPS (Sections.Designer.cs: tool.farLeftSpeed,
         // farRightSpeed, set by the control tick's ToolTipSpeeds), for a rate controller's turn compensation. They were the
         // tractor's speed in km/h * 10 in both, PGN 239's byte: the same on both sides in a bend, and 3.6 times AgOpenGPS's
-        // figure (#1094). The pair the tick wrote in one go: the left tip in the low byte, the right in the high one.
+        // figure (fork only). The pair the tick wrote in one go: the left tip in the low byte, the right in the high one.
         buf[13] = (byte)(toolTipSpeedTenths & 0xFF);
         buf[14] = (byte)(toolTipSpeedTenths >> 8);
 

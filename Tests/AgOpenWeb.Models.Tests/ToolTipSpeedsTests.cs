@@ -118,7 +118,7 @@ public class ToolTipSpeedsTests
         for (int i = 0; i <= 300; i++)
             Place(tips, new Vec2(0, Kmh8 * i / 100.0), 0, Kmh8, i / 100.0);
 
-        // a plough changing side as the tractor slows to 4 km/h: the speeds before are told until the first sample
+        // the tool offset changed as the tractor slows to 4 km/h: the speeds before are told until the first sample
         // after the move, a tenth of a second on, which is the speed
         const double kmh4 = 4 / 3.6;
         for (int i = 301; i <= 311; i++)
@@ -135,8 +135,8 @@ public class ToolTipSpeedsTests
     public void A_sample_is_taken_each_tenth_of_a_second_whatever_the_rate_it_is_asked_at()
     {
         // speeding up from 1 to 3 m/s over 3 s, each sample another speed: samples taken more often, or put off by a
-        // look, tell another speed than samples a tenth of a second apart (Sourcery on fork #689: a steady bend comes to
-        // the same speed whatever the samples)
+        // look, tell another speed than samples a tenth of a second apart (a steady bend comes to the same speed whatever
+        // the samples)
         var often = SpeedingUp(perSecond: 100, out int changes, out int offTheTenth);
         var fixRate = SpeedingUp(perSecond: 10, out _, out _);
 
@@ -188,7 +188,7 @@ public class ToolTipSpeedsTests
         for (int i = 0; i <= 300; i++)
             Place(tips, new Vec2(0, Kmh8 * i / 100.0), 0, Kmh8, i / 100.0);
 
-        // a plough changing side, or the section widths changed: both tips 1.5 m right of where they were, the tractor
+        // the tool offset or the section widths changed: both tips 1.5 m right of where they were, the tractor
         // going on straight
         for (int i = 301; i <= 400; i++)
         {
