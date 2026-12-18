@@ -21,7 +21,7 @@ namespace AgOpenWeb.Services.Tests.Pipeline;
 /// PGN 229's bytes 13 and 14 (Lspeed, Rspeed) carry the implement's left and right tips' speed in tenths of m/s, as
 /// AgOpenGPS (<c>Sections.Designer.cs</c>: <c>tool.farLeftSpeed</c>, <c>farRightSpeed</c>), for a rate controller's turn
 /// compensation. AgOpenWeb sent the tractor's speed in km/h × 10 in both: the same on both sides in a bend, and 3.6
-/// times AgOpenGPS's figure (a tester's turn compensation, Telegram, 16 Dec 2026). Fork only. The rule itself:
+/// times AgOpenGPS's figure (a tester's turn compensation, #1094). The rule itself:
 /// <c>ToolTipSpeedsTests</c> (Models).
 /// </summary>
 [TestFixture]
