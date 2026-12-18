@@ -864,7 +864,8 @@ public static partial class RemoteServerWiring
                         dataQualityReport: vm.DataQualityReport(),
                         handTestsReport: services.GetService<AgOpenWeb.Services.HandTests.HandTestService>()?.Report(),
                         calibrationsReport: services.GetService<AgOpenWeb.Services.Calibration.CalibrationHistoryService>()?.Report(),
-                        implementGpsCsv: services.GetService<AgOpenWeb.Services.Implement.ImplementGpsService>()?.RecentCsv());
+                        implementGpsCsv: services.GetService<AgOpenWeb.Services.Implement.ImplementGpsService>()?.RecentCsv(),
+                        controlLoop: services.GetService<AgOpenWeb.Services.Interfaces.ISteerMachineLoopService>());
                 }
                 catch (Exception ex) { state.BugReportStatus = "Error: " + ex.Message; return; }
                 var job = ActiveJobForDump(services, state);

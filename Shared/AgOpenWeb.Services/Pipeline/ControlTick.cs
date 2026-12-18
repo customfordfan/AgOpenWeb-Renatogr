@@ -49,7 +49,9 @@ namespace AgOpenWeb.Services.Pipeline;
 /// <para><b>What other threads read of what it writes:</b> the tool position (the host loop's
 /// render pull, the GPS cycle, the web projector) behind a seqlock; the section states and bits
 /// (the host loop, the GPS cycle's snapshot, the web projector) as they are; the coverage map
-/// (the web broadcaster, the save, the projector) under the coverage lock.</para>
+/// (the web broadcaster, the save, the projector) under the coverage lock; the implement's tips'
+/// speeds for PGN 229 (the GPS cycle's loopback copy) as one packed value in one volatile write
+/// (<see cref="IAutoSteerService.SetToolTipSpeeds"/>).</para>
 ///
 /// <para><b>For a real-time loop</b> (Linux PREEMPT_RT, a later change): what the tick waits on,
 /// allocates or calls into, as of this move. A real-time thread that takes a lock a normal thread
@@ -84,7 +86,7 @@ public sealed class ControlTick
     private readonly IAutoSteerService _autoSteerService;
     private readonly IPositionEstimator? _positionEstimator;
     private readonly Implement.ImplementSectionHeading? _implementHeading;
-    // The implement's two tips' speed for PGN 229: the tick's own, one tick at a time.
+    // The implement's two tips' speed for PGN 229 (fork only): the tick's own, one tick at a time.
     private readonly ToolTipSpeeds _tipSpeeds = new();
 
     /// <param name="implementHeading">A trailed implement's sections placed where its own GPS puts it (fork only; none:
@@ -173,7 +175,7 @@ public sealed class ControlTick
         _autoSteerService.SendPgnsForControlTick();
     }
 
-    // The implement's left and right tips' speed (PGN 229 bytes 13 and 14, as AgOpenGPS): the left edge of
+    // The implement's left and right tips' speed (PGN 229 bytes 13 and 14, as AgOpenGPS; fork only): the left edge of
     // section 1 and the right edge of the last section where this tick put the sections (a trailed implement's own GPS,
     // the side a plough works, the tool offset all in), timed on the motion clock the tick runs on. No sections: none.
     private void SampleTipSpeeds(Vec3 toolPosition, double toolHeading, double speedMps, long timestampTicks)

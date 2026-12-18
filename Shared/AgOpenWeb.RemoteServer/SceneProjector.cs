@@ -80,6 +80,10 @@ public sealed class SceneProjector : System.IDisposable
     // The tractor's roll zero by turning round, for the Tractor Roll Zero card (fork only). Host-supplied; none writes
     // none looked at.
     public System.Func<TractorRollTurnDto?>? TractorRollTurnProvider { get; set; }
+    // The control loop's delivered rate, the rate it asks for and its worst gap in the last
+    // second (Hz, Hz, ms) — the dev overlay's TICK readout and the bug report dump. 0 = not
+    // measured. Host-supplied; null when there is no timed loop (tests, a manual one).
+    public System.Func<(double Hz, double TargetHz, double WorstMs, bool Stalled)>? ControlLoopProvider { get; set; }
 
     /// <summary>Host-supplied projector for the generated tram lines (ITramLineService's
     /// ParallelTramLines — pipeline state, but the service isn't injected here). Set by the
