@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using AgOpenWeb.Models.Base;
+using AgOpenWeb.Models.Timing;
 using AgOpenWeb.Models.Track;
 using TrackModel = AgOpenWeb.Models.Track.Track;
 
@@ -48,9 +49,38 @@ public sealed class AutoTrackPicker
     /// <summary>A closed track is a candidate within this many pass widths of its first lap's centre.</summary>
     public const double ClosedTrackReachPasses = 1.5;
 
+    /// <summary>How often (s) the search looks for a line while the tractor is not on one.</summary>
+    public const double SearchIntervalS = 1.5;
+    /// <summary>How much (m of score) the line last engaged is preferred over the others, until another is engaged or picked.</summary>
+    public const double LastEngagedBonusM = 0.5;
+
+    private readonly Func<double> _seconds;
     private TrackModel? _pending;
     private double _travel;
     private Vec2? _lastPos;
+    private double _lastSearchS = double.NegativeInfinity;
+    private TrackModel? _lastEngaged;
+    private TrackModel? _lastSet;
+
+    /// <summary>Clock in seconds; the default is the application's clock (<see cref="Clock"/>).</summary>
+    public AutoTrackPicker(Func<double>? seconds = null)
+    {
+        _seconds = seconds ?? (() => Clock.Current.GetTimestamp() / (double)Clock.Current.Frequency);
+    }
+
+    /// <summary>The line last engaged (AutoSteer on), kept until another line is engaged or picked by hand.</summary>
+    public TrackModel? LastEngaged => _lastEngaged;
+
+    /// <summary>
+    /// Called on every fix with the track in use and whether AutoSteer is on. Engaged: that track is the one
+    /// engaged. Not engaged and the track in use is not one the picker set: it was picked by hand, so the
+    /// line engaged before is no longer preferred.
+    /// </summary>
+    public void Sync(TrackModel? selected, bool engaged)
+    {
+        if (engaged) { _lastEngaged = selected; _lastSet = selected; }
+        else if (!ReferenceEquals(selected, _lastSet)) { _lastEngaged = null; _lastSet = selected; }
+    }
 
     /// <summary>
     /// The track to use now: <paramref name="selected"/> or another of <paramref name="tracks"/>.
@@ -62,10 +92,23 @@ public sealed class AutoTrackPicker
     public TrackModel Pick(IReadOnlyList<TrackModel> tracks, TrackModel selected, Vec2 pivot, double headingRad,
         double speedKmh, bool reverse, double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf)
     {
+        if (Math.Abs(speedKmh) < MinSpeedKmh) { _lastPos = pivot; ResetPending(); return selected; }
+
+        // The search runs once every SearchIntervalS; between two it keeps the line in use.
+        double now = _seconds();
+        if (now - _lastSearchS < SearchIntervalS) return selected;
         double step = _lastPos is { } last ? GeometryMath.Distance(last, pivot) : 0;
         _lastPos = pivot;
+        _lastSearchS = now;
 
-        if (Math.Abs(speedKmh) < MinSpeedKmh) { ResetPending(); return selected; }
+        var picked = Search(tracks, selected, pivot, headingRad, reverse, widthMinusOverlap, toolOffset, nudgeOf, step);
+        if (!ReferenceEquals(picked, selected)) _lastSet = picked;
+        return picked;
+    }
+
+    private TrackModel Search(IReadOnlyList<TrackModel> tracks, TrackModel selected, Vec2 pivot, double headingRad,
+        bool reverse, double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf, double step)
+    {
 
         TrackModel? best = null;
         double bestScore = double.MaxValue, bestDiff = Math.PI;
@@ -83,6 +126,7 @@ public sealed class AutoTrackPicker
                 if (isSelected) curDiff = diff;
                 continue;
             }
+            if (ReferenceEquals(t, _lastEngaged)) score -= LastEngagedBonusM;
             if (isSelected) { curEligible = true; curScore = score; curDiff = diff; }
             if (score < bestScore) { bestScore = score; best = t; bestDiff = diff; }
         }
@@ -132,7 +176,7 @@ public sealed class AutoTrackPicker
             var t = tracks[i];
             if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
             if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _)
-                && score < bestScore)
+                && (score -= ReferenceEquals(t, _lastEngaged) ? LastEngagedBonusM : 0) < bestScore)
             {
                 bestScore = score;
                 best = t;
@@ -140,7 +184,7 @@ public sealed class AutoTrackPicker
         }
         ResetPending();
         _lastPos = pivot;
-        if (best != null) FirstPickWanted = false;
+        if (best != null) { FirstPickWanted = false; _lastSet = best; }
         return best;
     }
 
@@ -149,6 +193,13 @@ public sealed class AutoTrackPicker
     {
         _pending = null;
         _travel = 0;
+    }
+
+    /// <summary>Forget the search's timing and the switch on its way (a field closed or a track set by hand).</summary>
+    public void ForgetSearch()
+    {
+        ResetPending();
+        _lastSearchS = double.NegativeInfinity;
     }
 
     /// <summary>
