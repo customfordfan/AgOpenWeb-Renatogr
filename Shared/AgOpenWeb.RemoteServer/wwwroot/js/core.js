@@ -452,6 +452,10 @@ const transport = RemoteTransport.create({
     // playback exactly (same socket/latency), so the front now tracks the tool at any speed.
     cov.pending.push({ cells: msg.cells, t: performance.now() });
   },
+  onCoverageRuns(msg) { // the seed as runs (fork only): a piece of it a frame, drawn in order with the live cells
+    if (!cov || !msg.runs) return;
+    cov.pending.push({ runs: msg.runs, t: performance.now() });
+  },
   onCoverageEdge(polylines) { coverageEdges = polylines; }, // crisp worked-area perimeter (~2 Hz)
   onStatusBar(s) { statusBar = s; renderSprayerBar(); syncUnits(); if (typeof applySimBarVisible === 'function') applySimBarVisible(); syncUnsavedCov(); syncDualHeadingWarning(s); syncGpsLost(s); },
   onConfig(c) {
