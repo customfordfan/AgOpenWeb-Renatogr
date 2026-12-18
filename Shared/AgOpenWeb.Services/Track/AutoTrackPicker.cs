@@ -52,7 +52,7 @@ public sealed class AutoTrackPicker
     /// <summary>How much (m of score) the line last engaged is preferred over the others, until another is engaged or picked.</summary>
     public const double LastEngagedBonusM = 0.5;
     /// <summary>A heading this close to a line (radians) lets that line win even when its centre line is far away.</summary>
-    public const double TightHeadingRad = 3.0 * Math.PI / 180.0;
+    public const double TightHeadingRad = 5.0 * Math.PI / 180.0;
     /// <summary>How much (m of score) a line whose heading matches within <see cref="TightHeadingRad"/> is preferred.</summary>
     public const double TightHeadingBonusM = 10.0;
     /// <summary>How many degrees closer the line last engaged shows its heading to the tractor than it is (the heading gate only).</summary>
