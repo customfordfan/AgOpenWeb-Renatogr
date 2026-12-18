@@ -1234,6 +1234,12 @@ public static class WireCodec
             w.Write((float)ist.AverageErrorM);
             w.Write((float)ist.BorrowedRollDeg);
         }
+        // The control loop's delivered rate (append-only, after the implement steering): f32 measured Hz, f32 requested
+        // Hz, f32 worst tick gap ms, u8 running but silent. 0 = not measured yet.
+        w.Write((float)s.ControlLoopHz);
+        w.Write((float)s.ControlLoopTargetHz);
+        w.Write((float)s.ControlLoopWorstMs);
+        w.Write((byte)(s.ControlLoopStalled ? 1 : 0));
         return ms.ToArray();
     }
 

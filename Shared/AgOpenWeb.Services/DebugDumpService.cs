@@ -58,7 +58,8 @@ public class DebugDumpService
         string? dataQualityReport = null,
         string? handTestsReport = null,
         string? calibrationsReport = null,
-        string? implementGpsCsv = null)
+        string? implementGpsCsv = null,
+        ISteerMachineLoopService? controlLoop = null)
     {
         string? profileName = null;
         try { profileName = configStore.ActiveVehicleProfileName; } catch { }
@@ -76,7 +77,7 @@ public class DebugDumpService
                 + "; bar buttons hidden: " + BarButtons.Describe(configStore.ForkExtras.HiddenButtons);
         }
         catch { }
-        entries.Add(("system_info.txt", BuildSystemInfo(ntripSummary, browsersSummary, quality, secondLinks, dataQualityReport, forkExtras)));
+        entries.Add(("system_info.txt", BuildSystemInfo(ntripSummary, browsersSummary, quality, secondLinks, dataQualityReport, forkExtras, controlLoop)));
 
         // The guided hand tests (fork only): the pack, the test being done and the last results.
         if (handTestsReport is not null)
@@ -483,7 +484,7 @@ public class DebugDumpService
 
     private static string BuildSystemInfo(string? ntripSummary, string? browsersSummary = null, double? displayQuality = null,
         IReadOnlyList<AgOpenWeb.Models.State.SecondLink>? secondLinks = null,
-        string? dataQualityReport = null, string? forkExtras = null)
+        string? dataQualityReport = null, string? forkExtras = null, ISteerMachineLoopService? controlLoop = null)
     {
         var sb = new StringBuilder();
 
@@ -514,6 +515,19 @@ public class DebugDumpService
         sb.AppendLine(FeatureSwitches.UTurnPlanner
             ? "U-turn method: search planner"
             : "U-turn method: the one before the planner (AGOPENWEB_FEATURES=oldturn)");
+        // The 100 Hz control loop's delivered rate. A host whose timer cannot keep the 10 ms
+        // period (Windows' default 15.6 ms granularity: ~65 Hz) stretches every seconds-based
+        // section delay by the same factor — the one number a report of "2 s takes 3 s" needs.
+        if (controlLoop is { IsStalled: true } stuck)
+            // Running but not ticking: a subscriber is blocking or threw, or the loop's task never
+            // got a thread, and the steer, section and PGN work behind it is not happening at all.
+            // Silence would read as "fine".
+            sb.AppendLine(inv,
+                $"Control loop: not ticking (requested {stuck.FrequencyHz:0.#} Hz)");
+        else if (controlLoop is { MeasuredHz: > 0 } loop)
+            sb.AppendLine(inv,
+                $"Control loop: {loop.MeasuredHz:0.0} Hz (requested {loop.FrequencyHz:0.#} Hz, worst tick gap {loop.WorstTickMs:0.0} ms)");
+        // No line before the first second has been measured: nothing to report yet, not a fault.
         if (!string.IsNullOrEmpty(ntripSummary)) sb.AppendLine(inv, $"NTRIP: {ntripSummary}");
         if (!string.IsNullOrEmpty(forkExtras)) sb.AppendLine(inv, $"Fork extras: {forkExtras}");
         // A module found on two network links: nothing from it was used while it was.
