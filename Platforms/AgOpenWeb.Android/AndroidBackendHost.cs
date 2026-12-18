@@ -68,6 +68,9 @@ internal sealed class AndroidBackendHost
         // platform-agnostic sequence (identical on the daemon, the WebView launcher, and iOS).
         var backend = await AgOpenWeb.RemoteWiring.WebBackend.StartAsync(provider, new AndroidImageryCapture());
         var remoteServer = backend.Server;
+        // "Check for updates" on the phone: the downloaded app file goes to Android's own installer (fork only).
+        if (provider.GetService<AgOpenWeb.Services.Update.UpdateService>() is { } updates)
+            updates.ApkInstaller = apk => ApkInstaller.Install(global::Android.App.Application.Context, apk);
         var configService = provider.GetRequiredService<IConfigurationService>();
         var persistentState = provider.GetRequiredService<IPersistentStateService>();
 
