@@ -2094,11 +2094,13 @@ unpacks it safely and starts `apply-update.ps1` (`UpdateScript`), which waits fo
 up, lays the new files over it, starts the new version and puts the backup back if its page does not answer in 40 s. Only the
 Windows launcher gives the service an exit (`WebViewLauncher.CloseForUpdateAsync`); refused with AutoSteer on. `publish = stable`
 in `build-deploy-bundles.yml` refreshes the rolling `stable` release. Docs/UPDATES.md. Tests: `UpdateRulesTests`, `UpdateServiceTests`.
-**Android** (T asked 18 Dec 2026): the same page and rules; with `UpdateService.ApkInstaller` set by the Android head
-(`AndroidBackendHost`) the service takes `agopenweb-android.apk` from the release, checks its SHA-256 the same way and hands it to
-`ApkInstaller` (`Platforms/AgOpenWeb.Android`: a PackageInstaller session; Android then asks for the tap on Install, and the
-first time for "install unknown apps" for AgOpenWeb; the update only takes if signed with the same key). Needs
-`REQUEST_INSTALL_PACKAGES` in the manifest. Tests: `UpdateServiceTests` (`On_Android_...`). Untested on a real phone.
+**Android** (T asked 18 Dec 2026): the same page and checks; with `UpdateService.DownloadOpener` set by the Android head
+(`AndroidBackendHost`) the check looks at `agopenweb-android.apk` in the release, and Update opens its address in the phone's
+browser (an ACTION_VIEW intent), which downloads it for the person to tap and Install; the update only takes if signed with the
+same key. The app downloads and installs nothing itself and has **no `REQUEST_INSTALL_PACKAGES`**: the first version (its own
+PackageInstaller session) added it, and Play Protect then warned "this app may be harmful" on the sideloaded file, the
+manifest line the only change between the two builds (T, 17 Dec 2026). Do not add it back. Tests: `UpdateServiceTests`
+(`On_Android_...`). Untested on a real phone.
 The helper script is untested on a real Windows PC.
 
 ## The fork's name

@@ -202,7 +202,7 @@ public class UpdateServiceTests
         Assert.That(http.Asked.Any(u => u.EndsWith(".zip")), Is.False);
     }
 
-    private (UpdateService svc, List<string> opened) MakeAndroid(string installerAnswer = "")
+    private (UpdateService svc, List<string> opened) MakeAndroid(string openerAnswer = "")
     {
         var apk = Utf8("pretend app file");
         var sha = Convert.ToHexString(SHA256.HashData(apk)).ToLowerInvariant();
@@ -214,17 +214,16 @@ public class UpdateServiceTests
             "{\"name\":\"agopenweb-android.apk\",\"browser_download_url\":\"https://example.test/a.apk\",\"size\":" + apk.Length + ",\"digest\":\"sha256:" + sha + "\"}]}"));
         f.Routes[api + "commits/beta"] = (HttpStatusCode.OK, Utf8("{\"sha\":\"" + BetaCommit + "\"}"));
         f.Routes[api + "compare/" + Current + "..." + BetaCommit] = (HttpStatusCode.OK, Utf8("{\"status\":\"ahead\"}"));
-        f.Routes["https://example.test/a.apk"] = (HttpStatusCode.OK, apk);
         var opened = new List<string>();
         var svc = new UpdateService(new HttpClient(f), "o/r", "26.7.1+" + Current, Path.Combine(_dir, "work"))
         {
-            ApkInstaller = path => { opened.Add(path); return installerAnswer; },
+            DownloadOpener = url => { opened.Add(url); return openerAnswer; },
         };
         return (svc, opened);
     }
 
     [Test]
-    public async Task On_Android_the_checked_app_file_is_handed_to_the_phones_installer()
+    public async Task On_Android_the_new_app_files_address_is_opened_in_the_browser_and_nothing_is_downloaded_by_the_app()
     {
         var (svc, opened) = MakeAndroid();
         Assert.That(svc.IsSupported, Is.True);
@@ -232,22 +231,21 @@ public class UpdateServiceTests
         Assert.That(svc.Status.Channels[0].Relation, Is.EqualTo(UpdateRelation.Newer));
         Assert.That(svc.Install(UpdateChannel.Beta), Is.EqualTo(""));
         await Until(() => opened.Count > 0);
-        Assert.That(opened, Has.Count.EqualTo(1));
-        Assert.That(opened[0], Does.EndWith("agopenweb-android.apk"));
-        Assert.That(File.ReadAllText(opened[0]), Is.EqualTo("pretend app file"));
+        Assert.That(opened, Is.EqualTo(new[] { "https://example.test/a.apk" }));
         await Until(() => svc.Status.Message.Contains("Install"));
         Assert.That(svc.Status.State, Is.EqualTo(UpdateStatus.Installing));
+        Assert.That(Directory.Exists(Path.Combine(_dir, "work")), Is.False, "the app saved no file");
     }
 
     [Test]
-    public async Task On_Android_an_installer_that_cannot_open_is_told_as_a_failed_update()
+    public async Task On_Android_a_browser_that_cannot_open_is_told_as_a_failed_update()
     {
-        var (svc, _) = MakeAndroid("Allow AgOpenWeb to install apps first.");
+        var (svc, _) = MakeAndroid("No browser could be opened.");
         await svc.CheckAsync();
         Assert.That(svc.Install(UpdateChannel.Beta), Is.EqualTo(""));
         await Until(() => svc.Status.State == UpdateStatus.Failed);
         Assert.That(svc.Status.State, Is.EqualTo(UpdateStatus.Failed));
-        Assert.That(svc.Status.Message, Does.Contain("Allow AgOpenWeb"));
+        Assert.That(svc.Status.Message, Does.Contain("No browser"));
         Assert.That(svc.Install(UpdateChannel.Beta), Is.EqualTo(""), "a failed try can be pressed again");
     }
 }

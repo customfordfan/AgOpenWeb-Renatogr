@@ -53,8 +53,9 @@ and reopen themselves, so the page says to update by hand).
 
 ## Android
 
-On the Android app the same button works through the phone's own installer: the app downloads
-`agopenweb-android.apk` from the chosen release, checks its fingerprint, and opens Android's install
-screen. You tap Install (the first time Android also asks you to allow AgOpenWeb to install apps). The new
-version must be signed with the same key as the one installed, which the release builds are. Open the app
-again afterwards if it does not start by itself. Untested on a real phone so far.
+On the Android app the check works the same, but the app installs nothing itself: **Update** opens the new
+`agopenweb-android.apk`'s address in the phone's browser, which downloads it, and you tap the file and Install.
+The first time, Android asks to allow the browser to install apps. The new version must be signed with the same
+key as the one installed, which the release builds are. The app asks for no permission to install apps: an
+earlier build that did (and installed the file itself) made Google's Play Protect warn "this app may be harmful"
+(17 Dec 2026), and the manifest change was the only difference between the two builds. Untested on a real phone.
