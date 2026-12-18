@@ -41,6 +41,9 @@ public class AutoTrackPickerTests
         Name = name, Type = TrackType.Curve, IsVisible = true, Points = pts,
     };
 
+    /// <summary>The searches' clock (s), moved on by <see cref="Drive"/> one search at a time.</summary>
+    private static double _clockS;
+
     /// <summary>Drives from <paramref name="from"/> along <paramref name="heading"/> for
     /// <paramref name="metres"/>, a fix a metre, and returns the track in use at the end.</summary>
     private static TrackModel Drive(AutoTrackPicker picker, List<TrackModel> tracks, TrackModel selected,
@@ -48,6 +51,7 @@ public class AutoTrackPickerTests
     {
         for (int m = 0; m <= metres; m++)
         {
+            _clockS += AutoTrackPicker.SearchIntervalS; // every fix is a search here
             var p = new Vec2(from.Easting + Math.Sin(heading) * m, from.Northing + Math.Cos(heading) * m);
             selected = picker.Pick(tracks, selected, p, heading, kmh, reverse, W, 0, t => 0);
         }
@@ -62,7 +66,7 @@ public class AutoTrackPickerTests
         var tracks = new List<TrackModel> { bnd, ab };
 
         // On a pass of the AB line 100 m in (pass 16: 16.5 × 6 = 99 m), heading north.
-        var now = Drive(new AutoTrackPicker(), tracks, bnd, new Vec2(99, 150), North, 10);
+        var now = Drive(new AutoTrackPicker(() => _clockS), tracks, bnd, new Vec2(99, 150), North, 10);
         Assert.That(now, Is.SameAs(ab));
     }
 
@@ -74,9 +78,9 @@ public class AutoTrackPickerTests
         var tracks = new List<TrackModel> { bnd, ab };
 
         // The boundary's first lap along the east fence (3 m in): the boundary is kept.
-        Assert.That(Drive(new AutoTrackPicker(), tracks, bnd, new Vec2(197, 150), North, 10), Is.SameAs(bnd));
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, bnd, new Vec2(197, 150), North, 10), Is.SameAs(bnd));
         // Its third lap (15 m in): no longer the boundary's to keep.
-        Assert.That(Drive(new AutoTrackPicker(), tracks, bnd, new Vec2(183, 150), North, 10), Is.SameAs(ab));
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, bnd, new Vec2(183, 150), North, 10), Is.SameAs(ab));
     }
 
     [Test]
@@ -87,7 +91,7 @@ public class AutoTrackPickerTests
         var tracks = new List<TrackModel> { bnd, ab };
 
         // The first lap along the south fence, heading east, square to the AB line.
-        var now = Drive(new AutoTrackPicker(), tracks, ab, new Vec2(80, 3), East, 3);
+        var now = Drive(new AutoTrackPicker(() => _clockS), tracks, ab, new Vec2(80, 3), East, 3);
         Assert.That(now, Is.SameAs(bnd));
     }
 
@@ -95,11 +99,11 @@ public class AutoTrackPickerTests
     public void A_line_that_fits_as_well_does_not_take_the_place_of_the_one_in_use()
     {
         var a = AB("A", 0, 0, 0, 400);
-        var b = AB("B", 1, 0, 1, 400);
+        var b = AB("B", 0.5, 0, 0.5, 400);
         var tracks = new List<TrackModel> { a, b };
 
-        // On A's pass 2 (15 m), B's pass 2 being a metre to the right.
-        Assert.That(Drive(new AutoTrackPicker(), tracks, a, new Vec2(15.5, 100), North, 20), Is.SameAs(a));
+        // 15.5 m from A's centre line, B's only half a metre nearer: under the one metre it takes to switch.
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, a, new Vec2(15.5, 100), North, 20), Is.SameAs(a));
     }
 
     [Test]
@@ -108,7 +112,7 @@ public class AutoTrackPickerTests
         var a = AB("A", 0, 0, 0, 400);
         var b = AB("B", 3, 0, 3, 400);
         var tracks = new List<TrackModel> { a, b };
-        var picker = new AutoTrackPicker();
+        var picker = new AutoTrackPicker(() => _clockS);
 
         // On B's pass 0 (6 m), between two of A's passes (3 and 9 m).
         Assert.That(Drive(picker, tracks, a, new Vec2(6, 100), North, 1), Is.SameAs(a), "one metre");
@@ -120,7 +124,7 @@ public class AutoTrackPickerTests
     {
         var bnd = BoundaryCurve();
         var ab = AB("West edge", 0, 0, 0, 400);
-        var now = Drive(new AutoTrackPicker(), new List<TrackModel> { bnd, ab }, bnd, new Vec2(99, 150), North, 10, kmh: 0.5);
+        var now = Drive(new AutoTrackPicker(() => _clockS), new List<TrackModel> { bnd, ab }, bnd, new Vec2(99, 150), North, 10, kmh: 0.5);
         Assert.That(now, Is.SameAs(bnd));
     }
 
@@ -132,8 +136,8 @@ public class AutoTrackPickerTests
         var across = AB("Across", 0, 200, 200, 200);
         var tracks = new List<TrackModel> { a, b, across };
 
-        Assert.That(Drive(new AutoTrackPicker(), tracks, a, new Vec2(6, 100), North, 10, reverse: true), Is.SameAs(a));
-        Assert.That(Drive(new AutoTrackPicker(), tracks, a, new Vec2(50, 201), East, 0, reverse: true), Is.SameAs(across));
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, a, new Vec2(6, 100), North, 10, reverse: true), Is.SameAs(a));
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, a, new Vec2(50, 201), East, 0, reverse: true), Is.SameAs(across));
     }
 
     [Test]
@@ -147,8 +151,8 @@ public class AutoTrackPickerTests
         var curve = Curve("Bend", pts);
         var tracks = new List<TrackModel> { ab, curve };
 
-        Assert.That(Drive(new AutoTrackPicker(), tracks, ab, new Vec2(51, 99), North, 10), Is.SameAs(ab), "heading north");
-        Assert.That(Drive(new AutoTrackPicker(), tracks, ab, new Vec2(51, 99), East, 3), Is.SameAs(curve), "heading east");
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, ab, new Vec2(51, 99), North, 10), Is.SameAs(ab), "heading north");
+        Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, ab, new Vec2(51, 99), East, 3), Is.SameAs(curve), "heading east");
     }
 
     [TestCase(false, TrackType.ABLine)]
@@ -159,7 +163,52 @@ public class AutoTrackPickerTests
         var a = AB("A", 0, 0, 0, 400);
         var other = AB("Across", 0, 200, 200, 200, visible);
         other.Type = type;
-        var now = Drive(new AutoTrackPicker(), new List<TrackModel> { a, other }, a, new Vec2(50, 201), East, 5);
+        var now = Drive(new AutoTrackPicker(() => _clockS), new List<TrackModel> { a, other }, a, new Vec2(50, 201), East, 5);
         Assert.That(now, Is.SameAs(a));
+    }
+
+    [Test]
+    public void The_search_runs_every_half_second_not_on_every_fix()
+    {
+        var bnd = BoundaryCurve();
+        var ab = AB("West edge", 0, 0, 0, 400);
+        var tracks = new List<TrackModel> { bnd, ab };
+        double clock = 0;
+        var picker = new AutoTrackPicker(() => clock);
+        TrackModel selected = bnd;
+        double switchedAt = -1;
+        // A fix every tenth of a second, 0.2 m each, on the pass of the AB line (as the test above).
+        for (int i = 0; i < 80 && switchedAt < 0; i++)
+        {
+            clock = i * 0.1;
+            var p = new Vec2(99, 150 + clock * 2);
+            selected = picker.Pick(tracks, selected, p, North, 8, false, W, 0, t => 0);
+            if (ReferenceEquals(selected, ab)) switchedAt = clock;
+        }
+        Assert.That(switchedAt, Is.GreaterThan(0), "the line is found by a search");
+        // Searches are due on whole half seconds only: the switch lands on one of them, not between.
+        Assert.That(Math.Abs(switchedAt * 2 - Math.Round(switchedAt * 2)), Is.LessThan(1e-9),
+            "switches on a search that is due, not on the fixes between");
+    }
+
+    [Test]
+    public void The_line_last_engaged_is_preferred_until_another_is_engaged_or_picked_by_hand()
+    {
+        // Two parallel AB lines; the tractor stands on the first. Only the bonus tells them apart.
+        var a = AB("First", 0, 0, 0, 400);
+        var b = AB("Second", 0.3, 0, 0.3, 400);
+        var tracks = new List<TrackModel> { a, b };
+        var pivot = new Vec2(0.1, 150); // 0.1 m from the first line's centre line, 0.2 m from the second's
+
+        Assert.That(new AutoTrackPicker(() => 0).PickFirst(tracks, pivot, North, W, 0, t => 0), Is.SameAs(a), "no line engaged: the nearer one");
+
+        var picker = new AutoTrackPicker(() => 0);
+        picker.Sync(b, engaged: true);
+        picker.Sync(b, engaged: false);
+        Assert.That(picker.PickFirst(tracks, pivot, North, W, 0, t => 0), Is.SameAs(b), "last engaged is preferred");
+
+        picker.Sync(a, engaged: false); // picked by hand
+        Assert.That(picker.LastEngaged, Is.Null, "a line picked by hand gives up the preference");
+        Assert.That(picker.PickFirst(tracks, pivot, North, W, 0, t => 0), Is.SameAs(a));
     }
 }

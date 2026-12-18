@@ -1262,10 +1262,12 @@ and never was. A safety fix: no Fork Extras switch. Official develop reads every
 
 **Auto Track** (the right bar's button, `track.autoTrack`; fork only in its rule for closed tracks): while AutoSteer
 is off, the track the tractor drives along (`AutoTrackPicker` in `Services/Track`, run on every fix by
-`MainViewModel.UpdateAutoTrackSelection`), as AgOpenGPS's newer `CTrack.UpdateAutoTrack`: a 25° heading gate for every
-track (a curve by its heading beside the tractor), then the distance to the track's nearest pass, not its reference
-line, a track not in use paying half its distance to its first pass; the one in use kept unless another is 1 m better or
-its heading clearly fits better, held standing still, and a better pass taken after 2 m driven. A closed track (the
+`MainViewModel.UpdateAutoTrackSelection`), as AgOpenGPS's newer `CTrack.UpdateAutoTrack`: a 20° heading gate for every
+track, the heading taken 4 wheelbases ahead along the track the way the tractor drives it (`lookAheadM`, a curve by its
+heading there), then of the tracks that fit the one whose centre line (the line as drawn, not a pass) is nearest (T,
+18 Dec 2026: the nearest-pass measure kept a parallel curve in use for 300 m on a 160-acre test field, `AutoTrackFieldTests`);
+the one in use kept unless another is 1 m better or
+its heading clearly fits better, held standing still, and a better pass taken after 2 m driven. The search runs every 0.5 s while the tractor is not on a line, and the line last engaged gets a slight preference (0.5 m of score) until another line is engaged or picked by hand (`AutoTrackPicker.Sync`, `LastEngagedBonusM`). A closed track (the
 boundary curve, a pivot's circle) is a candidate only within 1.5 pass widths of its first lap: measured to its reference
 it was nearer than the AB lines and curves over much of every field, and Auto Track brought up the boundary line only (T,
 17 Dec 2026). With no track chosen it picks none, unless its button has just turned it on: then the best fit at once
