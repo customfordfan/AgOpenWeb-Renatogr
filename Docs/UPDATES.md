@@ -50,3 +50,11 @@ and reopen themselves, so the page says to update by hand).
 - The helper script was written and reviewed but could not be run on Windows from the build machine; the service,
   the rules and the page are tested (`Tests/AgOpenWeb.Services.Tests/Update`). Try it once on the real PC with a
   beta newer than the installed one before relying on it.
+
+## Android
+
+On the Android app the same button works through the phone's own installer: the app downloads
+`agopenweb-android.apk` from the chosen release, checks its fingerprint, and opens Android's install
+screen. You tap Install (the first time Android also asks you to allow AgOpenWeb to install apps). The new
+version must be signed with the same key as the one installed, which the release builds are. Open the app
+again afterwards if it does not start by itself. Untested on a real phone so far.

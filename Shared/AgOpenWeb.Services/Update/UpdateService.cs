@@ -75,6 +75,11 @@ public sealed class UpdateService
     /// window; with none (a daemon, a phone) the update button is not offered.</summary>
     public Action? ExitHandler { get; set; }
 
+    /// <summary>Android only: hands the downloaded app file to the phone's own installer. Returns ""
+    /// when the installer was opened, else why not. Set by the Android head; with it set (and no
+    /// <see cref="ExitHandler"/>) the service updates by that route.</summary>
+    public Func<string, string>? ApkInstaller { get; set; }
+
     /// <summary>The web port the new version is waited for on.</summary>
     public Func<int> Port { get; set; } = () => 5174;
 
@@ -102,7 +107,12 @@ public sealed class UpdateService
     }
 
     /// <summary>True on a Windows program window that can close itself for the swap.</summary>
-    public bool IsSupported => SupportedOverride ?? (OperatingSystem.IsWindows() && ExitHandler is not null);
+    public bool IsSupported => SupportedOverride ?? (IsAndroidRoute || (OperatingSystem.IsWindows() && ExitHandler is not null));
+
+    /// <summary>True when an update goes by the phone's installer (the Android head set it).</summary>
+    public bool IsAndroidRoute => ApkInstaller is not null && ExitHandler is null;
+
+    private string Asset => IsAndroidRoute ? UpdateRules.AndroidAsset : UpdateRules.WindowsAsset;
 
     /// <summary>What the page shows now.</summary>
     public UpdateStatus Status => _status with { Supported = IsSupported };
@@ -154,9 +164,9 @@ public sealed class UpdateService
                 using var d = JsonDocument.Parse(await c.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
                 commit = d.RootElement.TryGetProperty("sha", out var s) ? s.GetString() ?? "" : "";
             }
-            var release = UpdateRules.ParseRelease(json, commit);
+            var release = UpdateRules.ParseRelease(json, commit, Asset);
             if (release is null)
-                return Note(ch, UpdateRelation.Failed, "", "", 0, "The release has no Windows download that can be checked.");
+                return Note(ch, UpdateRelation.Failed, "", "", 0, (IsAndroidRoute ? "The release has no Android download that can be checked." : "The release has no Windows download that can be checked."));
 
             var relation = await RelationAsync(commit, ct).ConfigureAwait(false);
             lock (_gate) { _found[ch] = release; _relation[ch] = relation; }
@@ -193,7 +203,7 @@ public sealed class UpdateService
     /// began (its progress is in <see cref="Status"/>), else why it did not.</summary>
     public string Install(UpdateChannel channel)
     {
-        if (!IsSupported) return "Updating from here works only in the Windows program window.";
+        if (!IsSupported) return "Updating from here works only in the Windows program window and the Android app.";
         var blocked = BlockedReason();
         if (blocked.Length > 0) return blocked;
         UpdateRelease release;
@@ -203,9 +213,9 @@ public sealed class UpdateService
             if (!_found.TryGetValue(channel, out release!) ||
                 !_relation.TryGetValue(channel, out var rel) || rel is not (UpdateRelation.Newer or UpdateRelation.Different))
                 return "There is nothing new on that channel. Check for updates first.";
-            if (!File.Exists(Path.Combine(AppDir, UpdateRules.ExeName)))
+            if (!IsAndroidRoute && !File.Exists(Path.Combine(AppDir, UpdateRules.ExeName)))
                 return "This copy of the program cannot be updated (" + UpdateRules.ExeName + " is not in its folder).";
-            if (!CanWrite(AppDir)) return "The program's folder cannot be written to, so it cannot be updated from here.";
+            if (!IsAndroidRoute && !CanWrite(AppDir)) return "The program's folder cannot be written to, so it cannot be updated from here.";
             _busy = true;
         }
         _ = Task.Run(() => RunAsync(release));
@@ -230,13 +240,22 @@ public sealed class UpdateService
         try
         {
             Directory.CreateDirectory(folder);
-            var zip = Path.Combine(folder, UpdateRules.WindowsAsset);
+            var zip = Path.Combine(folder, Asset);
             Set(UpdateStatus.Downloading, 0, "Downloading the new version…");
             await DownloadAsync(release, zip).ConfigureAwait(false);
 
             Set(UpdateStatus.Installing, 100, "Checking the download…");
             if (!string.Equals(UpdateRules.Sha256Of(zip), release.Sha256, StringComparison.OrdinalIgnoreCase))
             { Fail("The download did not match its fingerprint, so it was not used. Try again."); return; }
+            if (IsAndroidRoute)
+            {
+                Set(UpdateStatus.Installing, 100, "Opening the Android installer…");
+                var apkWhy = ApkInstaller!(zip);
+                lock (_gate) _busy = false;
+                if (apkWhy.Length > 0) Fail(apkWhy);
+                else Set(UpdateStatus.Installing, 100, "Tap Install on the Android screen to finish. The app closes and opens again by itself.");
+                return;
+            }
             var staged = Path.Combine(folder, "new");
             var why = UpdateRules.Unpack(zip, staged);
             if (why.Length > 0) { Fail(why); return; }

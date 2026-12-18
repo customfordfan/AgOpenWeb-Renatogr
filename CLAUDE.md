@@ -2094,6 +2094,11 @@ unpacks it safely and starts `apply-update.ps1` (`UpdateScript`), which waits fo
 up, lays the new files over it, starts the new version and puts the backup back if its page does not answer in 40 s. Only the
 Windows launcher gives the service an exit (`WebViewLauncher.CloseForUpdateAsync`); refused with AutoSteer on. `publish = stable`
 in `build-deploy-bundles.yml` refreshes the rolling `stable` release. Docs/UPDATES.md. Tests: `UpdateRulesTests`, `UpdateServiceTests`.
+**Android** (T asked 18 Dec 2026): the same page and rules; with `UpdateService.ApkInstaller` set by the Android head
+(`AndroidBackendHost`) the service takes `agopenweb-android.apk` from the release, checks its SHA-256 the same way and hands it to
+`ApkInstaller` (`Platforms/AgOpenWeb.Android`: a PackageInstaller session; Android then asks for the tap on Install, and the
+first time for "install unknown apps" for AgOpenWeb; the update only takes if signed with the same key). Needs
+`REQUEST_INSTALL_PACKAGES` in the manifest. Tests: `UpdateServiceTests` (`On_Android_...`). Untested on a real phone.
 The helper script is untested on a real Windows PC.
 
 ## The fork's name

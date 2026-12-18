@@ -47,6 +47,9 @@ public static class UpdateRules
     /// <summary>The file a Windows release carries (<c>build-deploy-bundles.yml</c>).</summary>
     public const string WindowsAsset = "agopenweb-win-x64.zip";
 
+    /// <summary>The file an Android release carries (<c>build-deploy-bundles.yml</c>).</summary>
+    public const string AndroidAsset = "agopenweb-android.apk";
+
     /// <summary>The program inside the zip's folder.</summary>
     public const string ExeName = "AgOpenWeb.Desktop.exe";
 
@@ -85,9 +88,9 @@ public static class UpdateRules
     };
 
     /// <summary>The release GitHub describes (<c>/releases/tags/&lt;tag&gt;</c>), or null when it
-    /// holds no Windows file or the file's fingerprint is missing: an update that cannot be checked
+    /// holds no file for this device or the file's fingerprint is missing: an update that cannot be checked
     /// against its fingerprint is never offered. <paramref name="commit"/> is the release's commit.</summary>
-    public static UpdateRelease? ParseRelease(string json, string commit)
+    public static UpdateRelease? ParseRelease(string json, string commit, string assetName = WindowsAsset)
     {
         try
         {
@@ -96,7 +99,7 @@ public static class UpdateRules
             if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
             foreach (var a in assets.EnumerateArray())
             {
-                if (Str(a, "name") != WindowsAsset) continue;
+                if (Str(a, "name") != assetName) continue;
                 var url = Str(a, "browser_download_url");
                 var digest = Str(a, "digest");
                 var sha = digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..].ToLowerInvariant() : "";
