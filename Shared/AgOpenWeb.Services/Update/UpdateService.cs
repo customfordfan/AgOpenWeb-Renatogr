@@ -75,10 +75,12 @@ public sealed class UpdateService
     /// window; with none (a daemon, a phone) the update button is not offered.</summary>
     public Action? ExitHandler { get; set; }
 
-    /// <summary>Android only: hands the downloaded app file to the phone's own installer. Returns ""
-    /// when the installer was opened, else why not. Set by the Android head; with it set (and no
-    /// <see cref="ExitHandler"/>) the service updates by that route.</summary>
-    public Func<string, string>? ApkInstaller { get; set; }
+    /// <summary>Android only: opens the new app file's address in the phone's browser, which downloads it
+    /// and lets the person tap it to install. Returns "" when it was opened, else why not. Set by the
+    /// Android head; with it set (and no <see cref="ExitHandler"/>) the service updates by that route.
+    /// The app downloads and installs nothing itself, so it needs no permission to install apps (Play
+    /// Protect warned about one).</summary>
+    public Func<string, string>? DownloadOpener { get; set; }
 
     /// <summary>The web port the new version is waited for on.</summary>
     public Func<int> Port { get; set; } = () => 5174;
@@ -109,8 +111,8 @@ public sealed class UpdateService
     /// <summary>True on a Windows program window that can close itself for the swap.</summary>
     public bool IsSupported => SupportedOverride ?? (IsAndroidRoute || (OperatingSystem.IsWindows() && ExitHandler is not null));
 
-    /// <summary>True when an update goes by the phone's installer (the Android head set it).</summary>
-    public bool IsAndroidRoute => ApkInstaller is not null && ExitHandler is null;
+    /// <summary>True when an update goes by the phone's browser (the Android head set it).</summary>
+    public bool IsAndroidRoute => DownloadOpener is not null && ExitHandler is null;
 
     private string Asset => IsAndroidRoute ? UpdateRules.AndroidAsset : UpdateRules.WindowsAsset;
 
@@ -236,6 +238,16 @@ public sealed class UpdateService
 
     private async Task RunAsync(UpdateRelease release)
     {
+        if (IsAndroidRoute)
+        {
+            string why;
+            try { why = DownloadOpener!(release.AssetUrl); }
+            catch (Exception ex) { why = "The download page could not be opened: " + ex.Message; }
+            lock (_gate) _busy = false;
+            if (why.Length > 0) Fail(why);
+            else Set(UpdateStatus.Installing, 100, "The download opened in your browser. When it finishes, tap the file, then tap Install.");
+            return;
+        }
         var folder = Path.Combine(_work, release.Tag + "-" + release.Sha256[..12]);
         try
         {
@@ -247,15 +259,6 @@ public sealed class UpdateService
             Set(UpdateStatus.Installing, 100, "Checking the download…");
             if (!string.Equals(UpdateRules.Sha256Of(zip), release.Sha256, StringComparison.OrdinalIgnoreCase))
             { Fail("The download did not match its fingerprint, so it was not used. Try again."); return; }
-            if (IsAndroidRoute)
-            {
-                Set(UpdateStatus.Installing, 100, "Opening the Android installer…");
-                var apkWhy = ApkInstaller!(zip);
-                lock (_gate) _busy = false;
-                if (apkWhy.Length > 0) Fail(apkWhy);
-                else Set(UpdateStatus.Installing, 100, "Tap Install on the Android screen to finish. The app closes and opens again by itself.");
-                return;
-            }
             var staged = Path.Combine(folder, "new");
             var why = UpdateRules.Unpack(zip, staged);
             if (why.Length > 0) { Fail(why); return; }

@@ -12,8 +12,6 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-  <!-- "Check for updates": hands the downloaded app file to the phone's installer (ApkInstaller). -->
-  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <application>
     <service
         android:name="com.agopenweb.android.BackendService"
