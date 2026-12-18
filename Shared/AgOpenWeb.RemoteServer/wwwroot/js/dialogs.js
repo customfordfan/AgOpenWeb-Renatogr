@@ -43,10 +43,12 @@ document.addEventListener('focusout', e => {
 // Shared confirm (instead of the browser's confirm()). Transparent light-dismiss scrim (backdrop tap / Cancel = no
 // action); Confirm runs the callback. Hosted in the dialog host (now a transparent leaf).
 // okText / cancelText (optional): the buttons' own words, for a reminder that is not a yes-or-no question.
-function showConfirm(title, message, onConfirm, onBack, okText, cancelText) {
+// danger (optional): the confirm button is red (for a delete).
+function showConfirm(title, message, onConfirm, onBack, okText, cancelText, danger) {
   _confirmCb = onConfirm || null;
   _confirmBack = onBack || null;
   document.getElementById('dlgc-ok').textContent = okText || tr('Confirm');
+  document.getElementById('dlgc-ok').classList.toggle('danger', !!danger);
   document.getElementById('dlgc-cancel').textContent = cancelText || tr('Cancel');
   document.getElementById('dlgc-title').textContent = title || tr('Confirm');
   document.getElementById('dlgc-msg').textContent = message || '';

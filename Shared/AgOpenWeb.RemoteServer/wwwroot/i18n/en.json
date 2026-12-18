@@ -357,6 +357,8 @@
   "Delete Job": "Delete Job",
   "Delete job '{job}' from field '{field}'?": "Delete job '{job}' from field '{field}'?",
   "Delete last point": "Delete last point",
+  "Delete Line": "Delete Line",
+  "Delete line": "Delete line",
   "Delete NTRIP Profile": "Delete NTRIP Profile",
   "Delete NTRIP profile '{name}'?": "Delete NTRIP profile '{name}'?",
   "Delete obstacles": "Delete obstacles",

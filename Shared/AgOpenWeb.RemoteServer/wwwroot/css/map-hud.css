@@ -518,4 +518,6 @@ body.maptap #ck { cursor: crosshair; }
 #alllines-pop button { min-height: 44px; padding: 8px 18px; border-radius: 10px; cursor: pointer; font: 700 15px system-ui, sans-serif;
   color: #fff; border: 1px solid #7a8794; background: #3a4552; }
 #al-use { background: #2e8b3e !important; border-color: #6ee678 !important; }
+#al-delete { background: #8b2e2e !important; border-color: #e66e6e !important; }
 #rn-alllines.on { box-shadow: 0 0 0 3px rgb(255,226,60); }
+#dlgc-ok.danger { background: #b02a2a !important; border-color: #e66e6e !important; color: #fff !important; }
