@@ -53,8 +53,7 @@ and reopen themselves, so the page says to update by hand).
 
 ## Android
 
-On the Android app the check works the same, but the app installs nothing itself: **Update** opens the new
-`agopenweb-android.apk`'s address in the phone's browser, which downloads it, and you tap the file and Install.
+On the Android app the check works the same, but the app installs nothing itself: **Update** opens the GitHub release page of the chosen channel in the phone's browser. The person downloads `agopenweb-android.apk` from that page, then taps the file and Install.
 The first time, Android asks to allow the browser to install apps. The new version must be signed with the same
 key as the one installed, which the release builds are. The app asks for no permission to install apps: an
 earlier build that did (and installed the file itself) made Google's Play Protect warn "this app may be harmful"

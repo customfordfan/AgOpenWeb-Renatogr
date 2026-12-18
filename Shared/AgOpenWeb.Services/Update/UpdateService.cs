@@ -241,11 +241,13 @@ public sealed class UpdateService
         if (IsAndroidRoute)
         {
             string why;
-            try { why = DownloadOpener!(release.AssetUrl); }
+            // The GitHub page of the release, where the person downloads the Android APK file (the app
+            // never downloads it itself).
+            try { why = DownloadOpener!($"https://github.com/{_repo}/releases/tag/{release.Tag}"); }
             catch (Exception ex) { why = "The download page could not be opened: " + ex.Message; }
             lock (_gate) _busy = false;
             if (why.Length > 0) Fail(why);
-            else Set(UpdateStatus.Installing, 100, "The download opened in your browser. When it finishes, tap the file, then tap Install.");
+            else Set(UpdateStatus.Installing, 100, "The GitHub download page opened in your browser. Download the Android APK file there, then tap it and tap Install.");
             return;
         }
         var folder = Path.Combine(_work, release.Tag + "-" + release.Sha256[..12]);

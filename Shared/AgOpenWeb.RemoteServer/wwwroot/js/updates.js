@@ -107,7 +107,7 @@ const Updates = (() => {
 
   async function install(channel) {
     showConfirm(tr('Update AgOpenWeb'),
-      tr('The program will close and open again by itself. On Android, the download opens in your browser: tap the file, then Install. Make sure AutoSteer is off and nothing is being worked.'),
+      tr('The program will close and open again by itself. On Android, your browser opens the GitHub download page: download the Android APK file there, then tap it and Install. Make sure AutoSteer is off and nothing is being worked.'),
       async () => {
         askedError = await post('/update/install?channel=' + channel);
         poll();
