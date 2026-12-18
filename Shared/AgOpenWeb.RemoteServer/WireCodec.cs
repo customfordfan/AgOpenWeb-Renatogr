@@ -27,7 +27,8 @@ public static class WireCodec
         Vt = 26, VtImage = 27, NtripMountpoints = 28, WebCards = 29,
         HandTests = 100, // fork only: kept clear of the numbers the official frames take next
         GpsOut = 101, // fork only: GPS_Out started with the app (GpsOutService)
-        AllLines = 102; // fork only: every saved line, for the "show all lines" view
+        AllLines = 102, // fork only: every saved line, for the "show all lines" view
+        CoverageRuns = 103; // fork only: the painted ground as runs, the seed of a connecting screen
 
     /// <summary>One-shot alert: tells the client to play sound effect
     /// <paramref name="effectId"/> (the <c>SoundEffect</c> enum value). Pushed
@@ -1347,6 +1348,17 @@ public static class WireCodec
     /// The client drops its raster and perimeter (transport.js / js/core.js onCoverageInit).</summary>
     public static byte[] EncodeCoverageClear() =>
         EncodeCoverageInit(new CoverageInitDto(0, 0, 0, 0, 0), reset: true);
+
+    /// <summary>[u8 type][i32 intCount][i32 × intCount]: four ints a run (x, y, length, packed alpha and rgb).</summary>
+    public static byte[] EncodeCoverageRuns(CoverageRunsDto c)
+    {
+        var runs = c.Runs;
+        var buf = new byte[1 + 4 + runs.Length * 4];
+        buf[0] = CoverageRuns;
+        BitConverter.TryWriteBytes(buf.AsSpan(1, 4), runs.Length);
+        Buffer.BlockCopy(runs, 0, buf, 5, runs.Length * 4);
+        return buf;
+    }
 
     public static byte[] EncodeCoverageCells(CoverageCellsDto c)
     {

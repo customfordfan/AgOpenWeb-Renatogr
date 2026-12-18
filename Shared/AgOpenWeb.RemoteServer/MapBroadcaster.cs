@@ -137,8 +137,8 @@ public sealed class MapBroadcaster : IAsyncDisposable
         if (_coverageProjector.BuildInit() is { } init)
         {
             frames.Add(WireCodec.EncodeCoverageInit(init, reset: true)); // fresh client → rebuild from the seed snapshot
-            if (_coverageProjector.Snapshot() is { } snap)
-                frames.Add(WireCodec.EncodeCoverageCells(snap));
+            foreach (var chunk in _coverageProjector.SnapshotRuns())
+                frames.Add(WireCodec.EncodeCoverageRuns(chunk));
         }
         return frames;
     }
@@ -380,7 +380,7 @@ public sealed class MapBroadcaster : IAsyncDisposable
         //
         //  • Cold start / field reload / cell-size change → a full snapshot is needed
         //    (the client has nothing usable). Snapshot now enumerates ONLY painted cells
-        //    (CoverageProjector.Snapshot → GetPaintedDisplayCells, O(worked area) — it no
+        //    (CoverageProjector.SnapshotRuns → GetPaintedDisplayRuns, O(worked area) — it no
         //    longer walks the whole field), and it's built + broadcast on a BACKGROUND
         //    task so the scan can't stall the 10 Hz pose/tick feed (which was the freeze:
         //    the map stopped, then jumped when it resumed). Per-client send gates
@@ -420,8 +420,8 @@ public sealed class MapBroadcaster : IAsyncDisposable
                         try
                         {
                             await _ws.BroadcastAsync(WireCodec.EncodeCoverageInit(cvInit, reset: true), ct).ConfigureAwait(false);
-                            if (_coverageProjector.Snapshot() is { } full)
-                                await _ws.BroadcastAsync(WireCodec.EncodeCoverageCells(full), ct).ConfigureAwait(false);
+                            foreach (var chunk in _coverageProjector.SnapshotRuns())
+                                await _ws.BroadcastAsync(WireCodec.EncodeCoverageRuns(chunk), ct).ConfigureAwait(false);
                         }
                         catch { /* tolerate transient coverage-layer races / cancellation */ }
                         finally { _snapshotInFlight = false; }

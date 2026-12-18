@@ -28,17 +28,16 @@ public sealed class CoverageProjector
         return new CoverageInitDto(dim.CellSize, bnd.MinE, bnd.MinN, dim.Width, dim.Height);
     }
 
-    /// <summary>Full current coverage — for seeding a newly-connected client / server re-init.
-    /// Enumerates ONLY painted display cells (O(painted area), not an O(whole-field) scan) so a
-    /// large field with little worked ground rebuilds cheaply. Non-draining; ignores the sent bitset.</summary>
-    public CoverageCellsDto? Snapshot()
+    /// <summary>The full current coverage as runs in chunks, for seeding a connecting screen or a re-init (fork
+    /// only; the cells' snapshot it replaced was one frame of 12 bytes a cell). A run is the cells of a row that follow each other with
+    /// one colour, so a big job is a few MB where the cells were 76 MB, more than the hub lets wait for one
+    /// screen (it cut the screen off, which reconnected and was sent them again). Non-draining.</summary>
+    public IReadOnlyList<CoverageRunsDto> SnapshotRuns()
     {
-        var cells = _cov.GetPaintedDisplayCells();
-        if (cells.Count == 0) return null;
-        var flat = new List<int>(cells.Count * 3);
-        foreach (var (x, y, c, a) in cells)
-            Add(flat, x, y, c, a);
-        return new CoverageCellsDto(flat.ToArray());
+        var chunks = _cov.GetPaintedDisplayRuns();
+        var list = new List<CoverageRunsDto>(chunks.Count);
+        foreach (var c in chunks) list.Add(new CoverageRunsDto(c));
+        return list;
     }
 
     /// <summary>

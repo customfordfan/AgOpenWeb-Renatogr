@@ -96,6 +96,10 @@ public record CoverageInitDto(double CellSize, double OriginE, double OriginN, i
 /// <summary>Flat triples: [cellX, cellY, packedRgb, ...] where packedRgb = (R&lt;&lt;16)|(G&lt;&lt;8)|B.</summary>
 public record CoverageCellsDto(int[] Cells);
 
+/// <summary>Painted ground as runs (fork only): four ints a run, x of its first cell, y, its length, its packed
+/// value (alpha &lt;&lt; 24 | rgb). The seed of a connecting screen is sent so, in chunks (see CoverageMapService.GetPaintedDisplayRuns).</summary>
+public record CoverageRunsDto(int[] Runs);
+
 /// <summary>~10 Hz dynamic feed the client extrapolates/draws from.</summary>
 public record TickDto(
     long SceneVersion,

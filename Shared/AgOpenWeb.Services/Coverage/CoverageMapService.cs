@@ -1083,6 +1083,89 @@ public class CoverageMapService : ICoverageMapService
     /// </summary>
     public IReadOnlyList<(int X, int Y, CoverageColor Color, int Alpha)> GetPaintedDisplayCells()
     {
+        var sink = new CellListSink();
+        WalkPaintedDisplay(sink);
+        return sink.Cells;
+    }
+
+    /// <summary>
+    /// The same walk as <see cref="GetPaintedDisplayCells"/>, given as runs for the seed a connecting screen
+    /// is sent (fork only, 18 Dec 2026): a run is the cells of one row that follow each other with the same
+    /// colour and alpha, written as four ints, x of its first cell, y, its length and the cell's packed value
+    /// ((alpha &lt;&lt; 24) | (r &lt;&lt; 16) | (g &lt;&lt; 8) | b). A worked field is stripes, so a job of 40 ha at
+    /// 0.25 m (6.3 million cells, 76 MB as cells) is a few hundred thousand runs, and neither the walk nor the
+    /// page makes a record for each cell. The runs come in chunks of at most <paramref name="maxRunsPerChunk"/>
+    /// (each its own frame on the wire, so the page can take them a piece at a time); a run never spans two.
+    /// </summary>
+    public IReadOnlyList<int[]> GetPaintedDisplayRuns(int maxRunsPerChunk = 32768)
+    {
+        var sink = new RunSink(Math.Max(1, maxRunsPerChunk));
+        WalkPaintedDisplay(sink);
+        return sink.Finish();
+    }
+
+    private interface IPaintedSink
+    {
+        /// <summary>The walk starts again (the grid changed under it): forget what was added.</summary>
+        void Reset();
+        void Add(int dx, int dy, ushort px, int alpha);
+    }
+
+    private sealed class CellListSink : IPaintedSink
+    {
+        public List<(int, int, CoverageColor, int)> Cells = new();
+        public void Reset() => Cells = new();
+        public void Add(int dx, int dy, ushort px, int alpha) => Cells.Add((dx, dy, Rgb565ToColor(px), alpha));
+    }
+
+    /// <summary>Joins cells that follow each other along a row with the same value into runs.</summary>
+    private sealed class RunSink : IPaintedSink
+    {
+        private readonly int _max;
+        private List<int[]> _chunks = new();
+        private int[] _cur;
+        private int _n;            // ints used in _cur
+        private int _x, _y, _len;  // the open run (_len 0: none)
+        private int _v;
+        private ushort _lastPx = ushort.MaxValue; // colours are converted once for each change of pixel value
+        private int _lastRgb;
+
+        public RunSink(int maxRunsPerChunk) { _max = maxRunsPerChunk; _cur = new int[maxRunsPerChunk * 4]; }
+
+        public void Reset() { _chunks = new(); _cur = new int[_max * 4]; _n = 0; _len = 0; _lastPx = ushort.MaxValue; }
+
+        public void Add(int dx, int dy, ushort px, int alpha)
+        {
+            if (px != _lastPx)
+            {
+                var c = Rgb565ToColor(px);
+                _lastRgb = (c.R << 16) | (c.G << 8) | c.B;
+                _lastPx = px;
+            }
+            int v = (alpha << 24) | _lastRgb;
+            if (_len > 0 && dy == _y && dx == _x + _len && v == _v) { _len++; return; }
+            Close();
+            _x = dx; _y = dy; _len = 1; _v = v;
+        }
+
+        private void Close()
+        {
+            if (_len == 0) return;
+            if (_n == _cur.Length) { _chunks.Add(_cur); _cur = new int[_max * 4]; _n = 0; }
+            _cur[_n] = _x; _cur[_n + 1] = _y; _cur[_n + 2] = _len; _cur[_n + 3] = _v;
+            _n += 4; _len = 0;
+        }
+
+        public IReadOnlyList<int[]> Finish()
+        {
+            Close();
+            if (_n > 0) { if (_n < _cur.Length) Array.Resize(ref _cur, _n); _chunks.Add(_cur); }
+            return _chunks;
+        }
+    }
+
+    private void WalkPaintedDisplay(IPaintedSink sink)
+    {
         // MUST hold _coverageLock while reading: a bounds-expansion on the control thread clears
         // the display buffer in SetFieldBounds and then spends tens of ms resampling the old
         // pixels back in (CheckAndExpandBounds) — all under this lock. A lock-free read here
@@ -1105,7 +1188,7 @@ public class CoverageMapService : ICoverageMapService
         // when it comes after the last band.
         for (int attempt = 0; ; attempt++)
         {
-            var result = new List<(int, int, CoverageColor, int)>();
+            sink.Reset();
             ushort[]? buf;
             int w, h, oX, oY, dxMin, dxMax, dyMin, dyMax, gen;
             double cell;
@@ -1115,7 +1198,7 @@ public class CoverageMapService : ICoverageMapService
                 buf = _displayPixels;
                 w = _displayWidth; h = _displayHeight;
                 if (buf == null || !_fieldBoundsSet || !_boundsValid || w <= 0 || h <= 0)
-                    return result;
+                    return;
                 cell = _displayCellSize; oX = _displayOriginX; oY = _displayOriginY;
                 double fMinE = oX * cell, fMinN = oY * cell;
                 // Painted bounding box (detection cells at 0.1 m) → display-pixel index window, clamped.
@@ -1154,17 +1237,17 @@ public class CoverageMapService : ICoverageMapService
                         ushort px = copy[row + i];
                         if (px == 0) continue; // unpainted display pixel
                         int dx = dxMin + i;
-                        result.Add((dx, dy, Rgb565ToColor(px), Alpha255(view, oX + dx, oY + dy, cell)));
+                        sink.Add(dx, dy, px, Alpha255(view, oX + dx, oY + dy, cell));
                     }
                 }
             }
             // One band (the whole window in one hold): pixels and detection view were copied
             // together, so the snapshot is coherent as of that copy whatever changed since;
             // checked again, a field regridded faster than the alpha is counted never got one.
-            if (!changed && band >= dyMax - dyMin + 1) return result;
+            if (!changed && band >= dyMax - dyMin + 1) return;
             if (!changed)
                 lock (_coverageLock)
-                    if (SameGrid(buf, w, h, oX, oY, cell, gen)) return result;
+                    if (SameGrid(buf, w, h, oX, oY, cell, gen)) return;
         }
     }
 

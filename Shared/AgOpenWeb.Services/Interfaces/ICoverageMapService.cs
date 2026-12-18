@@ -185,6 +185,15 @@ public interface ICoverageMapService
     IReadOnlyList<(int X, int Y, CoverageColor Color, int Alpha)> GetPaintedDisplayCells();
 
     /// <summary>
+    /// The same snapshot as runs, for the seed a connecting screen is sent: cells of one row that follow each
+    /// other with the same colour and alpha are one run of four ints (x of the first cell, y, length, packed
+    /// (alpha &lt;&lt; 24) | rgb), in chunks of at most <paramref name="maxRunsPerChunk"/> runs. As cells a 40 ha
+    /// job at 0.25 m is 76 MB, over what the web server lets wait for one screen; as runs it is a few MB.
+    /// Same locking and restarts as <see cref="GetPaintedDisplayCells"/>.
+    /// </summary>
+    IReadOnlyList<int[]> GetPaintedDisplayRuns(int maxRunsPerChunk = 32768);
+
+    /// <summary>
     /// Incremental drain for the remote/web server's coverage projector: newly-covered cells
     /// since the last call, at <paramref name="cellSize"/>. Clears its pending list. It has
     /// exactly one consumer; a second one needs its own queue AND its own drain.
