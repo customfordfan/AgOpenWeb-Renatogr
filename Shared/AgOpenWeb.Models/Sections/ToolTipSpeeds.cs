@@ -16,22 +16,22 @@ namespace AgOpenWeb.Models.Sections;
 /// tractor's speed (its <c>meterPerSecPerPixel</c>), a tip going backwards (against the implement's heading, or the
 /// tractor reversing) or slower than <see cref="MinMps"/> counted as <see cref="MinMps"/>, and each sample taken in at
 /// <see cref="NewShare"/> of the speed (the rest the speed before). AgOpenGPS samples once a fix; here the 100 Hz
-/// control tick asks every tick and a sample is taken each <see cref="SampleSeconds"/> of the motion clock, as AgOpenGPS
-/// at 10 Hz. A gap of more than <see cref="MaxGapSeconds"/> (no pose, the clock set back), or the tips moved across the
-/// implement (the section widths or the tool offset changed, a plough changing side: the tips' distances across), starts
+/// control tick asks every tick and a sample is taken each <see cref="SampleSeconds"/> of the tick's clock, as
+/// AgOpenGPS at 10 Hz. A gap of more than <see cref="MaxGapSeconds"/> (no pose, the clock set back), or the tips moved across the
+/// implement (the section widths or the tool offset changed: the tips' distances across), starts
 /// again from where the tips are, so that way is never read as speed, and the first sample after it is the speed told
 /// whole, with nothing of the speeds from before it (until then those are told, at most a sample's time). Ours: the
 /// first sample is taken whole (AgOpenGPS's average starts at 0 and takes a second or two to come up to the speed, its
 /// first seconds standing reading 0), so the speed told is never under <see cref="MinMps"/> once a sample is taken; a
-/// look that is no number, or no sections or no pose, tells 0 until the next samples (<see cref="Reset"/>). Fork only:
-/// official AgOpenWeb sends the tractor's speed in km/h × 10 in both bytes.
+/// look that is no number, or no sections or no pose, tells 0 until the next samples (<see cref="Reset"/>). Before
+/// this, both bytes were the tractor's speed in km/h × 10 (#1094).
 ///
 /// <para><b>Thread:</b> the control tick's (<c>ControlTick</c>), which owns it and runs one tick at a time;
 /// <see cref="LeftMps"/> and <see cref="RightMps"/> are read on that tick and handed to AutoSteer's state.</para>
 /// </summary>
 public sealed class ToolTipSpeeds
 {
-    /// <summary>Seconds of the motion clock between two samples (AgOpenGPS samples once a fix, at 10 Hz).</summary>
+    /// <summary>Seconds between two samples (AgOpenGPS samples once a fix, at 10 Hz).</summary>
     public const double SampleSeconds = 0.1;
 
     /// <summary>A longer time since the last sample is a gap: start again from where the tips are.</summary>
@@ -69,17 +69,17 @@ public sealed class ToolTipSpeeds
     public double RightMps { get; private set; }
 
     /// <summary>
-    /// One look at the tips, at <paramref name="seconds"/> on the motion clock. A sample is taken once
+    /// One look at the tips, at <paramref name="seconds"/> on the tick's clock. A sample is taken once
     /// <see cref="SampleSeconds"/> have passed since the last one; nothing changes before that.
     /// </summary>
     /// <param name="toolCentre">The implement's working centre, on the field's plane.</param>
     /// <param name="toolHeading">The implement's heading, radians (0 north, clockwise).</param>
     /// <param name="leftAcross">The left tip's distance right of the centre, m (the left edge of section 1, negative
-    /// left), as the section control places it: the section widths, the tool offset and the side a plough works in.</param>
+    /// left), as the section control places it: the section widths and the tool offset.</param>
     /// <param name="rightAcross">The right tip's: the right edge of the last section.</param>
     /// <param name="vehicleSpeedMps">The tractor's speed, m/s.</param>
     /// <param name="reversing">The tractor reversing: both tips go backwards.</param>
-    /// <param name="seconds">Now, seconds on the motion clock.</param>
+    /// <param name="seconds">Now, seconds on the tick's clock.</param>
     public void Sample(Vec2 toolCentre, double toolHeading, double leftAcross, double rightAcross,
         double vehicleSpeedMps, bool reversing, double seconds)
     {
@@ -107,7 +107,7 @@ public sealed class ToolTipSpeeds
         double left = TipMps(_lastLeft, leftTip, toolHeading, dt, max, reversing);
         double right = TipMps(_lastRight, rightTip, toolHeading, dt, max, reversing);
         // The first sample after a start (again) is the speed: blended with the speeds from before a gap or a move
-        // across, it was off by 0.7 of how far those were from it (Sourcery on fork #689).
+        // across, it would be off by 0.7 of how far those were from it.
         LeftMps = _fresh ? left : Told(LeftMps, left);
         RightMps = _fresh ? right : Told(RightMps, right);
         _fresh = false;

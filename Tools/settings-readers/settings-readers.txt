@@ -728,6 +728,7 @@ conn.implementGpsEnabled
   app      ImplementGpsService.PublishSectionsView
   app      ImplementGpsService.SectionsOn
   app      ImplementGpsService.SyncListener
+  app      ImplementSteerService.Tick
   app      ProfileChain.WhyNot
   app      RealisticSimulation.MachineStamp
   app      RealisticSimulation.MountedAntenna
@@ -1388,6 +1389,8 @@ tool.defaultSectionWidth
   app      MainViewModel.SyncGuidanceStateToPipeline  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      MainViewModel.TramValueRefused  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth > VehicleToolLimits.Check)
   app      MainViewModel.TramValueRefused  (via VehicleToolLimits.ImplementWidthAfter > VehicleToolLimits.Check)
+  app      MainViewModel.UpdateAutoTrackSelection  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
+  app      MainViewModel.UpdateAutoTrackSelection  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      MainViewModel.UpdateIsobusSectionCount  (via ConfigurationStore.NumSections)
   app      MainViewModel.WarnSectionsWithoutRelay  (via ConfigurationStore.NumSections)
   app      MainViewModel.ctor  (via ConfigurationStore.NumSections)
@@ -1623,7 +1626,7 @@ tool.length
   page     SceneProjector.BuildConfig -> Length
   page     SceneProjector.ConfigFingerprint
   report   DebugDumpService.BuildConfigSnapshot
-  js       length: alerts.js, app-menu.js, bars.js, card-pane.js, core.js, field-builder.js, fields.js, fork-extras.js, fps-test.js, frame.js, hand-tests.js, hud-tools.js, map-draw.js, map-input.js, map-layers.js, network.js, operator-text.js, osk.js, overlays.js, skia-setup.js, tracks.js, vt.js, web-cards.js, wizards.js; shown in cfg-controls.js, index.html
+  js       length: alerts.js, all-lines.js, app-menu.js, bars.js, card-pane.js, core.js, field-builder.js, fields.js, fork-extras.js, fps-test.js, frame.js, hand-tests.js, hud-tools.js, map-draw.js, map-input.js, map-layers.js, network.js, operator-text.js, osk.js, overlays.js, skia-setup.js, tracks.js, vt.js, web-cards.js, wizards.js; shown in cfg-controls.js, index.html
   save     ToolProfileJsonService
 
 tool.lookAheadOff
@@ -1744,6 +1747,8 @@ tool.numSections
   app      MainViewModel.SyncGuidanceStateToPipeline  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      MainViewModel.TramValueRefused  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth > VehicleToolLimits.Check)
   app      MainViewModel.TramValueRefused  (via VehicleToolLimits.ImplementWidthAfter > VehicleToolLimits.Check)
+  app      MainViewModel.UpdateAutoTrackSelection  (via ConfigurationStore._numSections > ConfigurationStore.ActualToolWidth)
+  app      MainViewModel.UpdateAutoTrackSelection  (via ToolConfig._sectionWidths > ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      MainViewModel.UpdateIsobusSectionCount
   app      MainViewModel.WarnSectionsWithoutRelay
   app      MainViewModel.ctor
@@ -1870,6 +1875,7 @@ tool.offset
   app      MainViewModel.InitializeTrackCommands  (via VehicleToolLimits.WhyCannotSteer)
   app      MainViewModel.RefSideOffset
   app      MainViewModel.SteeringGeometry
+  app      MainViewModel.UpdateAutoTrackSelection
   app      PassEnds.RigSides
   app      PlannedDrive.Aim
   app      RigGeometry.Geometry
@@ -1914,6 +1920,7 @@ tool.offsetSide
   app      MainViewModel.InitializeTrackCommands  (via VehicleToolLimits.WhyCannotSteer)
   app      MainViewModel.RefSideOffset
   app      MainViewModel.SteeringGeometry
+  app      MainViewModel.UpdateAutoTrackSelection
   app      PassEnds.RigSides
   app      PlannedDrive.Aim
   app      RigGeometry.Geometry
@@ -1966,6 +1973,7 @@ tool.overlap
   app      MainViewModel.SwapTrackAB
   app      MainViewModel.SyncGuidanceStateToPipeline
   app      MainViewModel.TramValueRefused  (via VehicleToolLimits.Check)
+  app      MainViewModel.UpdateAutoTrackSelection
   app      PerImplementService.Offer
   app      PlannedDrive.Aim
   app      PlannedDrive.Complete
@@ -2033,6 +2041,7 @@ tool.overlapSide
   app      MainViewModel.SwapTrackAB
   app      MainViewModel.SyncGuidanceStateToPipeline
   app      MainViewModel.TramValueRefused  (via VehicleToolLimits.Check)
+  app      MainViewModel.UpdateAutoTrackSelection
   app      PerImplementService.Offer
   app      PlannedDrive.Aim
   app      PlannedDrive.Complete
@@ -2187,6 +2196,7 @@ tool.sectionWidth
   app      MainViewModel.SwapTrackAB  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      MainViewModel.SyncGuidanceStateToPipeline  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      MainViewModel.TramValueRefused  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth > VehicleToolLimits.Check)
+  app      MainViewModel.UpdateAutoTrackSelection  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      PassEnds.RigSides  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      PerImplementService.Offer  (via ToolConfig.GetSectionWidth > ConfigurationStore.ActualToolWidth)
   app      PgnBuilder.BuildSectionDimensionsPgn  (via ToolConfig.GetSectionWidth)
@@ -2435,7 +2445,7 @@ tram.display
   page     SceneProjector.BuildConfig -> Display
   page     SceneProjector.BuildTick
   page     SceneProjector.ConfigFingerprint
-  js       display: app-menu.js, bars.js, card-pane.js, core.js, fields.js, fps-test.js, hud-tools.js, map-draw.js, map-input.js, network.js, osk.js, overlays.js, tracks.js, vt.js, web-cards.js, wizards.js; shown in config-panels.js, index.html, settings-panels.js
+  js       display: all-lines.js, app-menu.js, bars.js, card-pane.js, core.js, fields.js, fps-test.js, hud-tools.js, map-draw.js, map-input.js, network.js, osk.js, overlays.js, tracks.js, vt.js, web-cards.js, wizards.js; shown in config-panels.js, index.html, settings-panels.js
   save     ProfileJsonServiceV1, ToolProfileJsonService, ToolProfileService
 
 tram.line
@@ -2717,7 +2727,7 @@ uturn.style
   page     SceneProjector.BuildConfig -> Style
   page     SceneProjector.ConfigFingerprint
   report   DebugDumpService.BuildConfigSnapshot
-  js       style: alerts.js, app-menu.js, card-pane.js, control.js, core.js, fields.js, fps-test.js, hud-tools.js, map-input.js, network.js, overlays.js, skia-setup.js, tracks.js, vt.js, web-cards.js, wizards.js; shown in config-panels.js, index.html, settings-panels.js
+  js       style: alerts.js, all-lines.js, app-menu.js, card-pane.js, control.js, core.js, fields.js, fps-test.js, hud-tools.js, map-input.js, network.js, overlays.js, skia-setup.js, tracks.js, vt.js, web-cards.js, wizards.js; shown in config-panels.js, index.html, settings-panels.js
   save     ProfileJsonServiceV1, ToolProfileJsonService, ToolProfileService
 
 uturn.teardrop
