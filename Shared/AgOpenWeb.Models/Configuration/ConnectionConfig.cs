@@ -156,14 +156,8 @@ public class ConnectionConfig : ObservableObject
     }
 
     // ... and the sections are switched and the coverage painted where its GPS puts the implement, turned about the pin
-    // from the model's (Models.GPS.ImplementSectionPlacement), back to the model's when its GPS can't be trusted. Off by
-    // default.
-    private bool _implementGpsSections;
-    public bool ImplementGpsSections
-    {
-        get => _implementGpsSections;
-        set => SetProperty(ref _implementGpsSections, value);
-    }
+    // from the model's (Models.GPS.ImplementSectionPlacement), back to the model's when its GPS can't be trusted. Always, with
+    // Implement GPS on (no setting of its own since 17 Dec 2026).
 
     // PGN 100, corrected position (Network IO, #337): sent on every fix to the module subnet
     // and to AgIO's loopback port, for seed monitors, rate controllers and GPS_Out. With it,

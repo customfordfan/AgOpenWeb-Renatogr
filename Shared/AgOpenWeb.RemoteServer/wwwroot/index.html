@@ -68,6 +68,11 @@
           <span id="sb-fixdot" class="dot"></span>
           <span id="sb-fix">—</span>
         </button>
+        <!-- The implement receiver's own button, beside the tractor's: shown only while the implement GPS is on (fork only). -->
+        <button id="sb-implbtn" title="Implement GPS detail" hidden>
+          <span id="sb-impldot" class="dot"></span>
+          <span id="sb-impl">Impl</span>
+        </button>
         <span id="sb-age" class="sb-sec"></span>
         <span id="sb-hz" class="sb-sec" translate="no"></span>
       </div>
@@ -88,6 +93,23 @@
         <div class="gc-row"><span class="gc-k">Heading:</span><span class="gc-v" id="gc-hdg">—</span></div>
         <div class="gc-row"><span class="gc-k">IMU Roll:</span><span class="gc-v" id="gc-roll">—</span></div>
         <div class="gc-row"><span class="gc-k">FPS:</span><span class="gc-v" id="gc-fps">—</span></div>
+      </div>
+      <!-- Implement-GPS card: the same as the tractor's, for the implement's own receiver (fork only). -->
+      <div id="sb-implcard">
+        <div class="gc-ll" id="ic-title">Implement GPS</div>
+        <div class="gc-ll" id="ic-lat">—</div>
+        <div class="gc-ll" id="ic-lon">—</div>
+        <div class="gc-rule"></div>
+        <div class="gc-row"><span class="gc-k">Elev:</span><span class="gc-v" id="ic-elev">—</span></div>
+        <div class="gc-row"><span class="gc-k"># Sats:</span><span class="gc-v" id="ic-sats">—</span></div>
+        <div class="gc-row"><span class="gc-k">HDOP:</span><span class="gc-v" id="ic-hdop">—</span></div>
+        <div class="gc-row"><span class="gc-k">Fix:</span><span class="gc-v" id="ic-fix">—</span></div>
+        <div class="gc-row"><span class="gc-k">Age:</span><span class="gc-v" id="ic-age">—</span></div>
+        <div class="gc-row"><span class="gc-k">Sentence:</span><span class="gc-v" id="ic-sentence">—</span></div>
+        <div class="gc-rule"></div>
+        <div class="gc-row"><span class="gc-k">Heading:</span><span class="gc-v" id="ic-hdg">—</span></div>
+        <div class="gc-row"><span class="gc-k">Roll:</span><span class="gc-v" id="ic-roll">—</span></div>
+        <div class="gc-row"><span class="gc-k">Rate:</span><span class="gc-v" id="ic-rate">—</span></div>
       </div>
       <!-- Field data card (#321): toggled by the rotating field line. AgOpenGPS FormFieldData.
            The fc-bnd rows need a boundary. Remaining is the ground inside the field still to paint
@@ -210,7 +232,7 @@
   <button id="maptap-cancel">✕ Cancel</button>
   <div id="maptap-ab">A</div>
   <div id="alllines-pop"><div id="al-name"></div><div id="al-hidden">Hidden</div>
-    <div class="al-btns"><button id="al-use">Use line</button><button id="al-cancel">Cancel</button></div></div>
+    <div class="al-btns"><button id="al-use">Use line</button><button id="al-delete">Delete line</button><button id="al-cancel">Cancel</button></div></div>
   <!-- Draw-track toolbar. Shown while drawing an AB/curve on the map.
        Undo/Finish appear only in curve mode; Cancel always. -->
   <div id="draw-toolbar">
@@ -569,6 +591,7 @@
       <div class="cfg-tabs cfg-subtabs">
         <button class="cfg-tab active" data-strip="tc-sub" data-tab="tcs-type">Type</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-hitch">Hitch</button>
+        <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-implgps" id="tc-implgps-tab" hidden>Implement GPS</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-timing">Timing</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-offset">Offset</button>
         <button class="cfg-tab" data-strip="tc-sub" data-tab="tcs-pivot">Pivot</button>
@@ -630,6 +653,8 @@
             <label>Implement length (<span class="u" data-unit="m"></span>)</label><input class="cfg-num" data-unit="m" data-key="tool.length" type="number" step="0.01">
           </div>
         </div>
+      </div>
+      <div id="tcs-implgps" class="cfg-body" data-strip="tc-sub" hidden>
         <!-- The implement GPS's antenna (fork only): kept with the other implement measures, in the units chosen for the app. Shown
              only with Implement GPS on in Network IO. Its values come on the Status frame (implementGps), not the Config frame. -->
         <div id="tc-ia" hidden>
@@ -647,6 +672,26 @@
             </div>
           </div>
         </div>
+        <div id="tc-ig-roll">
+      <label class="nio-bcrow" title="When the roll shown is to the wrong side on a slope">
+        <input type="checkbox" class="nio-chk" id="nio-impl-inv" data-key="conn.implementGpsRollInvert">
+        <span class="nio-mod">Invert roll</span>
+      </label>
+      <div class="nio-btnrow">
+        <button id="nio-impl-zero" class="cfg-act rn-gated">Zero roll (on level ground)</button>
+      </div>
+      <div class="nio-btnrow">
+        <button id="nio-impl-turn" class="cfg-act">Zero by turning round…</button>
+      </div>
+      <div class="sa-hint" id="nio-impl-turnhint">No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.</div>
+      <label class="nio-bcrow" title="A sensor on the implement (in work or lifted), wired to the WORK input of the implement's own board, takes the place of the tractor module's work switch.">
+        <input type="checkbox" class="nio-chk" id="nio-impl-work" data-key="conn.implementGpsWorkSwitch">
+        <span class="nio-mod">Its WORK input is the work switch</span>
+      </label>
+      <div class="sa-hint">The sections go on and off with the implement's own sensor, as Tool › Switches › Work switch is set. The tractor module's work switch is then not used. With the board silent it reads as not in work.</div>
+      <div class="nio-warn" id="nio-impl-workwarn" hidden></div>
+        </div>
+        <div class="cfg-note" id="tc-ig-off">Implement GPS is off. Switch it on in Network IO to set it up here.</div>
       </div>
       <div id="tcs-timing" class="cfg-body" data-strip="tc-sub" hidden>
         <div class="cfg-diaggrid">
@@ -1131,24 +1176,6 @@
       <div class="nio-ntstatus" id="nio-impl-status"></div>
       <div class="nio-warn" id="nio-impl-why" hidden></div>
       <div class="sa-hint" id="nio-impl-lines" style="white-space:pre-line;overflow-wrap:anywhere;margin:4px 0 8px"></div>
-      <div class="sa-hint">The antenna's height, its place right of the implement's centre line and (trailed or tow-between) behind the hitch are set in Tool › Hitch › Implement GPS antenna.</div>
-      <label class="nio-bcrow" title="When the roll shown is to the wrong side on a slope">
-        <input type="checkbox" class="nio-chk" id="nio-impl-inv" data-key="conn.implementGpsRollInvert">
-        <span class="nio-mod">Invert roll</span>
-      </label>
-      <div class="nio-btnrow">
-        <button id="nio-impl-zero" class="cfg-act rn-gated">Zero roll (on level ground)</button>
-      </div>
-      <div class="nio-btnrow">
-        <button id="nio-impl-turn" class="cfg-act">Zero by turning round…</button>
-      </div>
-      <div class="sa-hint" id="nio-impl-turnhint">No level ground: the card measures the roll one way and turned round on the same spot, and shows the turn as you make it.</div>
-      <label class="nio-bcrow" title="A sensor on the implement (in work or lifted), wired to the WORK input of the implement's own board, takes the place of the tractor module's work switch.">
-        <input type="checkbox" class="nio-chk" id="nio-impl-work" data-key="conn.implementGpsWorkSwitch">
-        <span class="nio-mod">Its WORK input is the work switch</span>
-      </label>
-      <div class="sa-hint">The sections go on and off with the implement's own sensor, as Tool › Switches › Work switch is set. The tractor module's work switch is then not used. With the board silent it reads as not in work.</div>
-      <div class="nio-warn" id="nio-impl-workwarn" hidden></div>
       <!-- Steering the tractor for the implement (phase 8 of the passive implement steering plan; fork only). -->
       <hr class="nio-rule">
       <label class="nio-bcrow" title="AutoSteer steers the tractor so the implement, measured by its own GPS, stays on the line (AB lines and curves). Needs RTK on both and the tractor's roll.">
@@ -1159,11 +1186,7 @@
       <div class="sa-hint">On AB lines and curves AutoSteer keeps the implement on the line, not the tractor. U-turns, the way onto a pass, contour and recorded paths are steered as before. Any fault takes AutoSteer off with the alarm. Pure Pursuit only. Switched only with AutoSteer off.</div>
       <div class="nio-warn" id="nio-impl-steer-why" hidden></div>
       <div class="sa-hint" id="nio-impl-steer-lines" style="white-space:pre-line;margin:4px 0 8px" hidden></div>
-      <label class="nio-bcrow" title="On a slope a trailed implement slides downhill of the model. The sections are switched and the area painted where its own GPS puts it.">
-        <input type="checkbox" class="nio-chk" id="nio-impl-sections" data-key="conn.implementGpsSections">
-        <span class="nio-mod">Sections and painting where it really is</span>
-      </label>
-      <div class="sa-hint">Placed by its own GPS, turned about the pin from the model, while both receivers are RTK fixed at the same instant. Without that for 1 s, or more than 15° off the model, the model's place is used again, eased as the tractor drives. Check the antenna's measures and the roll zero first.</div>
+      <div class="sa-hint">With a trailed implement and its GPS RTK fixed beside the tractor's, the sections are switched and the area painted where the implement really is, turned about the pin from the model. The safety stops near fences and obstacles look at the implement there too. Without a trusted fix for 1 s the model's place is used. Check the antenna's measures and the roll zero first.</div>
       <div class="sa-hint" id="nio-impl-sections-line"></div>
     </div>
   </div>
@@ -1503,6 +1526,7 @@
     <div class="fo-grid">
       <button class="fo-btn" id="fm-language">Language</button>
       <button class="fo-btn" id="fm-reset">Reset All Settings</button>
+      <button class="fo-btn" id="fm-updates">Check for Updates</button>
     </div>
     <div class="cfg-label" style="margin-top:10px">App Configuration</div>
     <div class="fo-grid">
@@ -1938,6 +1962,18 @@
     <div id="bb-list"></div>
     <div class="fo-grid" style="margin-top:10px"><button class="fo-btn" id="bb-showall">Show All</button></div>
   </div>
+  <!-- Check for Updates (fork only, js/updates.js): looks on GitHub only when the button is pressed, then offers the beta
+       and the stable release when either holds something new, and installs the one picked. Windows program window only. -->
+  <div id="updates" class="ln-panel sa-panel">
+    <div class="ln-hdr"><button class="ln-x fm-back" title="Back">←</button><span class="ln-hdr-title">Check for Updates</span><button class="ln-x ln-closex" title="Close">✕</button></div>
+    <div id="up-version" class="sa-hint"></div>
+    <div id="up-unsupported" class="sa-hint" style="display:none">Updating from here works only in the Windows program window and in the Android app. On other devices, download the new version by hand.</div>
+    <div class="fo-grid" style="margin-top:10px"><button class="fo-btn" id="up-check">Check for Updates</button></div>
+    <div id="up-status" class="sa-hint" style="margin-top:8px"></div>
+    <div id="up-bar" style="display:none;height:8px;border:1px solid var(--border);border-radius:4px;margin-top:6px"><div id="up-barfill" style="height:100%;width:0;background:#39FF6A"></div></div>
+    <div id="up-list"></div>
+    <div class="sa-hint" style="margin-top:10px">Your fields, vehicles, tools and settings are kept. The program closes and opens again by itself (on Android, your browser opens the GitHub download page: download the Android APK file there, then tap it and Install). On Windows, if the new version does not start, the old one is put back.</div>
+  </div>
   <!-- Language picker. -->
   <div id="language" class="ln-panel fm-panel">
     <div class="ln-hdr"><button class="ln-x fm-back" title="Back">←</button><span class="ln-hdr-title">Language</span><button class="ln-x ln-closex" title="Close">✕</button></div>
@@ -2004,42 +2040,32 @@
     <button class="cfg-act cfg-actwide fj-primary" id="br-submit" style="margin-top:10px">Create Bug Report</button>
     <div class="sa-hint" id="br-status" style="margin-top:6px"></div>
     <div id="br-sendbox" style="display:none">
-      <!-- Fork only: this build is Renato's version, so who the report goes to is chosen
-           (app-menu.js brShowTo): Renato, by his version's own report service (an issue on
-           renatorgr/AgOpenWeb, the zip in a private repository), or the official maintainers'
-           service, said plainly. -->
-      <div class="cfg-label" style="margin-top:8px" data-fx="bugReport">Send the report to</div>
-      <div class="ln-seg cfg-seg-full" id="br-to" data-fx="bugReport"><button class="ln-segbtn" data-to="fork">Renato (this version)</button><button class="ln-segbtn" data-to="official">Official maintainers</button></div>
-      <div class="sa-hint br-fork">This AgOpenWeb is Renato's version (renatorgr/AgOpenWeb), with changes the official one does not have. Send Report sends this report to Renato: an issue on his GitHub, the zip kept where only he can open it.</div>
-      <div class="sa-hint br-official">Send Report sends this report to the AgOpenWeb maintainers.</div>
-      <div class="sa-hint br-official" style="margin-top:4px" data-fx="bugReport">That is the official project (an issue on AgOpenGPS-Official/AgOpenWeb), not Renato. This is Renato's version: a problem with one of his changes is not theirs to fix.</div>
-      <div>
-        <div class="cfg-label" style="margin-top:8px">GitHub username</div>
+      <!-- Fork only (customfordfan/claudesteer): reports are not sent to a service. Save the Report puts the
+           zip on this device, to be emailed or messaged to whoever gave you this version. The old Send Report
+           controls stay in the page, hidden (css/panels.css, .br-nosend), for the code and tests that name them. -->
+      <div class="sa-hint" style="margin-top:8px">After you save the report, send the zip file to whoever gave you this version of AgOpenWeb, by email or message. Nothing is sent from the app.</div>
+      <div class="br-nosend">
         <input class="cfg-num fj-tx" id="br-ghuser" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <div class="cfg-label" style="margin-top:8px">or email</div>
         <input class="cfg-num fj-tx" id="br-email" type="email" autocapitalize="off" autocomplete="email" spellcheck="false">
-        <div class="sa-hint br-official" style="margin-top:4px">We need one of the two to reply. An email goes only to the maintainers with the report, never into the public issue, and is deleted with the report.</div>
-        <div class="sa-hint br-fork" style="margin-top:4px">Renato needs one of the two to reply. An email goes only to him, in the zip, never into the public issue.</div>
       </div>
       <div class="cfg-label" style="margin-top:8px">Screenshots or files (optional)</div>
       <div id="br-files"></div>
       <button class="cfg-act cfg-actwide" id="br-screenshot" style="margin-top:4px" data-fx="bugReport">Take Screenshot</button>
       <button class="cfg-act cfg-actwide" id="br-attach" style="margin-top:4px">Add Screenshot or File</button>
       <input type="file" id="br-file" multiple hidden>
-      <div class="sa-hint" id="br-attachstatus" style="margin-top:4px">Like the rest of the report, attachments go only to the maintainers.</div>
-      <div>
-        <button class="cfg-act cfg-actwide fj-primary" id="br-send" style="margin-top:8px">Send Report</button>
-        <div class="sa-hint" id="br-need" style="margin-top:6px"></div>
-        <div class="sa-hint" id="br-sendstatus" style="margin-top:6px"></div>
-        <button class="cfg-act cfg-actwide" id="br-openissue" style="margin-top:6px;display:none">Open Issue</button>
+      <div class="sa-hint" id="br-attachstatus" style="margin-top:4px">Attachments go into the zip with the rest of the report.</div>
+      <div class="br-nosend">
+        <button class="cfg-act cfg-actwide" id="br-send">Send Report</button>
+        <div class="sa-hint" id="br-need"></div>
+        <div class="sa-hint" id="br-sendstatus"></div>
+        <button class="cfg-act cfg-actwide" id="br-openissue" style="display:none">Open Issue</button>
       </div>
-      <div class="br-fork">
-        <div class="sa-hint" style="margin-top:10px">With no internet the report waits in the app and is sent by itself later. A build of your own can't be sent: save the report on this device.</div>
-        <button class="cfg-act cfg-actwide" id="br-forksave" style="margin-top:6px">Save the Report</button>
+      <div>
+        <button class="cfg-act cfg-actwide fj-primary" id="br-forksave" style="margin-top:10px">Save the Report</button>
         <div class="sa-hint" id="br-forkstatus" style="margin-top:6px"></div>
       </div>
     </div>
-    <button class="cfg-act cfg-actwide br-official" id="br-download" style="margin-top:6px;display:none">Download</button>
+    <button class="cfg-act cfg-actwide" id="br-download" style="margin-top:6px;display:none">Download</button>
   </div>
   <!-- Smart WAS Calibration — chain sub-panel of AutoSteer (watch-the-tractor:
        opts OUT of the light-dismiss scrim so you can pan/zoom to watch the tractor
@@ -2570,6 +2596,7 @@
   <script src="/js/operator-text.js"></script>
   <script src="/js/core.js"></script>
   <script src="/js/alerts.js"></script>
+  <script src="/js/gl-lost.js"></script>
   <script src="/js/skia-setup.js"></script>
   <script src="/js/map-input.js"></script>
   <script src="/js/sim-bar.js"></script>
@@ -2588,6 +2615,7 @@
   <script src="/js/hand-tests.js"></script>
   <script src="/js/fork-extras.js"></script>
   <script src="/js/bar-buttons.js"></script>
+  <script src="/js/updates.js"></script>
   <script src="/js/wizards.js"></script>
   <script src="/js/control.js"></script>
   <script src="/js/projection.js"></script>

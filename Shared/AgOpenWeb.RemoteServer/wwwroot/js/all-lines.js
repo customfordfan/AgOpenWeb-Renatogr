@@ -100,6 +100,17 @@ alEl('al-use').addEventListener('pointerdown', e => {
   transport.send('track.pickAny|' + l.index + (l.visible ? '' : ',1'));
   allLinesClose();
 });
+// Delete asks first (the Tracks list's own confirmation); the view stays open and shows the field's lines again.
+alEl('al-delete').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const l = AllLines.pick >= 0 ? AllLines.lines[AllLines.pick] : null;
+  if (!l || !iHoldControl) return;
+  showConfirm(tr('Delete Line'), tr("Delete '{name}'? This cannot be undone.", { name: l.name }), () => {
+    transport.send('track.delete|' + l.index);
+    AllLines.pick = -1; allLinesPop();
+    setTimeout(() => { if (AllLines.on) transport.send('lines.request'); }, 300);
+  }, null, tr('Delete'), null, true);
+});
 alEl('al-cancel').addEventListener('pointerdown', e => { e.preventDefault(); AllLines.pick = -1; allLinesPop(); });
 alEl('rn-alllines').addEventListener('pointerdown', e => { e.preventDefault(); allLinesToggle(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && AllLines.on) allLinesClose(); });

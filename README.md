@@ -1,9 +1,29 @@
-# AgOpenWeb with a sprayer readout
+# AgOpenWeb: passive implement steering fork
 
-This is a fork of [AgOpenGPS-Official/AgOpenWeb](https://github.com/AgOpenGPS-Official/AgOpenWeb).
+This is a fork of [renatorgr/AgOpenWeb](https://github.com/renatorgr/AgOpenWeb) (Renato's fork), which is itself a fork of [AgOpenGPS-Official/AgOpenWeb](https://github.com/AgOpenGPS-Official/AgOpenWeb). It is kept at [customfordfan/claudesteer](https://github.com/customfordfan/claudesteer). Everything in Renato's fork is here too; Renato's changes are described below, and what this fork adds on top of them comes first.
+
+**Beta build of this fork:** [customfordfan/claudesteer releases › beta](https://github.com/customfordfan/claudesteer/releases/tag/beta)
+
+## What is different from Renato's fork
+
+This fork's goal is the best precision the system can reach when the implement is pulled behind the tractor and is not steered itself (a "passive" implement, such as a trailed seed drill), and never worse than steering the tractor alone. The main additions:
+
+- **A GPS on the implement.** A second receiver on the implement (Network IO › Implement GPS, off by default) tells where the implement really is, including when it slides downhill on a slope. Its settings are in Tool, the setup wizard has a step for it, and it has its own card on the top bar. The implement is drawn where its GPS puts it, and its roll shows on the roll gauge beside the tractor's.
+- **Sections and painting follow the implement.** With the implement's GPS trusted, the sections switch and the map paints where the implement really is, and the fence and obstacle safety stops look there too.
+- **Steering the tractor for the implement.** An optional setting (off by default) that steers the tractor so the implement's working point stays on the line, on AB lines, curves, contour passes and U-turns. It learns each tractor and implement pair as it works, and Tool › Type has a *Reset implement learning* button. Every stop it makes takes AutoSteer off with an alarm and a message; it never falls back to plain line guidance.
+- **Which distance is whose.** The light bar shows the tractor's distance from the line and, under it, the implement's.
+- **Realistic simulator.** A tick box on the simulator bar adds roll, pitch and side draft on average ground, and the simulator can send an implement GPS, so this can be tried without a tractor. The simulator never steers a real steer module.
+- **Data written for field trials.** The implement GPS day file records how far the implement is from its pass, so trials can be judged afterwards.
+- **Zeroing the roll by turning round**, for the implement and for the tractor.
+- **Show all lines**, **Quick AB** recording from the tractor or the implement, **Check for Updates** (Windows) that installs this fork's beta or stable release, and the tractor's tip speeds in PGN 229.
+- **Documentation:** this fork's `CLAUDE.md` and the pages in `Docs/` describe each of these in detail.
+
+## From Renato's fork
+
+The rest of this README is Renato's fork, which this one builds on.
 
 > [!TIP]
-> **Easier to read:** [the fork's documentation site](https://renatorgr.github.io/AgOpenWeb-Fork-Doc/) explains each of this fork's changes in short pages, with pictures, where to find it in the menus, and which ones are not in the beta yet. This README lists the same changes in full.
+> **Easier to read:** [Renato's documentation site](https://renatorgr.github.io/AgOpenWeb-Fork-Doc/) explains his fork's changes in short pages, with pictures. It does not cover what this fork adds.
 
 - It adds a **sprayer readout**: boom pressure, flow and alarms from the sprayer's machine module, shown in a strip above the section buttons.
 - It also carries [some changes that the official version doesn't have yet](#other-changes-in-this-fork).
@@ -41,7 +61,7 @@ Most of these have been offered to the official project too. When one is merged 
 
 ### Switching the extras off
 
-**Fork Extras page.** File / Application Menu › *Fork Extras* switches some of this fork's extras off on this computer. An extra switched off works the official way at that point, so you can try without it on the tractor without installing another build. Every extra is on by default but one (below). The choice is kept on this computer (not in the vehicle or tool profile), written in the log, and listed in a bug report. The two that change the steering (a front implement round bends, the S onto a line beside a hard fence) are switched only with AutoSteer off. The U-turn skip kept per field can be switched off (the choice then stays in memory and carries to the next field, as in the official app), and so can the simulator's 10x time-lapse (10x then drives ten times faster, as in the official app; switched only with the 10x off). One extra is off until you switch it on, as in the official app: the diagnostics line under the status bar (FPS, LINK, CTRL), which the official app shows only with the `.show_dev_overlay` file in the AgOpenWeb folder (that still works). With *Go around, low obstacles and the obstacle tools* off (switched only with AutoSteer off), an obstacle chosen as Go around gets a U-turn before it and a low one is hard, as the official app reads the field, and the Go around column, Low, the circles, drawing and ticking tools and their settings are hidden; the choices stay in the field for when you switch it on again. With *The U-turn tab's extras* off (switched only with AutoSteer off), the U-turn tab has only the official settings: no driving across a headland gap, a new line joined at its nearest point, AutoSteer off at a dead end with no way through the headland, U-turns planned for the tractor, no teardrop and U-turns at the turn line; those settings are hidden and kept. With *Field tools* off, Offset Fix's *Move the field instead*, the headland *Along the Passes* and the field card's *Unpainted in an area* are hidden and not taken (a headland already made along the passes stays). With *Steering tests* off (switched only with AutoSteer off), the Steer Wizard has no Tune steering step and Tune on Line and the sim bar's Bench are hidden; a line tune running stops and Bench goes off. With *Map drawings* off, the map is drawn as in the official app: the section bars instead of the implement's picture, the plain coverage colour, and the vehicle pictures as they are (no maker's colour, no dual or rolling wheels, no brake lights), and the green path of a U-turn drawn where the tractor goes, not where a front or a trailed implement goes; those settings are hidden and kept. With *Bug report* off, the bug report is made and sent as in the official app: no Take Screenshot, the field's background image always in, and Send Report to the official maintainers.
+**Fork Extras page.** File / Application Menu › *Fork Extras* switches some of this fork's extras off on this computer. An extra switched off works the official way at that point, so you can try without it on the tractor without installing another build. Every extra is on by default but one (below). The choice is kept on this computer (not in the vehicle or tool profile), written in the log, and listed in a bug report. The two that change the steering (a front implement round bends, the S onto a line beside a hard fence) are switched only with AutoSteer off. The U-turn skip kept per field can be switched off (the choice then stays in memory and carries to the next field, as in the official app), and so can the simulator's 10x time-lapse (10x then drives ten times faster, as in the official app; switched only with the 10x off). One extra is off until you switch it on, as in the official app: the diagnostics line under the status bar (FPS, LINK, CTRL), which the official app shows only with the `.show_dev_overlay` file in the AgOpenWeb folder (that still works). With *Go around, low obstacles and the obstacle tools* off (switched only with AutoSteer off), an obstacle chosen as Go around gets a U-turn before it and a low one is hard, as the official app reads the field, and the Go around column, Low, the circles, drawing and ticking tools and their settings are hidden; the choices stay in the field for when you switch it on again. With *The U-turn tab's extras* off (switched only with AutoSteer off), the U-turn tab has only the official settings: no driving across a headland gap, a new line joined at its nearest point, AutoSteer off at a dead end with no way through the headland, U-turns planned for the tractor, no teardrop and U-turns at the turn line; those settings are hidden and kept. With *Field tools* off, Offset Fix's *Move the field instead*, the headland *Along the Passes* and the field card's *Unpainted in an area* are hidden and not taken (a headland already made along the passes stays). With *Steering tests* off (switched only with AutoSteer off), the Steer Wizard has no Tune steering step and Tune on Line and the sim bar's Bench are hidden; a line tune running stops and Bench goes off. With *Map drawings* off, the map is drawn as in the official app: the section bars instead of the implement's picture, the plain coverage colour, and the vehicle pictures as they are (no maker's colour, no dual or rolling wheels, no brake lights), and the green path of a U-turn drawn where the tractor goes, not where a front or a trailed implement goes; those settings are hidden and kept. With *Bug report* off, the bug report is made as in the official app: no Take Screenshot and the field's background image always in. Reports are saved as a zip, not sent (*Who a bug report goes to*, below).
 
 - *Field card beside the buttons*, *Field card see-through and compact*, *Rate counts the sections on*, *Ground left, time left and work time*, *Slow down before a Go around bend*, *Speeds in km/h*: the extras of the same names below.
 - *Web cards*, *AgShare*, *ISOBUS virtual terminal*: the official app has them built but switched off until its v1.0; this fork runs them. The virtual terminal changes the next time AgOpenWeb starts.
@@ -329,15 +349,11 @@ Flags, recorded paths and the worked area stay where the GPS put them.
 
 ### Bug reports and the log
 
-**Who a bug report goes to.** "Send Report" goes to the official AgOpenWeb maintainers (an issue on AgOpenGPS-Official/AgOpenWeb), not to Renato, and only they can download the report.
+**Who a bug report goes to.** In this fork nothing is sent from the app. "Create Bug Report" makes the zip, and "Save the Report" writes your title and description into it and opens it in the browser to be saved on the device. Then email or message the zip to whoever gave you this version. (In the official app "Send Report" goes to the official maintainers, and in Renato's fork to Renato; this fork's panel hides that button.)
 
-- So after "Create Bug Report" the panel asks who it is for: **Renato (this version)**, the first choice, or **Official maintainers**.
-- For Renato: "Send Report" sends it to this version's own report service. It opens an issue here, on renatorgr/AgOpenWeb, and keeps the zip in a private repository: only a link to it is on the issue, and it opens only for Renato.
-- No title or description is needed, only a GitHub username or an email so Renato can reply. An email stays in the zip, never on the issue.
-- With no internet the report waits and goes by itself when the device is back online, as the official one does.
-- If it can't be sent at all (a build with changes of your own): "Save the Report" writes the title and description into the zip and opens it in the browser to be saved on the device.
-- For the official maintainers, the panel says that is not Renato, then works as before.
-- Screenshots and files added in the panel go into the zip either way.
+- Screenshots and files added in the panel go into the zip.
+- The whole day's logs go into each report, as the last 48 MB of each kind, since nothing marks them as sent.
+- A problem that is in the official AgOpenWeb too can be reported to the official maintainers from the official app.
 
 **Screenshot in a bug report.** After "Create Bug Report", "Take Screenshot" adds a picture of the whole AgOpenWeb screen as it is at that moment to the report as a JPEG, without the Bug Report panel over it.
 
@@ -368,7 +384,7 @@ So a bug report holds the numbers without a screenshot of each result, with a po
 
 ## Download
 
-Get the [Beta build of this fork](https://github.com/renatorgr/AgOpenWeb/releases/tag/beta).
+Get the [Beta build of this fork](https://github.com/customfordfan/claudesteer/releases/tag/beta).
 
 - It has the official Beta's files for Windows, Linux and Android (see "Download & run" below), but no macOS `.dmg`. The macOS row of that table is for the official build only: on a Mac, build this fork from source (see "Building from source" below).
 - Its title shows when it was built and from which commit.
@@ -380,40 +396,14 @@ The beta is not rebuilt on a schedule. To build a new one from `implements-extra
 
 | Branch | What it holds |
 |---|---|
-| `implements-extras` (default) | The official `develop` plus the changes above. All work on this fork goes here. |
-| `develop` | An exact copy of the official `develop`. Don't commit to it. |
-| `sync-implements-extras` | The daily update on its way into `implements-extras`. Don't commit to it. |
+| `Main` (default) | This fork: Renato's fork plus the changes described at the top. All work on this fork goes here. |
 
-Until 30 November 2026 `implements-extras` was called `pulverizador` (and `sync-implements-extras` was `sync-pulverizador`). GitHub sends old links to the new names. A clone made before then moves to the new name with:
-
-```
-git branch -m pulverizador implements-extras
-git fetch origin --prune
-git branch -u origin/implements-extras implements-extras
-git remote set-head origin -a
-```
-
-The official changes come in once a day, with nothing to press:
-
-1. The newest official `develop` commit is merged into `sync-implements-extras`, and any conflict with this fork's changes is resolved there.
-2. A pull request, "Sync implements-extras with official develop …", runs CI on it.
-3. It is merged into `implements-extras` only when every check has passed on that same commit. With a red check it stays open until it is fixed.
-
-This is done by a scheduled Claude Code session, not by a GitHub Action:
-
-- an Action can't resolve a conflict;
-- it may not change workflow files;
-- and a pull request it opens starts no CI.
-
-Don't use "Sync fork" or "Discard commits" on `implements-extras`.
-
-A GitHub Action ([`sync-develop.yml`](.github/workflows/sync-develop.yml)) only keeps `develop` a copy of the official one. Its run fails when `implements-extras` has fallen more than three days behind, which means the daily update has stopped.
+Renato's changes are brought in by hand, by T, when wanted. There is no daily automatic update in this repository.
 
 Tags:
 
 - The `beta` tag belongs to the beta release: leave it alone.
-- The `v…` tags are copies of the official ones.
-- Don't push tags to this fork from a computer: a `v…` tag pushed here starts a release build.
+- Don't push `v…` tags to this fork from a computer: a `v…` tag pushed here starts a release build.
 
 ---
 

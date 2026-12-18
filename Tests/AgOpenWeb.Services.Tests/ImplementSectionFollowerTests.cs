@@ -34,14 +34,14 @@ public class ImplementSectionFollowerTests
     }
 
     [Test]
-    public void A_drill_measured_two_degrees_off_is_followed_at_three_degrees_a_metre()
+    public void A_drill_measured_two_degrees_off_is_followed_at_once()
     {
         var p = new ImplementSectionFollower();
-        Drive(p, 0.5, 2.0, enabled: true);
+        Drive(p, 0.1, 2.0, enabled: true);
         Assert.Multiple(() =>
         {
             Assert.That(p.Following, Is.True);
-            Assert.That(p.DiffDeg, Is.EqualTo(1.5).Within(1e-9), "half a metre: 1.5 of the 2 degrees");
+            Assert.That(p.DiffDeg, Is.EqualTo(2.0).Within(1e-9), "the first fix: the 2 degrees whole, no easing");
         });
         Drive(p, 1, 2.0, enabled: true, startMs: 1500);
         Assert.That(p.DiffDeg, Is.EqualTo(2.0).Within(1e-9));
@@ -49,7 +49,7 @@ public class ImplementSectionFollowerTests
     }
 
     [Test]
-    public void Standing_still_nothing_moves()
+    public void Standing_still_it_is_followed_all_the_same()
     {
         var p = new ImplementSectionFollower();
         for (long t = 1100; t < 5000; t += 100)
@@ -60,17 +60,17 @@ public class ImplementSectionFollowerTests
         Assert.Multiple(() =>
         {
             Assert.That(p.Following, Is.True);
-            Assert.That(p.DiffDeg, Is.EqualTo(0));
+            Assert.That(p.DiffDeg, Is.EqualTo(3.0), "the implement's own GPS is where it is, moving or not");
         });
     }
 
     [Test]
-    public void One_fix_after_a_gap_moves_no_more_than_a_metre_allows()
+    public void One_fix_after_a_gap_is_followed_whole()
     {
         var p = new ImplementSectionFollower();
         p.Take(10, 1100);
         p.Step(25, true, 1100);
-        Assert.That(p.DiffDeg, Is.EqualTo(ImplementSectionPlacement.RateDegPerM * ImplementSectionPlacement.RateStepM).Within(1e-9));
+        Assert.That(p.DiffDeg, Is.EqualTo(10).Within(1e-9));
     }
 
     [Test]
@@ -86,9 +86,22 @@ public class ImplementSectionFollowerTests
 
     [TestCase(15.5)]
     [TestCase(-20)]
+    [TestCase(40)]
+    public void A_measure_is_taken_whatever_its_size_there_is_no_limit_against_the_model(double diffDeg)
+    {
+        var p = new ImplementSectionFollower();
+        Assert.That(p.Take(diffDeg, 1100), Is.True);
+        p.Step(Step, true, 1100);
+        Assert.Multiple(() =>
+        {
+            Assert.That(p.Following, Is.True);
+            Assert.That(p.DiffDeg, Is.EqualTo(diffDeg).Within(1e-9));
+        });
+    }
+
     [TestCase(double.NaN)]
     [TestCase(double.PositiveInfinity)]
-    public void A_measure_past_fifteen_degrees_or_no_number_is_not_taken(double diffDeg)
+    public void A_measure_that_is_no_number_is_not_taken(double diffDeg)
     {
         var p = new ImplementSectionFollower();
         Assert.That(p.Take(diffDeg, 1100), Is.False);
@@ -102,7 +115,7 @@ public class ImplementSectionFollowerTests
     }
 
     [Test]
-    public void With_no_measure_for_a_second_it_eases_back_to_the_model_as_the_tractor_drives()
+    public void With_no_measure_for_a_second_it_goes_back_to_the_model_at_once()
     {
         var p = new ImplementSectionFollower();
         long t = Drive(p, 2, 2.0, enabled: true);
@@ -114,21 +127,20 @@ public class ImplementSectionFollowerTests
         Assert.That(p.DiffDeg, Is.EqualTo(2.0).Within(1e-9));
         t = Drive(p, 0.2, double.NaN, enabled: true, startMs: t);
         Assert.That(p.Following, Is.False, "1.1 s after the last measure");
-        Drive(p, 1, double.NaN, enabled: true, startMs: t);
-        Assert.That(p.DiffDeg, Is.EqualTo(0), "eased back over two thirds of a metre");
+        Assert.That(p.DiffDeg, Is.EqualTo(0), "the model's at once, no gentle move");
     }
 
     [Test]
-    public void Switched_off_it_eases_back_to_the_model_and_does_not_jump()
+    public void Switched_off_it_is_the_model_at_once()
     {
         var p = new ImplementSectionFollower();
         long t = Drive(p, 2, -2.4, enabled: true);
         Assert.That(p.DiffDeg, Is.EqualTo(-2.4).Within(1e-9));
-        Drive(p, 0.4, -2.4, enabled: false, startMs: t);
+        Drive(p, 0.1, -2.4, enabled: false, startMs: t);
         Assert.Multiple(() =>
         {
             Assert.That(p.Following, Is.False);
-            Assert.That(p.DiffDeg, Is.EqualTo(-1.2).Within(1e-9));
+            Assert.That(p.DiffDeg, Is.EqualTo(0));
         });
     }
 
@@ -141,7 +153,7 @@ public class ImplementSectionFollowerTests
         Assert.That(p.DiffDeg, Is.EqualTo(2.0).Within(1e-9), "followed before the fix with no time");
         p.Step(Step, true, -10);
         Assert.That(p.Following, Is.False, "a tractor fix with no time: no measure is fresh");
-        Assert.That(p.DiffDeg, Is.EqualTo(1.7).Within(1e-9), "eased back as the tractor drives");
+        Assert.That(p.DiffDeg, Is.EqualTo(0), "back to the model at once");
     }
 
     [Test]

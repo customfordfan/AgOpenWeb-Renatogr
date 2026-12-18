@@ -257,11 +257,11 @@ public partial class MainViewModel
     /// off and a track is active, the visible track whose heading and nearest pass fit the tractor best, the one in
     /// use kept unless another is clearly better (<see cref="Services.Track.AutoTrackPicker"/>; the boundary curve
     /// only on its first laps). With no active track it does nothing, so turning a track off sticks (#111), unless
-    /// its button has just turned it on: then it picks the best fit at once (a field just opened; fork only).
+    /// its button has just turned it on: then it picks the best fit at once (a field just opened; fork only), every 0.5 s.
     /// </summary>
     internal void UpdateAutoTrackSelection(AgOpenWeb.Models.Position position)
     {
-        var selected = SelectedTrack;
+        var selected = SelectedTrack; _autoTrack.Sync(selected, IsAutoSteerEngaged);
         if (!IsAutoTrackEnabled || IsAutoSteerEngaged)
         {
             _autoTrack.ResetPending();
@@ -274,14 +274,14 @@ public partial class MainViewModel
             ? State.Guidance.NudgeOffset : Models.Track.TrackPassPosition.Read(t, width).Nudge;
         if (selected == null)
         {
-            if (_autoTrack.FirstPickWanted && _autoTrack.PickFirst(State.Field.Tracks, pivot, heading, width, Tool.Offset, nudgeOf) is { } first)
+            if (_autoTrack.FirstPickWanted && _autoTrack.PickFirst(State.Field.Tracks, pivot, heading, width, Tool.Offset, nudgeOf, 4 * ConfigStore.Vehicle.Wheelbase) is { } first)
                 SelectedTrack = first;
             return;
         }
         _autoTrack.FirstPickWanted = false;
         if (State.Field.Tracks.Count < 2) { _autoTrack.ResetPending(); return; }
         var picked = _autoTrack.Pick(State.Field.Tracks, selected, pivot, heading, position.Speed * 3.6, IsReversing,
-            width, Tool.Offset, nudgeOf);
+            width, Tool.Offset, nudgeOf, 4 * ConfigStore.Vehicle.Wheelbase);
         if (!ReferenceEquals(picked, selected))
             SelectedTrack = picked;
     }

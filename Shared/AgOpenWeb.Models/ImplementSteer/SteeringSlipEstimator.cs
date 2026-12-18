@@ -23,7 +23,7 @@ public sealed class SteeringSlipEstimator
 {
     /// <summary>A turn slower than this, by the wheels, is not read (the yaw rate's noise would be most of it).</summary>
     public const double MinKinematicYawDegS = 1.5;
-    public const double MinSpeed = 1.0;
+    public const double MinSpeed = 0.5;
     /// <summary>The smoothing's time constant. Simulator-only value.</summary>
     public const double SmoothSeconds = 1.5;
     /// <summary>A reading outside these is no reading (a wheel angle sensor gone wrong is reported elsewhere).</summary>

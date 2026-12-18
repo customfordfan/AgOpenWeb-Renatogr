@@ -19,6 +19,27 @@ namespace AgOpenWeb.RemoteServer.Tests;
 [TestFixture]
 public class BugReportPanelPageTests
 {
+    // Fork only (customfordfan/claudesteer): reports are saved as a zip, not sent; the send controls are hidden.
+    [Test]
+    public void The_send_controls_are_hidden_and_Save_the_Report_is_shown()
+    {
+        var root = TestContext.CurrentContext.TestDirectory;
+        string? wwwroot = null;
+        for (var d = new DirectoryInfo(root); d != null && wwwroot == null; d = d.Parent)
+        {
+            var c = Path.Combine(d.FullName, "Shared", "AgOpenWeb.RemoteServer", "wwwroot");
+            if (Directory.Exists(c)) wwwroot = c;
+        }
+        Assert.That(wwwroot, Is.Not.Null);
+        var html = File.ReadAllText(Path.Combine(wwwroot!, "index.html"));
+        var css = File.ReadAllText(Path.Combine(wwwroot!, "css", "panels.css"));
+        Assert.That(css, Does.Contain(".br-nosend { display: none !important; }"));
+        var wrapper = Regex.Match(html, "<div class=\"br-nosend\">(?:(?!</div>).)*id=\"br-send\"", RegexOptions.Singleline);
+        Assert.That(wrapper.Success, Is.True, "Send Report must sit in the hidden wrapper");
+        Assert.That(html, Does.Contain("id=\"br-forksave\""));
+        Assert.That(html, Does.Not.Contain("Send Report sends this report to Renato"));
+    }
+
     [Test]
     public void Send_waits_while_something_is_being_added_to_the_report()
     {
@@ -30,6 +51,36 @@ public class BugReportPanelPageTests
             out(before + '|' + during + '|' + el('br-send').disabled + ',' + el('br-attach').disabled);
             """);
         Assert.That(r, Is.EqualTo("false|true,true,true|false,false"));
+    }
+
+    // Fork only: Send Report goes to Renato's version's own service with Fork Extras › Bug report on or off, with no
+    // title or description needed; the official maintainers' service takes reports only from the official
+    // repository's builds (Chris, 17 Dec 2026), and the panel no longer offers it.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Send_goes_to_Renatos_service_with_the_bug_report_extra_on_or_off(bool on)
+    {
+        var r = Run($$"""
+            bugReportExtraOn = {{(on ? "true" : "false")}};
+            const need = brMissing();
+            brSend();
+            out(need + '|' + sent.join() + '|' + el('br-send').disabled);
+            """);
+        Assert.That(r, Is.EqualTo("|app.bugReport.sendFork|bugreport_x.zip\trenatorgr\t\t\t|true"));
+    }
+
+    // Only the way to reply is asked for, as before for Renato; an email does as well as a GitHub username.
+    [Test]
+    public void Send_asks_only_for_a_way_to_reply()
+    {
+        var r = Run("""
+            el('br-ghuser').value = '';
+            const none = brMissing(); brSend(); const sentWithNone = sent.length;
+            el('br-email').value = 'someone@example.com';
+            const withEmail = brMissing(); brSend();
+            out(none + '|' + sentWithNone + '|' + withEmail + '|' + sent.join());
+            """);
+        Assert.That(r, Is.EqualTo("Add your GitHub username or email so we can reply|0||app.bugReport.sendFork|bugreport_x.zip\t\tsomeone@example.com\t\t"));
     }
 
     [Test]
@@ -143,7 +194,10 @@ public class BugReportPanelPageTests
             const el = id => { if (!els.has(id)) els.set(id, { id, value: '', disabled: false, textContent: '' }); return els.get(id); };
             const document = { getElementById: el, body: {}, createElement: () => canvas() };
             el('br-ghuser').value = 'renatorgr';
-            const tr = (s, v) => s, brToNow = () => 'fork', brAttachHint = () => '';
+            const tr = (s, v) => s, brAttachHint = () => '';
+            let bugReportExtraOn = true; const extraOn = () => bugReportExtraOn, FX = { BUG_REPORT: 1 };
+            const sent = [], transport = { send: m => sent.push(m) };
+            const localStorage = { setItem() {} };
             const rendered = [], renderBrFiles = () => rendered.push(brFiles.map(f => f.name).join('+'));
             const drawn = [];
             const canvas = () => ({ width: 0, height: 0,
@@ -155,12 +209,10 @@ public class BugReportPanelPageTests
             const ckcv = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) };
             const getComputedStyle = () => ({ backgroundColor: '#000', display: 'block' });
             const devicePixelRatio = 3, dpr = 2, innerWidth = 10, innerHeight = 10;
-            const BR_MIN_TITLE = 15, BR_MIN_DESC = 40;
             const brOne = id => document.getElementById(id).value.replace(/\t/g, ' ').trim();
-            const brChars = s => [...s].length;
 
             """);
-        foreach (var name in new[] { "brSetAttaching", "brUpdateSend", "brMissing", "brDetach", "brChangeFiles", "brScreenshot" })
+        foreach (var name in new[] { "brSetAttaching", "brUpdateSend", "brMissing", "brSend", "brDetach", "brChangeFiles", "brScreenshot" })
             script.AppendLine(Definition(js, name));
         script.AppendLine("const out = v => process.stdout.write(String(v));");
         script.AppendLine(body);

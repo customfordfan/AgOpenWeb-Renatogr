@@ -41,15 +41,14 @@ public class ImplementSectionsControlTickTests
         var estimator = Substitute.For<IPositionEstimator>();
         estimator.GetLatestSnapshot().Returns(new PoseSnapshot(new Vec2(0, 5), 0, 3, 0, 0, 0));
         estimator.GetPose(1).Returns(new InterpolatedPose(new Vec2(0, 5), 0, 3, 0));
-        tool.HitchPosition.Returns(new Vec3(0, 2, 0));
+        tool.HitchPosition.Returns(new Vec3(0, 3, 0));
         tool.ToolPosition.Returns(new Vec3(0, 0, 0));
         tool.ToolHeading.Returns(0.0);
         var heading = new ImplementSectionHeading();
         double d = 2.0 * Math.PI / 180;
         var tick = new ControlTick(tool, sections, Substitute.For<IAutoSteerService>(), estimator, heading);
-        tick.Run(1);   // the model's place: a turn is eased in as the pin goes on
+        tick.Run(1);   // the model's place
         heading.Set(d, Environment.TickCount64);
-        tool.HitchPosition.Returns(new Vec3(0, 3, 0));   // a metre on: 3 degrees' worth, past the 2 asked for
         estimator.GetPose(2).Returns(new InterpolatedPose(new Vec2(0, 5), 0, 3, 0));
 
         tick.Run(2);
@@ -88,51 +87,37 @@ public class ImplementSectionsControlTickTests
         sections.Received(1).Update(Arg.Any<Vec3>(), Arg.Is<double>(h => Math.Abs(h - 0.03) < 1e-12), Arg.Is(0.0), Arg.Is(3.0));
     }
 
-    // Sourcery on fork #654: a turn gone stale (the host loop held up) was dropped at once, and the painted strip jumped
-    // by the slip. It is eased back as the pin goes on, at the rate the host loop eases, and not while standing.
+    // 17 Dec 2026 (T): no gentle move. The turn is the host loop's at once, and the model's at once when it has gone
+    // stale (the host loop held up, the tractor's GPS silent).
     [Test]
-    public void A_turn_gone_stale_is_eased_back_as_the_pin_goes_on_not_dropped()
+    public void A_turn_gone_stale_is_the_model_at_once()
     {
         var heading = new ImplementSectionHeading();
-        double d = 2.0 * Math.PI / 180, rate = ImplementSectionPlacement.RateDegPerM * Math.PI / 180;
+        double d = 2.0 * Math.PI / 180;
         long now = Environment.TickCount64;
         var tool = new Vec3(0, -3, 0);
         heading.Set(d, now);
-        double m = -1.04;
-        for (int i = 0; i < 52; i++) heading.Place(new Vec3(0, m += 0.02, 0), tool, 0, 2, now);   // eased in over a metre
-        Assert.That(heading.Place(new Vec3(0, 0, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
+        Assert.That(heading.Place(new Vec3(0, 0, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12), "at once");
 
         long stale = now + ImplementSectionHeading.StaleMs + 100;
-        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool with { Northing = -2.98 }, 0, 2, stale).Heading,
-            Is.EqualTo(d - rate * 0.02).Within(1e-12), "eased by 2 cm's worth, not dropped");
-
-        // standing: the receivers' noise moves the pin, nothing moves
-        double before = heading.Place(new Vec3(0.01, 0.02, 0), tool, 0, 0.03, stale).Heading;
-        Assert.That(heading.Place(new Vec3(-0.01, 0.03, 0), tool, 0, 0.03, stale).Heading, Is.EqualTo(before));
-
-        double n = 0.03;
-        for (int i = 0; i < 100; i++) heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, stale);   // 2 m
-        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, stale), Is.EqualTo((tool, 0.0)),
-            "back on the model");
+        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool, 0, 2, stale), Is.EqualTo((tool, 0.0)),
+            "the model's place, standing or driving");
     }
 
     [Test]
-    public void The_tick_follows_the_host_loops_turn_at_its_rate_and_another_implement_at_once()
+    public void The_tick_follows_the_host_loops_turn_at_once_and_so_does_another_implement()
     {
         var heading = new ImplementSectionHeading();
-        double d = 2.0 * Math.PI / 180, rate = ImplementSectionPlacement.RateDegPerM * Math.PI / 180;
+        double d = 2.0 * Math.PI / 180;
         long now = Environment.TickCount64;
         var tool = new Vec3(0, -3, 0);
         heading.Set(0, now);
         heading.Place(new Vec3(0, 0, 0), tool, 0, 2, now);
-        heading.Set(d, now);   // the host loop asks for more than one tick's way allows
-        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(rate * 0.02).Within(1e-12));
-        double n = 0.02;
-        for (int i = 0; i < 50; i++) heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now);
-        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
+        heading.Set(d, now);
+        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
 
         heading.Forget();   // another implement, or not trailed
-        Assert.That(heading.Place(new Vec3(0, n, 0), tool, 0, 0, now), Is.EqualTo((tool, 0.0)), "at once, standing too");
+        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool, 0, 0, now), Is.EqualTo((tool, 0.0)), "at once, standing too");
     }
 
     // Sourcery on fork #654: another tool profile loaded put the sections back on the model only once the host loop had
@@ -144,22 +129,20 @@ public class ImplementSectionsControlTickTests
         store.Tool.IsToolRearFixed = false;
         store.Tool.IsToolTrailing = true;
         var heading = new ImplementSectionHeading(store);
-        double d = 2.0 * Math.PI / 180, rate = ImplementSectionPlacement.RateDegPerM * Math.PI / 180;
+        double d = 2.0 * Math.PI / 180;
         long now = Environment.TickCount64;
         var tool = new Vec3(0, -3, 0);
         heading.Set(d, now);
         double n = 0;
-        for (int i = 0; i < 50; i++) heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now);
         Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
 
         store.ActiveToolProfileName = "Barra pulverizador";
         Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now), Is.EqualTo((tool, 0.0)),
             "the model's place at once, with no host loop between");
 
-        // the host loop's next turn is the new implement's own: followed from the model at the rate, not put in place
+        // the host loop's next turn is the new implement's own, followed at once
         heading.Set(d, now);
-        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading,
-            Is.EqualTo(rate * 0.02).Within(1e-12));
+        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
     }
 
     // Sourcery on fork #654: the host loop's turn come back to 0 was set for no tool profile, so with the tick still easing
@@ -176,10 +159,10 @@ public class ImplementSectionsControlTickTests
         var tool = new Vec3(0, -3, 0);
         heading.Set(d, now);
         double n = 0;
-        for (int i = 0; i < 60; i++) heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now);
-        heading.Set(0, now);   // the host loop's turn back at 0, the tick a metre's way behind it
-        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading, Is.GreaterThan(0),
-            "eased back as the pin goes on");
+        heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now);
+        heading.Set(0, now);   // the host loop's turn back at 0
+        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now), Is.EqualTo((tool, 0.0)),
+            "the model's at once");
 
         store.ActiveToolProfileName = "Barra pulverizador";
         Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now), Is.EqualTo((tool, 0.0)),
@@ -195,12 +178,11 @@ public class ImplementSectionsControlTickTests
         store.Tool.IsToolRearFixed = false;
         store.Tool.IsToolTrailing = true;
         var heading = new ImplementSectionHeading(store);
-        double d = 2.0 * Math.PI / 180, rate = ImplementSectionPlacement.RateDegPerM * Math.PI / 180;
+        double d = 2.0 * Math.PI / 180;
         long now = Environment.TickCount64;
         var tool = new Vec3(0, -3, 0);
         heading.Set(d, now);
         double n = 0;
-        for (int i = 0; i < 50; i++) heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now);
         Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
 
         store.Tool.IsToolTrailing = false;
@@ -212,57 +194,27 @@ public class ImplementSectionsControlTickTests
             Assert.That(heading.PlacedRad, Is.EqualTo(0), "and told so");
         });
 
-        // trailed again, the turn the host loop still asks for is eased in from the model's place, not put back at once
+        // trailed again, the turn the host loop still asks for is used again
         store.Tool.IsToolRearFixed = false;
         store.Tool.IsToolTrailing = true;
-        Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading,
-            Is.EqualTo(rate * 0.02).Within(1e-12));
-    }
-
-    // Sourcery on fork #654: the pin's last place was kept across a Forget, so another field's pin a few metres from the
-    // last field's was taken for metres driven, and the new field's turn was eased in by them.
-    [Test]
-    public void No_way_is_measured_across_another_field_or_implement()
-    {
-        var heading = new ImplementSectionHeading();
-        long now = Environment.TickCount64;
-        var tool = new Vec3(0, -3, 0);
-        double d = 2.0 * Math.PI / 180, rate = ImplementSectionPlacement.RateDegPerM * Math.PI / 180;
-        heading.Set(d, now);
-        double n = 0;
-        for (int i = 0; i < 60; i++) heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now);
         Assert.That(heading.Place(new Vec3(0, n += 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
-
-        heading.Forget();   // another field: its plane's metres are not the last field's
-        heading.Set(d, now);   // and a turn set in it before the tick has seen the Forget
-        Assert.That(heading.Place(new Vec3(3, n, 0), tool, 0, 2, now), Is.EqualTo((tool, 0.0)),
-            "3 m from the last field's pin at 2 m/s: no way driven, nothing eased in");
-        Assert.That(heading.Place(new Vec3(3, n + 0.02, 0), tool, 0, 2, now).Heading,
-            Is.EqualTo(rate * 0.02).Within(1e-12), "then from here as the pin goes on");
-
-        heading.Forget();
-        heading.Place(new Vec3(6, n, 0), tool, 0, 2, now);   // on the model's place
-        heading.Forget();   // no turn set since the last one: the generation stays, and the way starts again all the same
-        heading.Set(d, now);
-        heading.Place(new Vec3(9, n, 0), tool, 0, 2, now);
-        Assert.That(heading.PlacedRad, Is.EqualTo(0), "a field 3 m away again: no way driven");
     }
 
     [Test]
-    public void Forgotten_at_every_fix_then_a_turn_is_eased_in_from_the_model()
+    public void Another_field_or_implement_is_the_model_at_once_and_the_next_turn_is_followed_at_once()
     {
         var heading = new ImplementSectionHeading();
         long now = Environment.TickCount64;
         var tool = new Vec3(0, -3, 0);
-        heading.Set(0.03, now);
-        heading.Place(new Vec3(0, 0, 0), tool, 0, 2, now);
-        heading.Forget();
-        heading.Forget();   // a tool that is not trailed forgets at every fix
-        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool, 0, 2, now), Is.EqualTo((tool, 0.0)));
-        heading.Set(0.03, now);
-        Assert.That(heading.Place(new Vec3(0, 0.04, 0), tool, 0, 2, now).Heading,
-            Is.EqualTo(ImplementSectionPlacement.RateDegPerM * Math.PI / 180 * 0.02).Within(1e-12),
-            "a turn set after it is eased in, not put in place");
+        double d = 2.0 * Math.PI / 180;
+        heading.Set(d, now);
+        Assert.That(heading.Place(new Vec3(0, 0.02, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
+
+        heading.Forget();   // another field
+        Assert.That(heading.Place(new Vec3(3, 0.02, 0), tool, 0, 2, now), Is.EqualTo((tool, 0.0)));
+        heading.Set(d, now);   // and the turn measured in it
+        Assert.That(heading.Place(new Vec3(3, 0.04, 0), tool, 0, 2, now).Heading, Is.EqualTo(d).Within(1e-12));
+        Assert.That(heading.PlacedRad, Is.EqualTo(d).Within(1e-12));
     }
 
     // Sourcery on fork #654: with the host loop held up, Network IO went on saying the sections followed the implement's
@@ -286,17 +238,15 @@ public class ImplementSectionsControlTickTests
     }
 
     [Test]
-    public void The_turn_the_tick_places_by_is_told_as_it_eases()
+    public void The_turn_the_tick_places_by_is_told()
     {
         var heading = new ImplementSectionHeading();
-        double rate = ImplementSectionPlacement.RateDegPerM * Math.PI / 180;
         long now = Environment.TickCount64;
         var tool = new Vec3(0, -3, 0);
+        Assert.That(heading.PlacedRad, Is.EqualTo(0), "the model's place to start");
         heading.Set(0.03, now);
         heading.Place(new Vec3(0, 0, 0), tool, 0, 2, now);
-        Assert.That(heading.PlacedRad, Is.EqualTo(0), "the model's place to start");
-        heading.Place(new Vec3(0, 0.02, 0), tool, 0, 2, now);
-        Assert.That(heading.PlacedRad, Is.EqualTo(rate * 0.02).Within(1e-12));
+        Assert.That(heading.PlacedRad, Is.EqualTo(0.03).Within(1e-12));
     }
 
     // A 6 m trailed implement driven 60 m north, painting with every section on: turned 5 degrees clockwise about the

@@ -9,7 +9,7 @@
 // hotkeys/bug-report). Sub-panels are chain panels (replace the menu; Back reopens it).
 document.getElementById('ln-filemenu').addEventListener('pointerdown', e => {
   e.stopPropagation();
-  const anyOpen = ['filemenu', 'appsettings', 'language', 'viewsettings', 'logviewer', 'hotkeys', 'help', 'about', 'bugreport', 'forkextras'].some(id => document.getElementById(id).classList.contains('open'));
+  const anyOpen = ['filemenu', 'appsettings', 'language', 'viewsettings', 'logviewer', 'hotkeys', 'help', 'about', 'bugreport', 'forkextras', 'updates'].some(id => document.getElementById(id).classList.contains('open'));
   if (anyOpen) lnCloseAll(); else lnOpen('filemenu', 'ln-filemenu');
 });
 for (const b of document.querySelectorAll('.fm-back'))
@@ -311,21 +311,13 @@ document.getElementById('br-screenshot').addEventListener('click', async e => {
   brSetAttaching(false);
 });
 let brIssueUrl = null, brSendBusy = false, brSendKind = '';
-// Send needs what the bug report service checks too (Tools/bugreport-worker reports.js):
-// a title and description long enough to act on, and a GitHub username or an email to reply
-// to. Create needs nothing: it captures the moment. Renato's version's own service
-// (fork-reports.js, fork only) needs only the way to reply: a report from a tractor often has
-// no time for words.
-const BR_MIN_TITLE = 15, BR_MIN_DESC = 40;
+// Send needs what the bug report service checks too: a GitHub username or an email to reply to.
+// Create needs nothing: it captures the moment. Fork only: the report goes to Renato's version's
+// own service (Tools/bugreport-worker src/fork-reports.js), which needs no title or description (a
+// report from a tractor often has no time for words), not the official one, whose 15 and 40
+// characters of title and description are not asked for here.
 const brOne = id => document.getElementById(id).value.replace(/\t/g, ' ').trim();
-const brChars = s => [...s].length;
 function brMissing() {
-  if (brToNow() !== 'fork') {
-    const t = BR_MIN_TITLE - brChars(brOne('br-title'));
-    if (t > 0) return tr('Title: {n} more characters', { n: t });
-    const d = BR_MIN_DESC - brChars(document.getElementById('br-desc').value.trim());
-    if (d > 0) return tr('Description: {n} more characters', { n: d });
-  }
   const gh = brOne('br-ghuser').replace(/^@/, ''), em = brOne('br-email');
   if (gh && !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(gh)) return tr('Not a GitHub username');
   if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return tr('Not an email address');
@@ -343,16 +335,20 @@ try {
   document.getElementById('br-ghuser').value = localStorage.getItem('agopenweb.bugReportGitHub') || '';
   document.getElementById('br-email').value = localStorage.getItem('agopenweb.bugReportEmail') || '';
 } catch (_) { }
-document.getElementById('br-send').addEventListener('pointerdown', e => {
-  e.stopPropagation();
+// Fork only: always to Renato's version's own service (app.bugReport.sendFork), whatever Fork Extras says.
+// The official maintainers' service takes only builds of the official repository's own commits (its
+// BUILD_BRANCHES, an answer of 403 for any other: Chris, 17 Dec 2026), so this version's reports never go there.
+function brSend() {
   if (!brFile || brAttaching || brMissing()) return;
   const gh = brOne('br-ghuser').replace(/^@/, ''), em = brOne('br-email');
   try { localStorage.setItem('agopenweb.bugReportGitHub', gh); localStorage.setItem('agopenweb.bugReportEmail', em); } catch (_) { }
   document.getElementById('br-sendstatus').textContent = tr('Sending…');
   document.getElementById('br-send').disabled = true;
-  // Fork only: to Renato's version's own service, or the official one.
-  const cmd = brToNow() === 'fork' ? 'app.bugReport.sendFork' : 'app.bugReport.send';
-  transport.send(cmd + '|' + [brFile, gh, em, brOne('br-title'), document.getElementById('br-desc').value].join('\t'));
+  transport.send('app.bugReport.sendFork|' + [brFile, gh, em, brOne('br-title'), document.getElementById('br-desc').value].join('\t'));
+}
+document.getElementById('br-send').addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  brSend();
 });
 document.getElementById('br-docs').addEventListener('pointerdown', e => {
   e.stopPropagation();
@@ -366,37 +362,13 @@ document.getElementById('br-download').addEventListener('pointerdown', e => {
   e.stopPropagation();
   if (brFile) openExternal(location.origin + '/bugreports/' + encodeURIComponent(brFile));
 });
-// Who the report goes to (fork only). This build is Renato's version, with changes the
-// official one does not have, and the official Send Report goes to the official maintainers'
-// service (an issue on AgOpenGPS-Official/AgOpenWeb that only they can download the dump from).
-// So the panel asks, Renato first: Send Report then goes to his version's own service
-// (app.bugReport.sendFork, Tools/bugreport-worker src/fork-reports.js: an issue on
-// renatorgr/AgOpenWeb, the dump in a private repository), with no title or description needed.
-// A report that can't be sent (a build of one's own, which the service refuses) is saved to the
-// device, the title and description typed now written into it (/bugreports/notes,
-// BugReportNotes). The choice is this browser's.
-let brTo = 'fork';
-try { if (localStorage.getItem('agopenweb.bugReportTo') === 'official') brTo = 'official'; } catch (_) { }
-// Fork Extras › Bug report off: the official way, Send Report to the official maintainers (the choice kept here).
-function brToNow() { return extraOn(FX.BUG_REPORT) ? brTo : 'official'; }
-function brAttachHint() {
-  return brToNow() === 'fork' ? tr('Attachments go into the zip with the rest of the report.')
-    : tr('Like the rest of the report, attachments go only to the maintainers.');
-}
-function brShowTo() {
-  document.getElementById('bugreport').classList.toggle('br-tofork', brToNow() === 'fork');
-  for (const b of document.querySelectorAll('#br-to .ln-segbtn')) b.classList.toggle('active', b.dataset.to === brTo);
-  document.getElementById('br-attachstatus').textContent = brAttachHint();
-  brUpdateSend(); // the official service asks for more words
-}
-for (const b of document.querySelectorAll('#br-to .ln-segbtn'))
-  b.addEventListener('pointerdown', e => {
-    e.stopPropagation();
-    brTo = b.dataset.to;
-    try { localStorage.setItem('agopenweb.bugReportTo', brTo); } catch (_) { }
-    brShowTo();
-  });
-// Shown first by js/fork-extras.js, which loads after this file: the recipient depends on its extraOn.
+// Who the report goes to (fork only). This build is Renato's version, with changes the official one does not
+// have: Send Report goes to his version's own service (app.bugReport.sendFork, brSend: an issue on
+// renatorgr/AgOpenWeb, the dump in a private repository). The official maintainers' service refuses this version's
+// reports, so the panel no longer asks (it offered them until 17 Dec 2026; a choice kept in a browser's localStorage,
+// agopenweb.bugReportTo, is not read). A report that can't be sent (a build of one's own, which the service refuses)
+// is saved to the device, the title and description typed now written into it (/bugreports/notes, BugReportNotes).
+function brAttachHint() { return tr('Attachments go into the zip with the rest of the report.'); }
 // What was last written into the report's notes. Pressed again with nothing changed, Save opens
 // the download in the press itself: after waiting for the host, a browser outside the app may
 // refuse to open it, and "press again" then always works.
@@ -438,7 +410,7 @@ document.getElementById('br-submit').addEventListener('pointerdown', e => {
   const bg = !extraOn(FX.BUG_REPORT) || document.getElementById('br-bgimage').checked ? '1' : '0';
   document.getElementById('br-status').textContent = tr('Creating bug report…');
   sendClientDiag(); // this browser's GPU and frame rate as they are now, into the dump
-  // Fork only: a report for Renato takes the whole day's logs not sent yet (Fork Extras › Whole day's logs).
-  const dayLogs = brToNow() === 'fork' && extraOn(FX.DAY_LOGS) ? '1' : '0';
+  // Fork only: every report is for Renato and takes the whole day's logs not sent yet (Fork Extras › Whole day's logs).
+  const dayLogs = extraOn(FX.DAY_LOGS) ? '1' : '0';
   transport.send('app.bugReport|' + brOne('br-title') + '\t' + desc + '\t' + bg + '\t' + dayLogs);
 });

@@ -146,6 +146,7 @@ public class SessionCountFrameTests
                 "map-hud.css: #sb-fieldcard .gc-row => flex",
                 "map-hud.css: #sb-fieldcard .gc-row.fc-hide => none",
                 "map-hud.css: #sb-gpscard .gc-row => flex",
+                "map-hud.css: #sb-implcard .gc-row => flex",
             }), "off: hidden by the first (1 id, 2 classes, 1 element: more than any rule that shows a row); on: flex");
         });
     }

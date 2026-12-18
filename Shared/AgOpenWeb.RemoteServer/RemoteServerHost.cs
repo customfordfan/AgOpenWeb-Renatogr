@@ -633,9 +633,57 @@ public sealed class RemoteServerHost
         server.MapPost("/bugreports/notes", AgOpenWeb.Services.BugReport.BugReportNotes.MaxBytes,
             req => Task.FromResult(SetReportNotes(req, authority)));
 
+        // The app menu's "Check for updates" (fork only, UpdateService). Status is read by any screen;
+        // looking and installing change the program, so only the screen holding control may ask.
+        server.MapGet("/update/status", () => SimpleWebServer.Response.Text(UpdateJson(), "application/json",
+            new[] { ("Cache-Control", "no-store") }));
+        server.MapPost("/update/check", 0, req => Task.FromResult(UpdateCommand(req, authority, svc =>
+        {
+            _ = svc.CheckAsync();
+            return "";
+        })));
+        server.MapPost("/update/install", 0, req => Task.FromResult(UpdateCommand(req, authority, svc =>
+            Enum.TryParse<AgOpenWeb.Services.Update.UpdateChannel>(
+                req.Query.TryGetValue("channel", out var c) ? c : "", true, out var ch)
+                ? svc.Install(ch) : "Unknown channel.")));
+
         await server.StartAsync().ConfigureAwait(false);
         _broadcaster.Start(BroadcastLoop);
         _server = server;
+    }
+
+    /// <summary>The update button's service (fork only). Set after <see cref="StartAsync"/> by the
+    /// wiring; with none the page says updating is not available here.</summary>
+    public AgOpenWeb.Services.Update.UpdateService? Updates { get; set; }
+
+    private string UpdateJson()
+    {
+        var u = Updates;
+        if (u is null)
+            return "{\"supported\":false,\"state\":\"idle\",\"percent\":0,\"message\":\"\",\"version\":\"\",\"commit\":\"\",\"channels\":[]}";
+        var s = u.Status;
+        return System.Text.Json.JsonSerializer.Serialize(new
+        {
+            supported = s.Supported, state = s.State, percent = s.Percent, message = s.Message,
+            version = s.CurrentVersion, commit = s.CurrentCommit,
+            channels = s.Channels.Select(c => new
+            {
+                channel = c.Channel.ToString().ToLowerInvariant(), relation = c.Relation.ToString(),
+                name = c.Name, published = c.PublishedAt, size = c.SizeBytes, error = c.Error,
+            }),
+        });
+    }
+
+    // POST /update/check|install?client=: the screen holding control only (observers change nothing,
+    // #397). Replies {error}: "" when the job began.
+    private SimpleWebServer.Response UpdateCommand(SimpleWebServer.PostRequest req, ControlAuthority authority,
+        Func<AgOpenWeb.Services.Update.UpdateService, string> run)
+    {
+        if (!req.Query.TryGetValue("client", out var client) || !Guid.TryParse(client, out var id) || !authority.HoldsFresh(id))
+            return new SimpleWebServer.Response(403, "text/plain", "view only"u8.ToArray());
+        var error = Updates is { } svc ? run(svc) : "Updating is not available here.";
+        return SimpleWebServer.Response.Text(System.Text.Json.JsonSerializer.Serialize(new { error }), "application/json",
+            new[] { ("Cache-Control", "no-store") });
     }
 
     // A bug report the app wrote: filename only (no path traversal), bugreport_*.zip, present.

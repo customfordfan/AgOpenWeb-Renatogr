@@ -46,7 +46,7 @@ public class ImplementSectionsFrameTests
         10, 3.3, 3.17, false, 0, 0, 0, double.NaN, "", 0, "ImplementGps/ImplementGps_2026-12-08.csv", 400,
         2.5, 0.75, false, 0.13, 3, true);
 
-    private static byte[] Frame(ImplementGpsDto? g) => WireCodec.EncodeStatus(Base() with { ImplementGps = g });
+    private static byte[] Frame(ImplementGpsDto? g) => ImplementGpsTowBetweenFrameTests.WithoutReceiverFix(WireCodec.EncodeStatus(Base() with { ImplementGps = g }), g != null);
 
     // what the frame's tail has after them: Smart WAS's share with a section on and samples left out, not straight and
     // for the fix (f32, i32, i32; SmartWasFrameTests)
@@ -108,12 +108,12 @@ public class ImplementSectionsFrameTests
     }
 
     [Test]
-    public void The_card_ticks_the_option_and_says_where_the_sections_are()
+    public void The_card_says_where_the_sections_are()
     {
         string shown = RunNetwork("""
             const show = g => {
               renderImplementGps({ implementGps: Object.assign({ listening: true, heard: true, rollZero: 0, lineWould: 0 }, g) });
-              out((el('nio-impl-sections').checked ? 'on' : 'off') + ' / ' + el('nio-impl-sections-line').textContent + '|');
+              out(el('nio-impl-sections-line').textContent + '|');
             };
             show({ sectionsOn: false, sectionsByGps: false, sectionsAcross: 0 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: true, sectionsAcross: -0.08 });
@@ -124,7 +124,6 @@ public class ImplementSectionsFrameTests
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 2 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 3 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 4 });
-            show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 5 });
             show({ sectionsSet: true, sectionsOn: true, sectionsByGps: false, sectionsAcross: 0, sectionsWhy: 6 });
             show({ sectionsOn: false, sectionsByGps: false, sectionsAcross: 0.04 });
             show({ sectionsSet: true, sectionsOn: false, sectionsByGps: false, sectionsAcross: 0, trailed: false });
@@ -133,22 +132,21 @@ public class ImplementSectionsFrameTests
             """);
         Assert.That(shown.Split('|', StringSplitOptions.RemoveEmptyEntries), Is.EqualTo(new[]
         {
-            "off / ",
-            "on / Sections and painting by its GPS: 8 cm left of the model",
-            "on / Sections and painting by its GPS: 3 cm right of the model",
-            "on / Sections and painting by its GPS: on the model",
-            "on / Sections going back to the model's place: 5 cm left of the model; a receiver is not RTK fixed",
-            "on / Sections and painting by the model: no position from its GPS for 2 s",
-            "on / Sections and painting by the model: no pose of the implement",
-            "on / Sections and painting by the model: a receiver is not RTK fixed",
-            "on / Sections and painting by the model: the tractor's fix is on old corrections or held since RTK was lost",
-            "on / Sections and painting by the model: more than 15° off the model",
-            "on / Sections and painting by the model: no fix of both receivers at the same instant in the last second",
-            "off / Sections going back to the model's place: 4 cm right of the model",
-            // Sourcery on fork #654: ticked with a fixed tool, the box showed it unticked (it showed the option in use)
-            "on / Not used: the tool is not a trailed one",
-            "on / ",
-            "off / Sections and painting by its GPS: on the model",
+            "",
+            "Sections and painting by its GPS: 8 cm left of the model",
+            "Sections and painting by its GPS: 3 cm right of the model",
+            "Sections and painting by its GPS: on the model",
+            "Sections going back to the model's place: 5 cm left of the model; a receiver is not RTK fixed",
+            "Sections and painting by the model: no position from its GPS for 2 s",
+            "Sections and painting by the model: no pose of the implement",
+            "Sections and painting by the model: a receiver is not RTK fixed",
+            "Sections and painting by the model: the tractor's fix is on old corrections or held since RTK was lost",
+            "Sections and painting by the model: no fix of both receivers at the same instant in the last second",
+            "Sections going back to the model's place: 4 cm right of the model",
+            // a fixed tool: kept and not used
+            "Not used: the tool is not a trailed one",
+            "",
+            "Sections and painting by its GPS: on the model",
         }).AsCollection);
     }
 
@@ -164,56 +162,6 @@ public class ImplementSectionsFrameTests
             """);
         Assert.That(shown, Is.EqualTo("false / The implement's receiver has no RTK (its corrections are not arriving): not drawn,"
             + " its place is metres out / #eab308"));
-    }
-
-    // Sourcery on fork #654: the test read the box's data-key in index.html only, so a handler that stopped sending it
-    // passed. Network IO's tick boxes as index.html has them (each with its data-key, in the panel network.js looks in),
-    // then the box ticked and unticked as a finger does.
-    [Test]
-    public void Ticking_the_box_sets_the_option_and_unticking_it_clears_it()
-    {
-        var html = File.ReadAllText(Path.Combine(WwwRoot(), "index.html"));
-        var boxes = System.Text.RegularExpressions.Regex.Matches(PanelHtml(html, "networkio"),
-                "<input[^>]*class=\"nio-chk\"[^>]*>")
-            .Select(m => (Id: Attribute(m.Value, "id"), Key: Attribute(m.Value, "data-key")))
-            .ToList();
-        Assert.That(boxes, Does.Contain(("nio-impl-sections", "conn.implementGpsSections")),
-            "the box is in Network IO's panel, with the option's key");
-
-        string panel = "const boxes = [" + string.Join(", ", boxes.Select(b => $"['{b.Id}', '{b.Key}']")) + "]"
-            + ".map(([id, key]) => { const e = el(id); e.dataset.key = key; return e; });\n"
-            + "el('networkio').querySelectorAll = q => q === '.nio-chk' ? boxes : [];\n";
-        string shown = RunNetwork("""
-            const box = el('nio-impl-sections');
-            const press = on => { box.checked = on; for (const f of box.listeners.change ?? []) f({ target: box, stopPropagation() {} }); };
-            press(true);
-            press(false);
-            out(sent.join('|'));
-            """, panel);
-        Assert.That(shown, Is.EqualTo("config.set|conn.implementGpsSections:1|config.set|conn.implementGpsSections:0"));
-    }
-
-    // The element of index.html with that id, whole (its <div>s counted to the one that closes it).
-    private static string PanelHtml(string html, string id)
-    {
-        int start = html.IndexOf("<div id=\"" + id + "\"", StringComparison.Ordinal);
-        Assert.That(start, Is.GreaterThanOrEqualTo(0), "no #" + id + " in index.html");
-        int depth = 0, at = start;
-        while (true)
-        {
-            int open = html.IndexOf("<div", at, StringComparison.Ordinal), close = html.IndexOf("</div>", at, StringComparison.Ordinal);
-            Assert.That(close, Is.GreaterThan(0), "#" + id + " is not closed");
-            if (open >= 0 && open < close) { depth++; at = open + 4; continue; }
-            depth--;
-            at = close + 6;
-            if (depth == 0) return html[start..at];
-        }
-    }
-
-    private static string Attribute(string tag, string name)
-    {
-        var m = System.Text.RegularExpressions.Regex.Match(tag, "\\b" + name + "=\"([^\"]*)\"");
-        return m.Success ? m.Groups[1].Value : "";
     }
 
     // transport.js in node: a Hello, then the Status frame; prints where the implement's sections are placed and its raw roll.

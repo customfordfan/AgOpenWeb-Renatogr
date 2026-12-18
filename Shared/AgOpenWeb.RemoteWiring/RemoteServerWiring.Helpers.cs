@@ -238,7 +238,6 @@ public static partial class RemoteServerWiring
             case "conn.implementGpsRollInvert": con.ImplementGpsRollInvert = B(); cfg.SaveAppSettings(); return;
             case "conn.implementGpsRollZero": if (D(out var igz)) { con.ImplementGpsRollZero = igz; cfg.SaveAppSettings(); } return;
             case "conn.implementGpsWorkSwitch": con.ImplementGpsWorkSwitch = B(); cfg.SaveAppSettings(); return;
-            case "conn.implementGpsSections": con.ImplementGpsSections = B(); cfg.SaveAppSettings(); return;
             case "conn.sendCorrectedPosition": con.SendCorrectedPosition = B(); cfg.SaveAppSettings(); return;
             case "conn.ntripEnabled": con.NtripEnabled = B(); cfg.SaveAppSettings(); return; // the VM connects / disconnects
             case "conn.ntripProfilePerField": con.NtripProfilePerField = B(); cfg.SaveAppSettings(); return; // the VM applies the mode
@@ -559,6 +558,7 @@ public static partial class RemoteServerWiring
             "HardwareInstalledStepViewModel" => "hardware",
             "VehicleDimensionsStepViewModel" => "dimensions",
             "AntennaSetupStepViewModel" => "antenna",
+            "ImplementGpsStepViewModel" => "implgps",
             "HardwareConfigStepViewModel" => "hwconfig",
             "RollCalibrationStepViewModel" => "roll",
             "WasCalibrationStepViewModel" => "was",

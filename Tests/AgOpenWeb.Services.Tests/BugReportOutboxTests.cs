@@ -353,6 +353,119 @@ public class BugReportOutboxTests
     }
 
     [Test]
+    public async Task TwoOutboxesOnOneFolder_SendOnePassAtATime_SoAReportGoesOnce()
+    {
+        // Fork only (Sourcery on fork #693): on Android and iOS the process outlives the backend, and the next
+        // backend's outbox started its pass while the last one's was still sending: both read the report and sent it.
+        _outbox.Enqueue(Zip, Meta, new Uri("https://fork-reports.example/v1/reports"));
+        using var held = new HeldService();
+        var last = new BugReportOutbox(_dir, held, new Uri("https://reports.example/v1/reports"), () => _now);
+        var next = new BugReportOutbox(_dir, held, new Uri("https://reports.example/v1/reports"), () => _now);
+
+        var lastPass = last.SendDueAsync();
+        await held.Posting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var nextPass = next.SendDueAsync();
+        await Task.Delay(200);
+        Assert.That(nextPass.IsCompleted, Is.False, "waits for the pass under way");
+        held.Release.TrySetResult();
+        var lastResults = await lastPass.WaitAsync(TimeSpan.FromSeconds(30));
+        var nextResults = await nextPass.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Volatile.Read(ref held.Posts), Is.EqualTo(1), "sent once");
+            Assert.That(lastResults.Single().Result.Outcome, Is.EqualTo(BugReportOutcome.Sent));
+            Assert.That(nextResults, Is.Empty, "nothing left for the next pass");
+            Assert.That(next.Pending, Is.Zero);
+        });
+    }
+
+    [Test]
+    public async Task ASidecarThatDoesNotRead_WrittenAgainBeforeItIsRemoved_IsKept()
+    {
+        // Fork only (Sourcery on fork #693): the same report sent again puts a whole entry where the pass read one
+        // that did not read; removed whatever it held, the report sent again was never sent.
+        var path = Path.Combine(_dir, "outbox", Zip + ".json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "{ not an entry");
+        var read = File.ReadAllText(path);
+        _outbox.Enqueue(Zip, Meta);
+
+        Assert.That(BugReportOutbox.RemoveIfStill(path, read), Is.False, "not the text the pass read");
+        Assert.That(BugReportOutbox.RemoveIfStill(path, null), Is.False, "a sidecar whose text could not be read reads now");
+        Assert.That(_outbox.Pending, Is.EqualTo(1));
+
+        File.WriteAllText(path, "{ not an entry");
+        Assert.That(await _outbox.SendDueAsync(), Is.Empty);
+        Assert.That(_outbox.Pending, Is.Zero, "one that does not read, left as it was, still goes");
+        Assert.That(_svc.Posts, Is.Empty);
+    }
+
+    [Test]
+    public async Task AReportOnItsWay_IsNotQueuedAgain_NorItsZipRewrittenUnderTheUpload()
+    {
+        // Fork only (Sourcery on fork #693): queued again while a pass sent it, its contact.txt was written again under
+        // the upload, and the service, which tells a report by its zip's end, took the next try for another report.
+        var fork = new Uri("https://fork-reports.example/v1/reports");
+        _outbox.Enqueue(Zip, Meta, fork);
+        var path = Path.Combine(_dir, "outbox", Zip + ".json");
+        var sidecar = File.ReadAllText(path);
+        using var held = new HeldService();
+        var outbox = new BugReportOutbox(_dir, held, new Uri("https://reports.example/v1/reports"), () => _now);
+
+        var pass = outbox.SendDueAsync();
+        await held.Posting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var zip = File.ReadAllBytes(Path.Combine(_dir, Zip));
+        Assert.That(outbox.Enqueue(Zip, Meta with { Email = "someone@example.org" }, fork), Is.False, "on its way");
+        Assert.That(File.ReadAllBytes(Path.Combine(_dir, Zip)), Is.EqualTo(zip), "the zip going up is not rewritten");
+        Assert.That(File.ReadAllText(path), Is.EqualTo(sidecar), "nor its entry");
+        held.Release.TrySetResult();
+        var results = await pass.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Single().Result.Outcome, Is.EqualTo(BugReportOutcome.Sent));
+            Assert.That(Volatile.Read(ref held.Posts), Is.EqualTo(1));
+            Assert.That(outbox.Pending, Is.Zero);
+            Assert.That(outbox.Enqueue(Zip, Meta, fork), Is.True, "sent, it can be queued again");
+        });
+    }
+
+    [Test]
+    public async Task AnEarlierBuildsEntryForTheOfficialService_NotYetDue_IsTakenOutAtTheFirstPass()
+    {
+        // Fork only (Sourcery on fork #693): asked only once due, one waiting out its backoff stayed until its next try.
+        _now = _now.AddHours(1);
+        _outbox.Enqueue(Zip, Meta); // next try an hour from the pass below
+        _now = _now.AddHours(-1);
+        var outbox = new BugReportOutbox(_dir, _svc, new Uri("https://reports.example/v1/reports"), () => _now,
+            whyNotToOwnService: _ => "Not for this service.");
+        var results = await outbox.SendDueAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(results.Single().Result.Outcome, Is.EqualTo(BugReportOutcome.Rejected));
+            Assert.That(outbox.Pending, Is.Zero);
+            Assert.That(_svc.Posts, Is.Empty);
+        });
+    }
+
+    // A service that holds each post until released.
+    private sealed class HeldService : HttpMessageHandler
+    {
+        public readonly TaskCompletionSource Posting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Posts;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Posts);
+            Posting.TrySetResult();
+            await Release.Task.WaitAsync(ct);
+            return Reply(HttpStatusCode.Created, "{\"issue\":693,\"url\":\"u\"}");
+        }
+    }
+
+    [Test]
     public void Enqueue_OnlyTakesAZipInTheReportsFolder()
     {
         Assert.Throws<FileNotFoundException>(() => _outbox.Enqueue("../" + Zip, Meta));

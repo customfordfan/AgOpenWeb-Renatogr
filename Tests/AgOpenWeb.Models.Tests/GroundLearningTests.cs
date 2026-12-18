@@ -84,12 +84,21 @@ public class GroundLearningTests
     }
 
     [Test]
-    public void The_reader_reads_nothing_at_walking_pace()
+    public void The_reader_reads_nothing_under_half_a_metre_a_second()
+    {
+        var r = new TractorSlipReader();
+        bool any = false;
+        for (int i = 0; i < 40; i++) any |= r.Add(i * 0.1, 0, 0.05 * i, 0, 0, 0, 0.4, out _);
+        Assert.That(any, Is.False);
+    }
+
+    [Test]
+    public void The_reader_reads_at_half_a_metre_a_second()
     {
         var r = new TractorSlipReader();
         bool any = false;
         for (int i = 0; i < 40; i++) any |= r.Add(i * 0.1, 0, 0.05 * i, 0, 0, 0, 0.5, out _);
-        Assert.That(any, Is.False);
+        Assert.That(any, Is.True);
     }
 
     [Test]

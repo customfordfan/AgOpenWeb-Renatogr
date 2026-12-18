@@ -31,6 +31,37 @@ function renderTool() {
     heading: lerpAngle(pt.heading, qt.heading, f),
   };
 }
+// The implement as drawn (fork only): where its own GPS puts it. The model's implement follows the tractor's pin and
+// never slides; with the implement's GPS heard, RTK fixed and paired with the tractor (the Tick's `implementPose`,
+// ready 1, under 2 s old) the picture, its hitch line and, when the sections follow that GPS, the section strip are
+// drawn at its real working centre and heading, which the Tick gives against the model's. Everything else keeps the
+// model's (renderTool): the guidance, the recorded points, the guards. When the GPS comes or goes the drawing eases
+// between the two over IMPL_SHOWN_EASE_S instead of jumping a few centimetres at once. A tool that is not trailing has
+// no real pose, so it is drawn as before.
+const IMPL_SHOWN_EASE_S = 0.4;
+let implShownBlend = 0, implShownAt = 0, implShownLast = null; // the last real pose, which the drawing eases away from
+function implShownStep(want, nowMs) {
+  const dt = implShownAt ? Math.max(0, Math.min(1, (nowMs - implShownAt) / 1000)) : 0;
+  implShownAt = nowMs;
+  implShownBlend = want ? Math.min(1, implShownBlend + dt / IMPL_SHOWN_EASE_S) : Math.max(0, implShownBlend - dt / IMPL_SHOWN_EASE_S);
+  return implShownBlend;
+}
+// The model's tool pose t moved k (0 to 1) of the way to the real one the Tick's pose ip gives.
+function implRealPose(t, ip, k) {
+  const hs = Math.sin(t.heading), hc = Math.cos(t.heading);
+  return { e: t.e + (hc * ip.across + hs * ip.along) * k, n: t.n + (-hs * ip.across + hc * ip.along) * k,
+           heading: t.heading + ip.headingDiff * k * Math.PI / 180 };
+}
+function renderToolShown() {
+  const t = renderTool();
+  if (!t) return t;
+  const ip = tick && tick.implementPose;
+  const want = !!(ip && ip.ready === 1 && ip.age < 2 && (t.e || t.n) && Number.isFinite(ip.across) && Number.isFinite(ip.along)
+    && Number.isFinite(ip.headingDiff));
+  if (want) implShownLast = { across: ip.across, along: ip.along, headingDiff: ip.headingDiff };
+  const k = implShownStep(want, performance.now());
+  return k > 0 && implShownLast ? implRealPose(t, implShownLast, k) : t;
+}
 // Pure Pursuit goal point (#95), interpolated on the same playback timeline as the pose so
 // it slides with the vehicle instead of stepping at the Tick rate. Hidden as soon as the
 // newest Tick has no goal (track deselected / contour).
@@ -333,6 +364,9 @@ const SB = {
   gcAge: document.getElementById('gc-age'), gcHdg: document.getElementById('gc-hdg'),
   gcRoll: document.getElementById('gc-roll'), gcFps: document.getElementById('gc-fps'),
   gcSentence: document.getElementById('gc-sentence'),
+  // Implement-GPS card (fork only): the implement receiver's own, beside the tractor's.
+  implBtn: document.getElementById('sb-implbtn'), implDot: document.getElementById('sb-impldot'),
+  implCard: document.getElementById('sb-implcard'),
   // Dev diagnostics line (marker-gated by .show_dev_overlay).
   diagRow: document.getElementById('sb-diag'),
   sbdFps: document.getElementById('sbd-fps'), sbdLink: document.getElementById('sbd-link'),
@@ -495,10 +529,19 @@ SB.fixBtn.addEventListener('pointerdown', e => {
   SB.gpsCard.style.display = show ? 'block' : 'none';
   if (show) document.getElementById('sb-fieldcard').style.display = 'none'; // one card at a time
   if (show) SB.modPop.style.display = 'none';
+  if (show) SB.implCard.style.display = 'none';
+});
+// The implement's button: the same card for the implement's own receiver, one card at a time.
+SB.implBtn.addEventListener('pointerdown', e => {
+  e.stopPropagation();
+  const show = SB.implCard.style.display !== 'block';
+  SB.implCard.style.display = show ? 'block' : 'none';
+  if (show) { SB.gpsCard.style.display = 'none'; SB.modPop.style.display = 'none'; document.getElementById('sb-fieldcard').style.display = 'none'; }
 });
 addEventListener('pointerdown', () => {
   if (SB.modPop) SB.modPop.style.display = 'none';
   if (SB.gpsCard) SB.gpsCard.style.display = 'none';
+  if (SB.implCard) SB.implCard.style.display = 'none';
   document.getElementById('sb-fieldcard').style.display = 'none';
   // Close bottom-nav flyouts on any outside click (clicks inside #bottomnav
   // stopPropagation, so they don't reach here).
@@ -555,7 +598,7 @@ SB.rot.addEventListener('pointerdown', e => {
   if (!scene || !scene.hasField) return;
   const show = FC.card.style.display !== 'block';
   FC.card.style.display = show ? 'block' : 'none';
-  if (show) { SB.gpsCard.style.display = 'none'; renderFieldCard(); }
+  if (show) { SB.gpsCard.style.display = 'none'; SB.implCard.style.display = 'none'; renderFieldCard(); }
   renderAreaPanel(); // the card takes the panel's place
 });
 FC.card.addEventListener('pointerdown', e => e.stopPropagation());
@@ -773,6 +816,7 @@ function renderStatusBar() {
     SB.gcRoll.textContent = (tick && typeof tick.roll === 'number') ? tick.roll.toFixed(1) + '°' : '—';
     SB.gcFps.textContent = fps.toFixed(0);
   }
+  renderImplementCard(s);
   // Dev diagnostics line (the marker, or Fork Extras › Diagnostics line, fork only). DOM text only — no canvas overlay — so reading FPS
   // doesn't perturb the frame loop (an overlay/dialog did, hence the status-line approach).
   // Throttled to ~4 Hz; that tick also fires the link probe. FPS = client render rate; LINK =
@@ -812,6 +856,30 @@ function renderStatusBar() {
   } else if (SB.diagRow.style.display !== 'none') {
     SB.diagRow.style.display = 'none';
   }
+}
+// The implement receiver's button and card (fork only): the button is there only while the implement GPS is on, the
+// card holds what its own receiver sends, as the tractor's card does (Network IO has the rest: the pose, the board's
+// settings). While nothing is heard the numbers are dashes and the dot grey.
+function renderImplementCard(s) {
+  const g = s.implementGps;
+  if (SB.implBtn.hidden !== !g) SB.implBtn.hidden = !g;
+  if (!g) { SB.implCard.style.display = 'none'; return; }
+  SB.implDot.style.background = g.heard ? fixColor(g.fixQuality) : '#6b7280';
+  if (SB.implCard.style.display !== 'block') return;
+  const num = (v, d) => Number.isFinite(v) ? v.toFixed(d) : '—';
+  const ok = g.heard;
+  document.getElementById('ic-lat').textContent = ok ? num(g.latitude, 7) : '—';
+  document.getElementById('ic-lon').textContent = ok ? num(g.longitude, 7) : '—';
+  document.getElementById('ic-elev').textContent = ok && Number.isFinite(g.altitude) ? fmtUnit(g.altitude, 'm', 1) : '—';
+  document.getElementById('ic-sats').textContent = ok ? g.sats : '—';
+  document.getElementById('ic-hdop').textContent = ok ? num(g.hdop, 2) : '—';
+  document.getElementById('ic-fix').textContent = ok ? implGpsFixName(g.fixQuality) : tr('Nothing heard');
+  document.getElementById('ic-age').textContent = ok ? num(g.age, 1) : '—';
+  document.getElementById('ic-sentence').textContent = ok && g.sentence ? '$' + g.sentence : '—';
+  document.getElementById('ic-hdg').textContent = ok && Number.isFinite(g.receiverHeading)
+    ? (((g.receiverHeading % 360) + 360) % 360).toFixed(1) + '°' : '—';
+  document.getElementById('ic-roll').textContent = ok && Number.isFinite(g.rollUsed) ? g.rollUsed.toFixed(1) + '°' : '—';
+  document.getElementById('ic-rate').textContent = ok ? num(g.rateHz, 0) + ' Hz' : '—';
 }
 // Heading in AgOpen 000.0° form (constant width). Input degrees, any sign.
 function fmtHdg(deg) {

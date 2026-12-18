@@ -12,18 +12,18 @@ namespace AgOpenWeb.Models.GPS;
 /// The model follows the pin and never slides; on a slope a trailed drill slides downhill, and its own GPS measures
 /// where it really is (<see cref="ImplementGpsGeometry"/>). Both turn about the same pin, the tractor's, so where the
 /// real implement works is the model's turned about the pin by the difference of their headings
-/// (<see cref="ImplementGpsPose.HeadingDiffDeg"/>, <see cref="TurnAboutPin"/>). The measures are followed, and eased,
+/// (<see cref="ImplementGpsPose.HeadingDiffDeg"/>, <see cref="TurnAboutPin"/>). The measures are followed
 /// by the implement GPS service (<c>ImplementSectionFollower</c> in <c>Services/Implement</c>, which holds the state:
 /// Models keeps the rule's numbers and pure helpers only, CONTRIBUTING.md; Sourcery on fork #654).
 ///
-/// <para><b>When its GPS is followed.</b> Only a measure within <see cref="MaxDiffDeg"/> of the model is taken: further
-/// is not a slope's slip but a wrong measure or a tight turn the model folds wrong in. With no measure for
+/// <para><b>When its GPS is followed.</b> Every trusted measure is taken, whatever its size (T, 17 Dec 2026: no limit
+/// against the model any more: the implement's own receiver is where it really is). With no trusted measure for
 /// <see cref="FreshMs"/> of the tractor receiver's time (the time of day on its fixes, the day's end taken across,
-/// <see cref="DayClockSince"/>) the model is used again.</para>
+/// <see cref="DayClockSince"/>) there is nothing to follow and the model is used.</para>
 ///
-/// <para><b>No step in the painted area.</b> The heading used moves by at most <see cref="RateDegPerM"/> for each metre
-/// driven, no more than <see cref="RateStepM"/> metres' worth at once, and nothing while the tractor stands or the fix
-/// jumps (<see cref="Driven"/>).</para>
+/// <para><b>No easing.</b> The heading used is the one measured, at once, and the model's at once when there is no
+/// measure to follow (T, 17 Dec 2026: the gentle move between the two is gone; a step shows in the painted area where
+/// the receiver gains or loses its trusted fix).</para>
 ///
 /// <para>Made for a tester's no-till drill (3 m, trailed, a dual-antenna GPS on it since 1 Dec 2026): on his slopes the
 /// drill worked 4 to 6 cm off the model on average, 1 to 2 cm more for each degree of roll, and up to 15 cm, while the
@@ -31,22 +31,11 @@ namespace AgOpenWeb.Models.GPS;
 /// </summary>
 public static class ImplementSectionPlacement
 {
-    /// <summary>A heading difference larger than this is not taken: the model is used.</summary>
-    public const double MaxDiffDeg = 15.0;
-
     /// <summary>The measure is followed while one was taken this recently (ms of the tractor receiver's time); then the
     /// model is used again.</summary>
     public const long FreshMs = 1000;
 
     private const long DayMs = 24L * 3600 * 1000;
-
-    /// <summary>The heading used changes by at most this for each metre driven (3°: 13 cm a metre at the working centre
-    /// of a drill whose discs are 2.5 m behind the pin, so the 5 cm of a slope's slip in under half a metre).</summary>
-    public const double RateDegPerM = 3.0;
-
-    /// <summary>One fix moves it by no more than this many metres driven allow, however far the tractor came since the fix
-    /// before (fixes lost, the host held up). At 10 fixes a second a fix is this far apart only above 36 km/h.</summary>
-    public const double RateStepM = 1.0;
 
     /// <summary>Below this speed (m/s) the tractor stands, and the way between two fixes is the receivers' noise, not a
     /// way driven: nothing moves (<see cref="Driven"/>). 0.2 m/s is 0.7 km/h; a drill sows at 5 to 10 km/h.</summary>

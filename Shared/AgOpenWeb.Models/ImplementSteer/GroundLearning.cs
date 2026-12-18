@@ -13,7 +13,7 @@ namespace AgOpenWeb.Models.ImplementSteer;
 /// and slid as it slid, so its misses never land in the soil.
 ///
 /// <para>A reading counts only with the fix good enough
-/// (<see cref="AddTractor"/>'s <c>fixGood</c>: RTK), the wheels off their lock, forward above 1 m/s, and not in the
+/// (<see cref="AddTractor"/>'s <c>fixGood</c>: RTK), the wheels off their lock, forward above 0.5 m/s, and not in the
 /// first second of a turn (the rate term is a guess then). The slow part of the tractor's slip that is not physics (a
 /// side pull, a bias of the model) is taken out first (<see cref="Baseline"/>): looseness is what comes and goes with
 /// the soil.</para>

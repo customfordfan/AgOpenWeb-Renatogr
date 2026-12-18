@@ -757,13 +757,6 @@ conn.implementGpsRollZero
   app      SimulatedImplementGps.Panda
   save     ConfigurationService
 
-conn.implementGpsSections
-  writes   ConnectionConfig.ImplementGpsSections
-  app      ImplementGpsService.PublishSectionsView
-  app      ImplementGpsService.PublishView
-  app      ImplementGpsService.SectionsOn
-  save     ConfigurationService
-
 conn.implementGpsWorkSwitch
   writes   ConnectionConfig.ImplementGpsWorkSwitch
   app      GpsPipelineService.RunCycle

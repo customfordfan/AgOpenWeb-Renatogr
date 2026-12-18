@@ -466,7 +466,7 @@ public sealed record SteerTrimDto(bool Splits, bool HasValidTrim, int WorkSample
 /// model's. Sent in the frame's tail.</param>
 /// <param name="SectionsWhy">With <paramref name="SectionsOn"/> and not <paramref name="SectionsByGps"/>, why
 /// (<c>ImplementSectionsWhy</c>: 1 not heard, 2 no pose, 3 a receiver not RTK fixed, 4 the tractor's fix on old
-/// corrections or held, 5 more than 15° off the model, 6 no fix of both at the same instant in the last second); 0
+/// corrections or held, 5 not used (was more than 15° off the model), 6 no fix of both at the same instant in the last second); 0
 /// otherwise. Sent in the frame's tail, in the sections' byte.</param>
 /// <param name="SectionsSet">The option is ticked, as saved, in use or not: what its box shows (bit 5 of the sections'
 /// byte).</param>
@@ -485,7 +485,8 @@ public record ImplementGpsDto(
     int TurnChecks = 0, double TurnOffRoundDeg = double.NaN, double TurnApartAcrossM = double.NaN,
     double TurnApartAlongM = double.NaN,
     bool SectionsOn = false, bool SectionsByGps = false, double SectionsAcrossM = 0, int SectionsWhy = 0,
-    bool SectionsSet = false, bool TowBetween = false, double AntennaBehindHitch = 0);
+    bool SectionsSet = false, bool TowBetween = false, double AntennaBehindHitch = 0,
+    double Latitude = double.NaN, double Longitude = double.NaN, double Altitude = double.NaN, double Hdop = double.NaN);
 
 /// <summary>Tuning on the line: <c>LineTuneStage</c> (0 Idle, 1 Waiting, 2 Measuring, 3 Result,
 /// 4 Accepted, 5 Stopped, 6 Failed), whether it tunes the Stanley gains (else Steer Response),

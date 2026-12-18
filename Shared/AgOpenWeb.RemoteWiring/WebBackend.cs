@@ -290,6 +290,9 @@ public sealed class WebBackend
             // The control tick's work (ControlTick), joined before the loop starts, as the view
             // model's handler was in its constructor.
             controlLoop.Ticked += sp.GetRequiredService<Services.Pipeline.ControlTick>().Run;
+            // the guards of the GPS cycle look at the implement where its own GPS puts it (fork only): the tick's holder
+            if (sp.GetRequiredService<IGpsPipelineService>() is Services.Pipeline.GpsPipelineService guardPipeline)
+                guardPipeline.ImplementHeading = sp.GetRequiredService<Services.Pipeline.ControlTick>().ImplementHeading;
             // TickHz is on the concrete SectionControlService, not the
             // interface (it's an internal-tuning concern, not a contract).
             if (sp.GetRequiredService<ISectionControlService>() is Services.Section.SectionControlService scsConcrete)
