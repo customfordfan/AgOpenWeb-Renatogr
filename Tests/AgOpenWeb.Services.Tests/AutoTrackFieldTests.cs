@@ -25,6 +25,8 @@ public class AutoTrackFieldTests
     private const double W = 6.0;
     private const double FieldE = 800, FieldN = 810;
     private const int LineCount = 5, CurveCount = 15;
+    /// <summary>Four vehicle lengths: a 2.7 m wheelbase.</summary>
+    private const double LookAheadM = 4 * 2.7;
 
     /// <summary>The searches' clock (s), moved on one search at a time.</summary>
     private static double _clockS;
@@ -60,7 +62,7 @@ public class AutoTrackFieldTests
         return tracks;
     }
 
-    [Test, Ignore("Experiment: a 15 m look-ahead heading does not fix the parallel-curve case.")]
+    [Test]
     public void LookAhead_heading_15m_ahead_on_each_curve()
     {
         var tracks = BuildField();
@@ -78,8 +80,8 @@ public class AutoTrackFieldTests
                 _clockS += AutoTrackPicker.SearchIntervalS;
                 double x = 250 + m;
                 var pivot = new Vec2(x, CurveY(k, x));
-                double heading = Math.Atan2(1, CurveSlope(k, x + 15));
-                inUse = picker.Pick(tracks, inUse, pivot, heading, 8, false, W, 0, t => 0);
+                double heading = Math.Atan2(1, CurveSlope(k, x));
+                inUse = picker.Pick(tracks, inUse, pivot, heading, 8, false, W, 0, t => 0, LookAheadM);
                 if (switchedAt < 0 && ReferenceEquals(inUse, target)) switchedAt = m;
             }
             report.Add($"{target.Name}: taken after {switchedAt} m");
@@ -89,7 +91,7 @@ public class AutoTrackFieldTests
         Assert.That(misses, Is.Zero, $"{misses} of {CurveCount} curves not taken with look-ahead");
     }
 
-    [Test, Ignore("Known failure: a parallel curve in use keeps the picker on it (see the 160-acre field notes). Un-ignore after the scoring fix.")]
+    [Test]
     public void Driving_along_each_of_the_fifteen_curves_through_the_middle_Auto_Track_takes_it()
     {
         var tracks = BuildField();
@@ -111,7 +113,7 @@ public class AutoTrackFieldTests
                 double x = 250 + m;
                 var pivot = new Vec2(x, CurveY(k, x));
                 double heading = Math.Atan2(1, CurveSlope(k, x));
-                inUse = picker.Pick(tracks, inUse, pivot, heading, 8, false, W, 0, t => 0);
+                inUse = picker.Pick(tracks, inUse, pivot, heading, 8, false, W, 0, t => 0, LookAheadM);
                 if (switchedAt < 0 && ReferenceEquals(inUse, target)) switchedAt = m;
                 if (switchedAt >= 0 && !ReferenceEquals(inUse, target)) wrongTracks++;
             }
@@ -143,7 +145,7 @@ public class AutoTrackFieldTests
             {
                 _clockS += AutoTrackPicker.SearchIntervalS;
                 var pivot = new Vec2(e, 300 + m);
-                inUse = picker.Pick(tracks, inUse, pivot, 0, 8, false, W, 0, t => 0);
+                inUse = picker.Pick(tracks, inUse, pivot, 0, 8, false, W, 0, t => 0, LookAheadM);
                 if (switchedAt < 0 && ReferenceEquals(inUse, target)) switchedAt = m;
                 if (switchedAt >= 0 && !ReferenceEquals(inUse, target)) wrongTracks++;
             }

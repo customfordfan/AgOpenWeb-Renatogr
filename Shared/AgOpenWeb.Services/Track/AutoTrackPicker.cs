@@ -33,7 +33,7 @@ namespace AgOpenWeb.Services.Track;
 public sealed class AutoTrackPicker
 {
     /// <summary>A track whose heading is further than this from the tractor's, either way, is not a candidate.</summary>
-    public const double HeadingGateRad = 25.0 * Math.PI / 180.0;
+    public const double HeadingGateRad = 20.0 * Math.PI / 180.0;
     private const double SnapRad = 20.0 * Math.PI / 180.0;
     private const double SnapReverseRad = 10.0 * Math.PI / 180.0;
     private const double SnapBetterRad = 15.0 * Math.PI / 180.0;
@@ -43,9 +43,7 @@ public sealed class AutoTrackPicker
     public const double ConfirmM = 2.0;
     /// <summary>Under this speed (km/h) the track in use is held.</summary>
     public const double MinSpeedKmh = 1.0;
-    private const double PenaltyPerDeg = 0.1;
     private const double EndMarginM = 10.0;
-    private const double FirstPassWeight = 0.5;
     /// <summary>A closed track is a candidate within this many pass widths of its first lap's centre.</summary>
     public const double ClosedTrackReachPasses = 1.5;
 
@@ -90,7 +88,8 @@ public sealed class AutoTrackPicker
     /// <param name="toolOffset">The tool's offset (m, + right of the tractor).</param>
     /// <param name="nudgeOf">The nudge of a track (m, + right of A→B), the live one for the track in use.</param>
     public TrackModel Pick(IReadOnlyList<TrackModel> tracks, TrackModel selected, Vec2 pivot, double headingRad,
-        double speedKmh, bool reverse, double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf)
+        double speedKmh, bool reverse, double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf,
+        double lookAheadM = 0)
     {
         if (Math.Abs(speedKmh) < MinSpeedKmh) { _lastPos = pivot; ResetPending(); return selected; }
 
@@ -101,13 +100,14 @@ public sealed class AutoTrackPicker
         _lastPos = pivot;
         _lastSearchS = now;
 
-        var picked = Search(tracks, selected, pivot, headingRad, reverse, widthMinusOverlap, toolOffset, nudgeOf, step);
+        var picked = Search(tracks, selected, pivot, headingRad, reverse, widthMinusOverlap, toolOffset, nudgeOf, step, lookAheadM);
         if (!ReferenceEquals(picked, selected)) _lastSet = picked;
         return picked;
     }
 
     private TrackModel Search(IReadOnlyList<TrackModel> tracks, TrackModel selected, Vec2 pivot, double headingRad,
-        bool reverse, double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf, double step)
+        bool reverse, double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf, double step,
+        double lookAheadM)
     {
 
         TrackModel? best = null;
@@ -121,7 +121,7 @@ public sealed class AutoTrackPicker
             bool isSelected = ReferenceEquals(t, selected);
             if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
             if (!Score(t, pivot, headingRad, isSelected, widthMinusOverlap, toolOffset, nudgeOf(t),
-                    out double score, out double diff))
+                    out double score, out double diff, lookAheadM))
             {
                 if (isSelected) curDiff = diff;
                 continue;
@@ -167,7 +167,7 @@ public sealed class AutoTrackPicker
     /// clears <see cref="FirstPickWanted"/>.
     /// </summary>
     public TrackModel? PickFirst(IReadOnlyList<TrackModel> tracks, Vec2 pivot, double headingRad,
-        double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf)
+        double widthMinusOverlap, double toolOffset, Func<TrackModel, double> nudgeOf, double lookAheadM = 0)
     {
         TrackModel? best = null;
         double bestScore = double.MaxValue;
@@ -175,7 +175,7 @@ public sealed class AutoTrackPicker
         {
             var t = tracks[i];
             if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
-            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _)
+            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _, lookAheadM)
                 && (score -= ReferenceEquals(t, _lastEngaged) ? LastEngagedBonusM : 0) < bestScore)
             {
                 bestScore = score;
@@ -208,7 +208,8 @@ public sealed class AutoTrackPicker
     /// laps are not where the tractor is. <paramref name="diff"/> is always set.
     /// </summary>
     public static bool Score(TrackModel track, Vec2 pivot, double headingRad, bool isSelected,
-        double widthMinusOverlap, double toolOffset, double nudge, out double score, out double diff)
+        double widthMinusOverlap, double toolOffset, double nudge, out double score, out double diff,
+        double lookAheadM = 0)
     {
         score = double.MaxValue;
         diff = Math.PI;
@@ -229,6 +230,8 @@ public sealed class AutoTrackPicker
         {
             int n = pts.Count;
             double bestD = double.MaxValue;
+            int bestJ = -1;
+            double bestT = 0;
             lateral = 0;
             trackHeading = 0;
             bool open = !track.IsClosed;
@@ -249,12 +252,20 @@ public sealed class AutoTrackPicker
                 if (d < bestD)
                 {
                     bestD = d;
+                    bestJ = j;
+                    bestT = tc;
                     trackHeading = Math.Atan2(dx, dy);
                     lateral = (dy * px - dx * py) / l;
                     beyond = Math.Sqrt(Math.Max(0, d * d - lateral * lateral));
                 }
             }
             if (bestD == double.MaxValue) return false;
+            if (lookAheadM > 0)
+            {
+                // Look ahead along the curve, the way the tractor drives it, for the track's heading there.
+                double rawHere = Math.Abs(Math.IEEERemainder(headingRad - trackHeading, 2 * Math.PI));
+                trackHeading = HeadingAhead(pts, track.IsClosed, bestJ, bestT, rawHere < Math.PI / 2, lookAheadM);
+            }
         }
 
         // The angle between the tractor and the track either way (0 to ½π).
@@ -262,20 +273,43 @@ public sealed class AutoTrackPicker
         diff = Math.Min(raw, Math.PI - raw);
         if (diff > HeadingGateRad) return false;
 
-        double xte = Math.Abs(lateral), firstPass = Math.Abs(lateral);
-        if (widthMinusOverlap > TrackPassPosition.MinWidth)
+        if (track.IsClosed && widthMinusOverlap > TrackPassPosition.MinWidth)
         {
             double shift = PassGeometry.ToolShift(toolOffset, raw < Math.PI / 2);
-            int k = PassGeometry.Nearest(track, lateral, widthMinusOverlap, nudge, shift);
-            xte = Math.Abs(lateral - PassGeometry.Offset(track, k, widthMinusOverlap, nudge, shift));
-            firstPass = Math.Min(
+            double firstPass = Math.Min(
                 Math.Abs(lateral - PassGeometry.Offset(track, 0, widthMinusOverlap, nudge, shift)),
                 Math.Abs(lateral - PassGeometry.Offset(track, -1, widthMinusOverlap, nudge, shift)));
-            if (track.IsClosed && firstPass > ClosedTrackReachPasses * widthMinusOverlap) return false;
+            if (firstPass > ClosedTrackReachPasses * widthMinusOverlap) return false;
         }
 
-        score = Math.Sqrt(xte * xte + beyond * beyond) + PenaltyPerDeg * diff * 180.0 / Math.PI;
-        if (!isSelected) score += FirstPassWeight * Math.Sqrt(firstPass * firstPass + beyond * beyond);
+        // Of several tracks that fit the heading, the one whose centre line (the line as drawn) is nearest wins.
+        score = Math.Sqrt(lateral * lateral + beyond * beyond);
         return true;
+    }
+
+    /// <summary>
+    /// The track's heading <paramref name="aheadM"/> along the polyline from the point at <paramref name="t"/> on
+    /// segment <paramref name="j"/>, forward or back along it; stops at an open curve's end, wraps a closed one.
+    /// </summary>
+    private static double HeadingAhead(IReadOnlyList<Vec3> pts, bool closed, int j, double t, bool forward, double aheadM)
+    {
+        int n = pts.Count, segs = n - 1;
+        double left = aheadM;
+        double dx = pts[j + 1].Easting - pts[j].Easting, dy = pts[j + 1].Northing - pts[j].Northing;
+        double len = Math.Sqrt(dx * dx + dy * dy);
+        double room = forward ? (1 - t) * len : t * len;
+        int cur = j, guard = 0;
+        while (left > room && guard++ < segs + 2)
+        {
+            left -= room;
+            int next = forward ? cur + 1 : cur - 1;
+            if (next >= segs) { if (!closed) break; next = 0; }
+            else if (next < 0) { if (!closed) break; next = segs - 1; }
+            cur = next;
+            double ex = pts[cur + 1].Easting - pts[cur].Easting, ey = pts[cur + 1].Northing - pts[cur].Northing;
+            room = Math.Sqrt(ex * ex + ey * ey);
+        }
+        double hx = pts[cur + 1].Easting - pts[cur].Easting, hy = pts[cur + 1].Northing - pts[cur].Northing;
+        return Math.Atan2(hx, hy);
     }
 }

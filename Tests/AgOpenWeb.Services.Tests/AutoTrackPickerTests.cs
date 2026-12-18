@@ -99,10 +99,10 @@ public class AutoTrackPickerTests
     public void A_line_that_fits_as_well_does_not_take_the_place_of_the_one_in_use()
     {
         var a = AB("A", 0, 0, 0, 400);
-        var b = AB("B", 1, 0, 1, 400);
+        var b = AB("B", 0.5, 0, 0.5, 400);
         var tracks = new List<TrackModel> { a, b };
 
-        // On A's pass 2 (15 m), B's pass 2 being a metre to the right.
+        // 15.5 m from A's centre line, B's only half a metre nearer: under the one metre it takes to switch.
         Assert.That(Drive(new AutoTrackPicker(() => _clockS), tracks, a, new Vec2(15.5, 100), North, 20), Is.SameAs(a));
     }
 
@@ -198,7 +198,7 @@ public class AutoTrackPickerTests
         var a = AB("First", 0, 0, 0, 400);
         var b = AB("Second", 0.3, 0, 0.3, 400);
         var tracks = new List<TrackModel> { a, b };
-        var pivot = new Vec2(3, 150); // on a pass of the first line, 0.3 m from the second
+        var pivot = new Vec2(0.1, 150); // 0.1 m from the first line's centre line, 0.2 m from the second's
 
         Assert.That(new AutoTrackPicker(() => 0).PickFirst(tracks, pivot, North, W, 0, t => 0), Is.SameAs(a), "no line engaged: the nearer one");
 

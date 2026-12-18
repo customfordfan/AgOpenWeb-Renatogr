@@ -274,14 +274,14 @@ public partial class MainViewModel
             ? State.Guidance.NudgeOffset : Models.Track.TrackPassPosition.Read(t, width).Nudge;
         if (selected == null)
         {
-            if (_autoTrack.FirstPickWanted && _autoTrack.PickFirst(State.Field.Tracks, pivot, heading, width, Tool.Offset, nudgeOf) is { } first)
+            if (_autoTrack.FirstPickWanted && _autoTrack.PickFirst(State.Field.Tracks, pivot, heading, width, Tool.Offset, nudgeOf, 4 * ConfigStore.Vehicle.Wheelbase) is { } first)
                 SelectedTrack = first;
             return;
         }
         _autoTrack.FirstPickWanted = false;
         if (State.Field.Tracks.Count < 2) { _autoTrack.ResetPending(); return; }
         var picked = _autoTrack.Pick(State.Field.Tracks, selected, pivot, heading, position.Speed * 3.6, IsReversing,
-            width, Tool.Offset, nudgeOf);
+            width, Tool.Offset, nudgeOf, 4 * ConfigStore.Vehicle.Wheelbase);
         if (!ReferenceEquals(picked, selected))
             SelectedTrack = picked;
     }
