@@ -34,11 +34,11 @@ const Updates = (() => {
   function relationText(c) {
     switch (c.relation) {
       case 'NotPublished': return tr('Nothing has been published here yet.');
-      case 'Same': return tr('You have this version.');
+      case 'Same': return tr('You have the latest update.');
       case 'Older': return tr('Your version already has everything in this one.');
       case 'Failed': return c.error || tr('Could not be checked.');
       case 'Different': return tr('A different build from yours. Installing it replaces yours.');
-      default: return tr('A newer version is available.');
+      default: return tr('There is a newer update available.');
     }
   }
 
@@ -74,8 +74,23 @@ const Updates = (() => {
       row.append(head);
       const note = document.createElement('div');
       note.className = 'sa-hint';
-      note.textContent = relationText(c) + (c.name ? ' ' + c.name + (c.size ? ' · ' + mb(c.size) : '') : '');
-      row.append(note);
+      const big = c.relation === 'Same' || c.relation === 'Newer';
+      if (big) {
+        note.style.fontSize = '1.3em';
+        note.style.fontWeight = 'bold';
+        note.style.color = c.relation === 'Same' ? '#2e9e44' : '#e08a00';
+        note.textContent = (c.relation === 'Same' ? '\u2713 ' : '\u2191 ') + relationText(c);
+        row.append(note);
+        if (c.name) {
+          const det = document.createElement('div');
+          det.className = 'sa-hint';
+          det.textContent = c.name + (c.size ? ' \u00b7 ' + mb(c.size) : '');
+          row.append(det);
+        }
+      } else {
+        note.textContent = relationText(c) + (c.name ? ' ' + c.name + (c.size ? ' \u00b7 ' + mb(c.size) : '') : '');
+        row.append(note);
+      }
       if (c.relation === 'Newer' || c.relation === 'Different') {
         const b = document.createElement('button');
         b.className = 'fo-btn';
