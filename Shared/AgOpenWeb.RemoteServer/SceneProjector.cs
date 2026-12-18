@@ -533,7 +533,6 @@ public sealed class SceneProjector : System.IDisposable
         var cfg = _config.Connections;
         var sw = _smartWas.GetSnapshot();
         var gpsSource = GpsSourceProvider?.Invoke() ?? ("", false);
-        var (loopHz, loopTargetHz, loopWorstMs, loopStalled) = ControlLoopProvider?.Invoke() ?? (0, 0, 0, false);
         // With the data lost, the last fix is history: read "No Fix", not a stale "RTK Fixed".
         bool gpsLost = c.IsGpsLost;
         return new StatusDto(
@@ -618,9 +617,7 @@ public sealed class SceneProjector : System.IDisposable
             BuildSteerTrim(sw),
             TractorRollTurnProvider?.Invoke(),
             _state.Simulator.IsRealistic,
-            ImplementSteerProvider?.Invoke(),
-            // The control loop's delivered rate (dev overlay TICK, the dump).
-            loopHz, loopTargetHz, loopWorstMs, loopStalled);
+            ImplementSteerProvider?.Invoke());
     }
 
     // What Smart WAS learned of the implement's angle in work, and what is added now (fork only).

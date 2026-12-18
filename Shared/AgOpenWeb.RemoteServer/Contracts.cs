@@ -391,15 +391,7 @@ public record StatusDto(
     // The sim bar's "Add realistic roll, pitch and side draft" is ticked (phase 7b; fork only). In the frame's tail.
     bool SimRealistic = false,
     // Steering the tractor for the implement (phase 8; fork only); null with the setting off. In the frame's tail.
-    ImplementSteerDto? ImplementSteer = null,
-    // The control loop's delivered rate over its last measured second (Hz), the rate it asks for, and the worst gap
-    // between ticks in that second (ms); 0 = not measured yet (or no timer). Windows' default 15.6 ms timer
-    // granularity runs a requested 100 Hz at ~65 Hz. Last in the frame's tail (after the fork's own fields).
-    double ControlLoopHz = 0,
-    double ControlLoopTargetHz = 0,
-    double ControlLoopWorstMs = 0,
-    // Running but not ticking (a subscriber blocking or thrown): 0 Hz would otherwise read as "not measured yet".
-    bool ControlLoopStalled = false);
+    ImplementSteerDto? ImplementSteer = null);
 
 /// <summary>Steering the tractor for the implement, for Network IO and the map (phase 8 of the passive implement
 /// steering plan; fork only). Flags: 1 on, 2 steering now, 4 settled, 8 the ground map used, 16 the ground learning used,

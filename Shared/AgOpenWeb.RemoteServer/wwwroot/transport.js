@@ -463,13 +463,6 @@ window.RemoteTransport = {
               whyNot, measured, predicted, confidence, mapTrust, learnedGain, solveMs, path, average, borrowedRoll,
             };
           }
-          // The host control loop's delivered rate (append-only, after the implement steering): measured Hz, requested
-          // Hz, the worst gap between ticks in the last second (ms), and whether it is running but silent. 0 Hz means
-          // "not measured yet" unless that last flag says otherwise. Read only when the frame has it.
-          let controlLoopHz = 0, controlLoopTargetHz = 0, controlLoopWorstMs = 0, controlLoopStalled = false;
-          if (o + 13 <= dv.byteLength) {
-            controlLoopHz = f32(); controlLoopTargetHz = f32(); controlLoopWorstMs = f32(); controlLoopStalled = !!u8();
-          }
           handlers.onStatusBar && handlers.onStatusBar({
             fixQuality, fixText, age, sats, isMetric,
             gpsOk, imuOk, autoSteerOk, machineOk, imuIp, autoSteerIp, machineIp,
@@ -483,7 +476,6 @@ window.RemoteTransport = {
             devOverlay, gpsToPgnLatencyMs, gpsSentence, dualHeadingMissing, ntripRtcm, systemData,
             gpsLost, isobus, fieldData, sendCorrectedPosition, scanReplySubnet, ntripSession, simDrivesSteering, sprayer,
             lineTune, onTwoLinks, secondLinks, dataQuality, implementGps, simRealistic, implementSteer,
-            controlLoopHz, controlLoopTargetHz, controlLoopWorstMs, controlLoopStalled,
           });
           break;
         }
