@@ -60,6 +60,35 @@ public class AutoTrackFieldTests
         return tracks;
     }
 
+    [Test, Ignore("Experiment: a 15 m look-ahead heading does not fix the parallel-curve case.")]
+    public void LookAhead_heading_15m_ahead_on_each_curve()
+    {
+        var tracks = BuildField();
+        var curves = tracks.Skip(LineCount).ToList();
+        int misses = 0;
+        var report = new List<string>();
+        for (int k = 0; k < CurveCount; k++)
+        {
+            var picker = new AutoTrackPicker(() => _clockS);
+            var target = curves[k];
+            var inUse = curves[(k + 1) % CurveCount];
+            int switchedAt = -1;
+            for (int m = 0; m <= 300; m++)
+            {
+                _clockS += AutoTrackPicker.SearchIntervalS;
+                double x = 250 + m;
+                var pivot = new Vec2(x, CurveY(k, x));
+                double heading = Math.Atan2(1, CurveSlope(k, x + 15));
+                inUse = picker.Pick(tracks, inUse, pivot, heading, 8, false, W, 0, t => 0);
+                if (switchedAt < 0 && ReferenceEquals(inUse, target)) switchedAt = m;
+            }
+            report.Add($"{target.Name}: taken after {switchedAt} m");
+            if (switchedAt < 0 || switchedAt > 30) misses++;
+        }
+        TestContext.Out.WriteLine(string.Join(Environment.NewLine, report));
+        Assert.That(misses, Is.Zero, $"{misses} of {CurveCount} curves not taken with look-ahead");
+    }
+
     [Test, Ignore("Known failure: a parallel curve in use keeps the picker on it (see the 160-acre field notes). Un-ignore after the scoring fix.")]
     public void Driving_along_each_of_the_fifteen_curves_through_the_middle_Auto_Track_takes_it()
     {
