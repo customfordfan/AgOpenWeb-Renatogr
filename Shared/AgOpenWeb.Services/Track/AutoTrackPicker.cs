@@ -51,6 +51,10 @@ public sealed class AutoTrackPicker
     public const double SearchIntervalS = 0.5;
     /// <summary>How much (m of score) the line last engaged is preferred over the others, until another is engaged or picked.</summary>
     public const double LastEngagedBonusM = 0.5;
+    /// <summary>A heading this close to a line (radians) lets that line win even when its centre line is far away.</summary>
+    public const double TightHeadingRad = 3.0 * Math.PI / 180.0;
+    /// <summary>How much (m of score) a line whose heading matches within <see cref="TightHeadingRad"/> is preferred.</summary>
+    public const double TightHeadingBonusM = 10.0;
     /// <summary>How many degrees closer the line last engaged shows its heading to the tractor than it is (the heading gate only).</summary>
     public const double LastEngagedHeadingBonusRad = 3.0 * Math.PI / 180.0;
 
@@ -130,6 +134,7 @@ public sealed class AutoTrackPicker
                 continue;
             }
             if (ReferenceEquals(t, _lastEngaged)) score -= LastEngagedBonusM;
+            if (diff <= TightHeadingRad) score -= TightHeadingBonusM;
             if (isSelected) { curEligible = true; curScore = score; curDiff = diff; }
             if (score < bestScore) { bestScore = score; best = t; bestDiff = diff; }
         }
@@ -179,8 +184,9 @@ public sealed class AutoTrackPicker
             var t = tracks[i];
             if (!t.IsVisible || !t.IsGuidanceTrack || t.Points.Count < 2) continue;
             double headingBonus = ReferenceEquals(t, _lastEngaged) ? LastEngagedHeadingBonusRad : 0;
-            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out _, lookAheadM, headingBonus)
-                && (score -= ReferenceEquals(t, _lastEngaged) ? LastEngagedBonusM : 0) < bestScore)
+            if (Score(t, pivot, headingRad, false, widthMinusOverlap, toolOffset, nudgeOf(t), out double score, out double diff, lookAheadM, headingBonus)
+                && (score -= (ReferenceEquals(t, _lastEngaged) ? LastEngagedBonusM : 0)
+                    + (diff <= TightHeadingRad ? TightHeadingBonusM : 0)) < bestScore)
             {
                 bestScore = score;
                 best = t;
