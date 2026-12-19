@@ -342,9 +342,10 @@ jobs:
           SHORT_SHA="${GITHUB_SHA::8}"
           if [ "$EVENT" = "schedule" ] || [ "$PUBLISH" = "beta" ]; then
             # Rolling beta: one reused "beta" tag/release, refreshed each run. Only from the
-            # default branch, so a dispatch from a feature branch can't replace it.
-            if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
-              echo "::error::The beta is built from '$DEFAULT_BRANCH'; this run is on '$GITHUB_REF_NAME'. Use publish = none for a branch build."
+            # default branch or develop (the project's beta branch), so a dispatch from a feature
+            # branch can't replace it.
+            if [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ] && [ "$GITHUB_REF_NAME" != "develop" ]; then
+              echo "::error::The beta is built from '$DEFAULT_BRANCH' or 'develop'; this run is on '$GITHUB_REF_NAME'. Use publish = none for a branch build."
               exit 1
             fi
             if [ "$EVENT" = "schedule" ]; then TRIGGER="scheduled"; else TRIGGER="manual"; fi
@@ -352,7 +353,7 @@ jobs:
             echo "name=Beta Build ($(date -u +'%Y-%m-%d %H:%M') UTC · ${SHORT_SHA})" >> "$GITHUB_OUTPUT"
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "beta=true" >> "$GITHUB_OUTPUT"
-            echo "banner=> ⚠️ Unversioned prerelease of the latest \`${DEFAULT_BRANCH}\` (${TRIGGER} build of [\`${SHORT_SHA}\`](${REPO_URL}/commit/${GITHUB_SHA})) — may be unstable." >> "$GITHUB_OUTPUT"
+            echo "banner=> ⚠️ Unversioned prerelease of the latest \`${GITHUB_REF_NAME}\` (${TRIGGER} build of [\`${SHORT_SHA}\`](${REPO_URL}/commit/${GITHUB_SHA})) — may be unstable." >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = "workflow_dispatch" ] && [ "$PUBLISH" = "stable" ]; then
             # Rolling stable: one reused "stable" tag/release, refreshed on purpose from the ref this
             # run was started on (the build the owner has tested), never by a schedule. It carries the
@@ -379,7 +380,7 @@ jobs:
             # to a build older than the beta.
             echo "prerelease=true" >> "$GITHUB_OUTPUT"
             echo "beta=false" >> "$GITHUB_OUTPUT"
-            echo "banner=> **Use the [Beta](${REPO_URL}/releases/tag/beta)** — it is rebuilt from \`${DEFAULT_BRANCH}\` on demand, and is the build to report issues against." >> "$GITHUB_OUTPUT"
+            echo "banner=> **Use the [Beta](${REPO_URL}/releases/tag/beta)** — it is rebuilt from \`${GITHUB_REF_NAME}\` on demand, and is the build to report issues against." >> "$GITHUB_OUTPUT"
           fi
 
       # A numbered release lists every PR merged since the previous numbered tag (GitHub's
